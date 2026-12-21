@@ -25,6 +25,8 @@ public sealed class DcimApiFactory : WebApplicationFactory<Program>, IAsyncLifet
         {
             ["ConnectionStrings:Dcim"] = TestConnectionString,
             ["Storage:Root"] = StorageRoot,
+            ["Collection:Enabled"] = "false",   // tests poll on demand through PollingService.PollDeviceAsync
+            ["Telemetry:Table"] = "point_values_test",
         }));
     }
 

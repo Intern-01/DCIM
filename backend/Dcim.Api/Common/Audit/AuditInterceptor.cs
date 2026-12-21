@@ -15,6 +15,8 @@ namespace Dcim.Api.Common.Audit;
 public sealed class AuditInterceptor(ICurrentUser currentUser, TimeProvider clock) : SaveChangesInterceptor
 {
     private static readonly HashSet<string> Skipped = [nameof(ITimestamped.CreatedAt), nameof(ITimestamped.UpdatedAt)];
+    /// <summary>Encrypted device secrets: the log records that they changed, never the ciphertext.</summary>
+    private static readonly HashSet<string> Masked = ["Community", "V3AuthSecret", "V3PrivSecret"];
 
     private List<PendingAudit>? _pending;
     private bool _writingAudit;
@@ -95,13 +97,13 @@ public sealed class AuditInterceptor(ICurrentUser currentUser, TimeProvider cloc
                 switch (entry.State)
                 {
                     case EntityState.Added when p.CurrentValue is not null:
-                        fields.Add((p.Metadata.GetColumnName(), null, Format(p.CurrentValue)));
+                        fields.Add((p.Metadata.GetColumnName(), null, Show(p.Metadata.Name, p.CurrentValue)));
                         break;
                     case EntityState.Modified when p.IsModified && !Equals(p.OriginalValue, p.CurrentValue):
-                        fields.Add((p.Metadata.GetColumnName(), Format(p.OriginalValue), Format(p.CurrentValue)));
+                        fields.Add((p.Metadata.GetColumnName(), Show(p.Metadata.Name, p.OriginalValue), Show(p.Metadata.Name, p.CurrentValue)));
                         break;
                     case EntityState.Deleted when p.OriginalValue is not null:
-                        fields.Add((p.Metadata.GetColumnName(), Format(p.OriginalValue), null));
+                        fields.Add((p.Metadata.GetColumnName(), Show(p.Metadata.Name, p.OriginalValue), null));
                         break;
                 }
             }
@@ -134,6 +136,9 @@ public sealed class AuditInterceptor(ICurrentUser currentUser, TimeProvider cloc
         }
         return true;
     }
+
+    private static string? Show(string property, object? value) =>
+        Masked.Contains(property) && value is not null ? "***" : Format(value);
 
     private static string? Format(object? value) => value switch
     {

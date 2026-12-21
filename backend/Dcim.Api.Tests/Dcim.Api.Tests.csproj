@@ -20,5 +20,6 @@
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\Dcim.Api\Dcim.Api.csproj" />
+    <ProjectReference Include="..\Dcim.DeviceSimulator\Dcim.DeviceSimulator.csproj" />
   </ItemGroup>
 </Project>

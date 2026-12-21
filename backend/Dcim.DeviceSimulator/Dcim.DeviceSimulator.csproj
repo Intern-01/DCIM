@@ -3,5 +3,9 @@
     <OutputType>Exe</OutputType>
     <RootNamespace>Dcim.DeviceSimulator</RootNamespace>
   </PropertyGroup>
-  <!-- Phase 4 adds the Modbus TCP, SNMP and BACnet/IP fake devices. -->
+  <ItemGroup>
+    <PackageReference Include="BACnet" Version="4.0.0" />
+    <PackageReference Include="Lextm.SharpSnmpLib" Version="12.5.9" />
+  </ItemGroup>
+  <!-- Modbus TCP is hand-rolled (read-only, functions 3 and 4); SNMP and BACnet use the same libraries as the API. -->
 </Project>

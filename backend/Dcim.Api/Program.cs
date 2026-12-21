@@ -66,6 +66,20 @@ services.AddScoped<Dcim.Api.Modules.FloorPlans.FloorPlanRules>();
 services.AddScoped<Dcim.Api.Modules.FloorPlans.FloorPlanService>();
 services.AddScoped<Dcim.Api.Modules.FloorPlans.SceneService>();
 
+// ---- Collection + telemetry (phase 4) ----
+services.Configure<Dcim.Api.Modules.Collection.CollectionOptions>(config.GetSection("Collection"));
+services.AddSingleton<Dcim.Api.Modules.Collection.DeviceSecrets>();
+services.AddSingleton<Dcim.Api.Modules.Collection.Drivers.IProtocolDriver, Dcim.Api.Modules.Collection.Drivers.SnmpDriver>();
+services.AddSingleton<Dcim.Api.Modules.Collection.Drivers.IProtocolDriver, Dcim.Api.Modules.Collection.Drivers.ModbusDriver>();
+services.AddSingleton<Dcim.Api.Modules.Collection.Drivers.IProtocolDriver, Dcim.Api.Modules.Collection.Drivers.BacnetDriver>();
+services.AddSingleton<Dcim.Api.Modules.Collection.DeviceReader>();
+services.AddSingleton<Dcim.Api.Modules.Telemetry.LatestValueCache>();
+services.AddSingleton<Dcim.Api.Modules.Telemetry.TelemetryWriter>();
+services.AddHostedService(sp => sp.GetRequiredService<Dcim.Api.Modules.Telemetry.TelemetryWriter>());
+services.AddSingleton<Dcim.Api.Modules.Collection.PollingService>();
+services.AddHostedService(sp => sp.GetRequiredService<Dcim.Api.Modules.Collection.PollingService>());
+services.AddScoped<Dcim.Api.Modules.Collection.DeviceService>();
+
 // ---- Files ----
 services.AddSingleton<IFileStorage, DiskFileStorage>();
 
