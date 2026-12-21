@@ -92,6 +92,26 @@ public class ImportExportTests(DcimApiFactory factory)
         Assert.Equal("R, quoted", wb.Worksheet("Items").Cell(2, 2).GetString());
     }
 
+    [Fact]
+    public async Task Asset_report_downloads_match_the_items_export()
+    {
+        var (room, roomName, make, cabModel, _) = await SetupAsync();
+        var csv = $"Name*,Class*,Make*,Model*,Location*\nRPT-1,cabinet,{make},{cabModel},{roomName}\n";
+        Assert.True((await Import(Encoding.UTF8.GetBytes(csv), "items.csv", dryRun: false))["committed"]!.GetValue<bool>());
+
+        var report = await api.Http.GetAsync($"/api/reports/assets.csv?locationId={room}&class=cabinet", TestApi.Ct);
+        Assert.Equal(HttpStatusCode.OK, report.StatusCode);
+        Assert.StartsWith("text/csv", report.Content.Headers.ContentType!.MediaType);
+        Assert.EndsWith(".csv", report.Content.Headers.ContentDisposition!.FileNameStar ?? report.Content.Headers.ContentDisposition.FileName!.Trim('"'));
+        var text = await report.Content.ReadAsStringAsync(TestApi.Ct);
+        Assert.Equal(await api.Http.GetStringAsync($"/api/items/export?format=csv&locationId={room}&class=cabinet", TestApi.Ct), text);
+        Assert.Contains("RPT-1", text);
+
+        var xlsx = await api.Http.GetByteArrayAsync($"/api/reports/assets.xlsx?locationId={room}&search=RPT", TestApi.Ct);
+        using var wb = new XLWorkbook(new MemoryStream(xlsx));
+        Assert.Equal("RPT-1", wb.Worksheet("Items").Cell(2, 2).GetString());
+    }
+
     private async Task<System.Text.Json.Nodes.JsonNode> Import(byte[] bytes, string name, bool dryRun)
     {
         var form = new MultipartFormDataContent { { new ByteArrayContent(bytes), "file", name } };

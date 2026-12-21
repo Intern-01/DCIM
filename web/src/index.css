@@ -1184,3 +1184,57 @@
     font-weight: 700;
   }
 }
+
+/* ---------------------------------------------------------------- links styled as buttons, print */
+@layer components {
+  a.btn {
+    text-decoration: none;
+  }
+  a.btn[aria-disabled="true"] {
+    pointer-events: none;
+    opacity: 0.55;
+  }
+}
+
+/* Reports › Rack elevation: only the sheets are printed, one rack per page, no app frame. */
+@media print {
+  @page {
+    size: A4 landscape;
+    margin: 10mm;
+  }
+  html,
+  body,
+  #root {
+    height: auto !important;
+    overflow: visible !important;
+    background: #fff !important;
+  }
+  .topbar,
+  .statusbar,
+  .content-header,
+  .no-print {
+    display: none !important;
+  }
+  #root > div,
+  main,
+  main > div {
+    display: block !important;
+    min-width: 0 !important;
+    height: auto !important;
+    overflow: visible !important;
+    padding: 0 !important;
+  }
+  .print-area {
+    display: block !important;
+  }
+  .print-sheet {
+    break-inside: avoid;
+    break-after: page;
+    border: 0 !important;
+    box-shadow: none !important;
+    margin: 0 !important;
+  }
+  .print-sheet:last-child {
+    break-after: auto;
+  }
+}

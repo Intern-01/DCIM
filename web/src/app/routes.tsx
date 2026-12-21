@@ -33,12 +33,17 @@ export const routes: RouteObject[] = [
       { path: "assets/:id", lazy: page(() => import("@/modules/assets/pages/ItemPage"), "ItemPage") },
 
       { path: "power", lazy: page(() => import("@/modules/power/pages/PowerPage"), "PowerPage") },
-      { path: "monitoring", element: <SectionPage title="Monitoring" /> },
+      { path: "monitoring", lazy: page(() => import("@/modules/monitoring/pages/MonitoringPage"), "MonitoringPage") },
+      { path: "monitoring/devices/:id", lazy: page(() => import("@/modules/monitoring/pages/DevicePage"), "DevicePage") },
 
       { path: "events", element: <Navigate to="/events/active" replace /> },
       { path: "events/:page", element: <SectionPage title="Events" tabs={EVENTS_TABS} /> },
 
       { path: "reports", element: <Navigate to="/reports/assets" replace /> },
+      { path: "reports/assets", lazy: page(() => import("@/modules/reports/pages/AssetReportPage"), "AssetReportPage") },
+      { path: "reports/trends", lazy: page(() => import("@/modules/reports/pages/TrendReportPage"), "TrendReportPage") },
+      { path: "reports/elevation", lazy: page(() => import("@/modules/reports/pages/ElevationReportPage"), "ElevationReportPage") },
+      // Alarm export comes with phase 14.
       { path: "reports/:page", element: <SectionPage title="Reports" tabs={REPORTS_TABS} /> },
 
       { path: "settings", element: <Navigate to="/settings/locations" replace /> },
