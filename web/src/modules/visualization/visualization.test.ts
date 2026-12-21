@@ -131,3 +131,78 @@ test("scene type has the fields the map draws", () => {
   const scene: Scene = { roomId: 4, roomName: "Data Hall 1", spaceType: "white", grid: GRID, background: null, objects: [object({ rack: RACK })], unplacedCount: 0, generatedAt: "" };
   expect(scene.objects[0]!.rack!.maxInletTempC).toBe(28.4);
 });
+
+// ---------------------------------------------------------------- 3D scene
+
+test("3D boxes stand on their tiles with the model's size and the floor map's rotation", async () => {
+  const { floorSize, objectBox, sensorPoint } = await import("./scene3d");
+  expect(floorSize(GRID)).toEqual({ width: 12, depth: 9 });
+
+  // A04: column I (8), rows 4–5 (3–4), 600 × 1200 × 1991 mm, rotation 0
+  const a04 = objectBox(object({}), GRID)!;
+  expect(a04.x).toBeCloseTo(8.5 * 0.6 - 6);
+  expect(a04.z).toBeCloseTo(4 * 0.6 - 4.5);
+  expect([a04.width, a04.depth, a04.height]).toEqual([0.6, 1.2, 1.991]);
+  expect(a04.rotationY).toBeCloseTo(0);
+
+  // turned 90°: the footprint is 2 × 1 tiles, the box keeps its own width and depth and is turned clockwise
+  const turned = objectBox(object({ rotationDeg: 90, footprintCols: 2, footprintRows: 1 }), GRID)!;
+  expect(turned.x).toBeCloseTo(9 * 0.6 - 6);
+  expect(turned.z).toBeCloseTo(3.5 * 0.6 - 4.5);
+  expect([turned.width, turned.depth]).toEqual([0.6, 1.2]);
+  expect(turned.rotationY).toBeCloseTo(-Math.PI / 2);
+
+  // no model size: the box fills its tiles; no tile: no box
+  const bare = objectBox(object({ itemClass: "ups", widthMm: 0, depthMm: 0, heightMm: 0, footprintCols: 2, footprintRows: 2 }), GRID)!;
+  expect([bare.width, bare.depth, bare.height]).toEqual([1.16, 1.16, 1.95]);
+  expect(objectBox(object({ gridCol: null, gridRow: null }), GRID)).toBeNull();
+
+  const pin = object({ itemClass: "sensor", sensor: { cabinetId: null, cabinetName: null, sensorPosition: null, x: 10, y: 7.5, heightM: 1.8, temperatureC: 22.4, humidityPct: 46, ts: null } });
+  expect(sensorPoint(pin, GRID)).toEqual({ x: 0, y: 1.8, z: 0 });
+  expect(sensorPoint(object({}), GRID)).toBeNull();
+});
+
+test("camera presets, fit distance and the shortest turn", async () => {
+  const { fitDistance, MAX_POLAR_DEG, presetAngles, shortestTurn, VIEW_PRESETS } = await import("./scene3d");
+  expect(VIEW_PRESETS.map((p) => p.value)).toEqual(["top", "iso", "front", "back", "left", "right"]);
+  expect(presetAngles("top")).toEqual({ azimuthDeg: 0, polarDeg: 0 });
+  expect(presetAngles("back")).toEqual({ azimuthDeg: 180, polarDeg: MAX_POLAR_DEG });
+  expect(presetAngles("left").azimuthDeg).toBe(-90);
+  // a 90° field of view sees a sphere of radius r from r·√2; a narrow window needs more distance
+  expect(fitDistance(5, 90, 2)).toBeCloseTo(5 * Math.SQRT2);
+  expect(fitDistance(5, 90, 0.5)).toBeGreaterThan(fitDistance(5, 90, 2));
+  expect(shortestTurn(0, Math.PI / 2)).toBeCloseTo(Math.PI / 2);
+  expect(shortestTurn((170 * Math.PI) / 180, (-170 * Math.PI) / 180)).toBeCloseTo((20 * Math.PI) / 180);
+  expect(shortestTurn((-170 * Math.PI) / 180, (170 * Math.PI) / 180)).toBeCloseTo((-20 * Math.PI) / 180);
+});
+
+test("live values shown on equipment: UPS, generator, CRAC, floor PDU and rack", async () => {
+  const { liveLines, rackRows } = await import("./scene3d");
+  const value = (role: string, v: number, text: string | null = null) => ({ pointId: 1, role, name: role, value: v, text, unit: null, ts: null, quality: "good" });
+
+  const ups = object({ itemClass: "ups", values: [value("ups_mode", 1, "Online"), value("ups_load_pct", 23), value("ups_battery_pct", 94), value("ups_runtime_min", 52), value("ups_alarm", 0, "Normal")] });
+  expect(liveLines(ups).map((l) => `${l.label} ${l.value}`)).toEqual(["Mode Online", "Load 23 %", "Battery 94 %", "Runtime 52 min"]);
+  expect(liveLines(ups).map((l) => l.short)).toEqual(["Online", "Load 23 %", "Batt 94 %", "52 min"]);
+  expect(liveLines(ups).some((l) => l.bad)).toBe(false);
+
+  // on battery with an active alarm: both are flagged
+  const onBattery = object({ itemClass: "ups", values: [value("ups_mode", 2, "On battery"), value("ups_alarm", 1, "Active")] });
+  expect(liveLines(onBattery)).toEqual([
+    { label: "Mode", value: "On battery", bad: true, short: "On battery" },
+    { label: "Alarm", value: "Active", bad: true, short: "Active" },
+  ]);
+
+  const gen = object({ itemClass: "generator", values: [value("gen_status", 0, "Stopped"), value("gen_mode", 2, "Auto"), value("gen_fuel_pct", 82), value("gen_output_kw", 0)] });
+  expect(liveLines(gen).map((l) => l.short)).toEqual(["Stopped", "Auto", "Fuel 82 %", "0 kW"]);
+
+  const crac = object({ itemClass: "crac", values: [value("crac_status", 1, "On"), value("crac_supply_temp", 18.2), value("crac_return_temp", 27.2)] });
+  expect(liveLines(crac).map((l) => l.short)).toEqual(["On", "Sup 18.2 °C", "Ret 27.2 °C"]);
+
+  const pdu = object({ itemClass: "floor_pdu", values: [value("pdu_kw", 39.35), value("pdu_inlet_a", 57.02), value("pdu_voltage", 398.2)] });
+  expect(liveLines(pdu).map((l) => l.value)).toEqual(["39.4 kW", "57.0 A", "398 V"]);
+
+  expect(liveLines(object({ rack: RACK })).map((l) => `${l.label} ${l.value}`)).toEqual(["Inlet 28.4 °C", "Power Actual 6.60 of 8.0 kW", "U used 17 of 42"]);
+  expect(liveLines(object({ itemClass: "ups" }))).toEqual([]);
+
+  expect(rackRows([object({ rack: { ...RACK, rowName: "B" } }), object({ rack: RACK }), object({ rack: { ...RACK, rowName: null } }), object({ itemClass: "crac" })])).toEqual(["A", "B"]);
+});

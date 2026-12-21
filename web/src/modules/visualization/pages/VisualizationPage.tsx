@@ -1,6 +1,6 @@
-import { mdiFitToPageOutline, mdiFullscreen, mdiMagnifyMinusOutline, mdiMagnifyPlusOutline, mdiPencil, mdiRedo, mdiRefresh, mdiUndo } from "@mdi/js";
+import { mdiChartLine, mdiCubeOutline, mdiFitToPageOutline, mdiFullscreen, mdiMagnifyMinusOutline, mdiMagnifyPlusOutline, mdiPencil, mdiRedo, mdiRefresh, mdiUndo } from "@mdi/js";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router";
 import { toast } from "sonner";
 
@@ -9,7 +9,7 @@ import { flattenLocations, useLocationScope, useLocationTree } from "@/app/layou
 import { ApiError, apiUrl, errorMessage } from "@/shared/api/apiFetch";
 import { formatNumber } from "@/shared/format";
 import { Box } from "@/shared/ui/Box";
-import { Button, ToolButton } from "@/shared/ui/Button";
+import { Button, ButtonGroup, ToolButton } from "@/shared/ui/Button";
 import { Select } from "@/shared/ui/Field";
 import { PageHeader } from "@/shared/ui/PageHeader";
 import { useStoredState } from "@/shared/useStoredState";
@@ -30,6 +30,21 @@ import type { EditHistory, EditStep } from "../editHistory";
 import { baseFootprint, checkPlacement, nextRotation, rangeLabel, rotated } from "../geometry";
 import type { TileRect } from "../geometry";
 import type { HeatmapKind } from "../heatmap";
+import { presetAngles } from "../scene3d";
+import type { RigApi } from "../three/OrbitRig";
+import { webglAvailable } from "../three/webgl";
+
+// three.js is only downloaded when the 3D view or the rack pop-up is opened.
+const Floor3D = lazy(() => import("../components/Floor3D"));
+const RackPopup = lazy(() => import("../components/RackPopup"));
+// The chart library likewise loads with the first trend.
+const SensorTrendModal = lazy(() => import("../components/SensorTrendModal").then((m) => ({ default: m.SensorTrendModal })));
+
+type View = "2d" | "3d";
+const VIEWS: ReadonlyArray<{ value: View; label: string }> = [
+  { value: "2d", label: "2D" },
+  { value: "3d", label: "3D" },
+];
 
 type Tool =
   | { kind: "none" }
@@ -70,8 +85,14 @@ export function VisualizationPage() {
   const [showSensors, setShowSensors] = useStoredState("viz.sensors", true);
   const [showBackground, setShowBackground] = useStoredState("viz.background", true);
   const [refreshS, setRefreshS] = useStoredState("viz.refresh", 10);
+  const [view, setView] = useStoredState<View>("viz.view", "3d");
   const [zoom, setZoom] = useState(1);
   const [selectedId, setSelectedId] = useState<number | null>(null);
+  /** Rack shown in the pop-up and sensor shown in the trend dialog. */
+  const [popupId, setPopupId] = useState<number | null>(null);
+  const [trendId, setTrendId] = useState<number | null>(null);
+  const rig = useRef<RigApi>(null);
+  const can3d = useMemo(() => webglAvailable(), []);
 
   const [editing, setEditing] = useState(params.get("edit") === "1");
   const [tool, setTool] = useState<Tool>(NO_TOOL);
@@ -121,9 +142,21 @@ export function VisualizationPage() {
   const objects = useMemo(() => scene?.objects ?? [], [scene]);
   const racks = useMemo(() => objects.filter((o) => o.rack && o.gridCol !== null), [objects]);
   const selected = objects.find((o) => o.id === selectedId) ?? null;
+  const popupRack = objects.find((o) => o.id === popupId && o.rack) ?? null;
+  const trendSensor = objects.find((o) => o.id === trendId && o.sensor) ?? null;
+  // The layout is edited on the 2D map: Edit layout in 3D switches to it and comes back afterwards.
+  const show3d = view === "3d" && can3d && !editing;
+  const equipment = useMemo(() => objects.filter((o) => !o.rack && !o.sensor && o.gridCol !== null), [objects]);
+  const openObject = useCallback((o: SceneObject) => {
+    if (o.rack) setPopupId(o.id);
+    else if (o.sensor) setTrendId(o.id);
+  }, []);
+  const select3d = useCallback((o: SceneObject | null) => setSelectedId(o?.id ?? null), []);
 
   const leaveRoomState = () => {
     setSelectedId(null);
+    setPopupId(null);
+    setTrendId(null);
     setTool(NO_TOOL);
     setHistory(EMPTY_HISTORY);
     setEditError(null);
@@ -445,6 +478,7 @@ export function VisualizationPage() {
             showBackground={showBackground}
             onShowBackground={setShowBackground}
             racks={racks}
+            equipment={equipment}
             selectedId={selectedId}
             onSelect={(o) => setSelectedId(o.id)}
           />
@@ -459,9 +493,22 @@ export function VisualizationPage() {
             title={scene?.roomName ?? room?.name ?? "Floor map"}
             tools={
               <>
-                <ToolButton icon={mdiMagnifyMinusOutline} label="Zoom out" disabled={zoom <= 0.5} onClick={() => setZoom((z) => Math.max(0.5, z / 1.25))} />
-                <ToolButton icon={mdiMagnifyPlusOutline} label="Zoom in" disabled={zoom >= 4} onClick={() => setZoom((z) => Math.min(4, z * 1.25))} />
-                <ToolButton icon={mdiFitToPageOutline} label="Fit" onClick={() => setZoom(1)} />
+                {editing ? null : (
+                  <span className="mr-2" title={can3d ? undefined : "3D needs WebGL, which this browser does not provide"}>
+                    <ButtonGroup size="sm" label="View" value={show3d ? "3d" : "2d"} options={VIEWS} onChange={(v) => (v === "3d" && !can3d ? undefined : setView(v))} />
+                  </span>
+                )}
+                <ToolButton icon={mdiMagnifyMinusOutline} label="Zoom out" disabled={!show3d && zoom <= 0.5} onClick={() => (show3d ? rig.current?.zoom(1.25) : setZoom((z) => Math.max(0.5, z / 1.25)))} />
+                <ToolButton icon={mdiMagnifyPlusOutline} label="Zoom in" disabled={!show3d && zoom >= 4} onClick={() => (show3d ? rig.current?.zoom(0.8) : setZoom((z) => Math.min(4, z * 1.25)))} />
+                <ToolButton
+                  icon={mdiFitToPageOutline}
+                  label="Fit"
+                  onClick={() => {
+                    const home = presetAngles("iso");
+                    if (show3d) rig.current?.goTo(home.azimuthDeg, home.polarDeg);
+                    else setZoom(1);
+                  }}
+                />
                 <ToolButton icon={mdiRefresh} label="Refresh" onClick={() => void sceneQuery.refetch()} />
                 <ToolButton
                   icon={mdiFullscreen}
@@ -471,7 +518,23 @@ export function VisualizationPage() {
               </>
             }
           >
-            {scene ? (
+            {scene && show3d ? (
+              <Suspense fallback={<div className="flex h-full items-center justify-center text-muted">Loading…</div>}>
+                <Floor3D
+                  key={scene.roomId}
+                  ref={rig}
+                  scene={scene}
+                  mode={mode}
+                  thresholds={thresholds}
+                  heatmap={heatmap}
+                  showSensors={showSensors}
+                  backgroundUrl={backgroundUrl}
+                  selectedId={selectedId}
+                  onSelect={select3d}
+                  onOpen={openObject}
+                />
+              </Suspense>
+            ) : scene ? (
               <FloorMap2D
                 scene={scene}
                 mode={mode}
@@ -525,7 +588,16 @@ export function VisualizationPage() {
               />
             </Box>
           ) : selected ? (
-            <Box title={selected.name}>
+            <Box
+              title={selected.name}
+              tools={
+                editing ? undefined : selected.rack ? (
+                  <ToolButton icon={mdiCubeOutline} label="3D rack" onClick={() => setPopupId(selected.id)} />
+                ) : selected.sensor ? (
+                  <ToolButton icon={mdiChartLine} label="Trend" onClick={() => setTrendId(selected.id)} />
+                ) : undefined
+              }
+            >
               {selected.rack && !editing ? (
                 <RackPanel rack={selected} thresholds={thresholds} />
               ) : (
@@ -562,6 +634,17 @@ export function VisualizationPage() {
           )}
         </div>
       </Workspace>
+
+      {popupRack ? (
+        <Suspense fallback={null}>
+          <RackPopup rack={popupRack} thresholds={thresholds} onClose={() => setPopupId(null)} />
+        </Suspense>
+      ) : null}
+      {trendSensor ? (
+        <Suspense fallback={null}>
+          <SensorTrendModal sensor={trendSensor} limits={thresholds.temperature} onClose={() => setTrendId(null)} />
+        </Suspense>
+      ) : null}
     </>
   );
 }

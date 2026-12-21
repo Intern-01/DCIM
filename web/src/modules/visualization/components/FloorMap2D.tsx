@@ -7,6 +7,7 @@ import { useElementSize } from "@/shared/useElementSize";
 
 import type { Scene, SceneObject } from "../api";
 import { backgroundSizeM, useImageSize } from "../background";
+import { liveLines } from "../scene3d";
 import { objectLevel, rackValueText } from "../colours";
 import type { ColourMode, ModeThresholds } from "../colours";
 import { frontEdge, rectOf } from "../geometry";
@@ -160,8 +161,19 @@ export function FloorMap2D({
             const value = rackValueText(o, mode);
             const upright = w < 40 && h >= 56;
             const showValue = Boolean(value) && (upright ? w >= 26 : h >= 34 && w >= 34);
+            // Racks show the colour mode's value; other equipment shows its live values, as many as fit.
+            const extra = o.rack
+              ? showValue
+                ? [{ text: value, bad: false }]
+                : []
+              : w >= 58
+                ? liveLines(o)
+                    .slice(0, Math.max(0, Math.floor((h - 24) / 12)))
+                    .map((l) => ({ text: w >= 120 ? `${l.label} ${l.value}` : l.short, bad: Boolean(l.bad) }))
+                : [];
             const cx = x + w / 2;
             const cy = y + h / 2;
+            const top = cy - extra.length * 6 + 4;
             return (
               <g
                 key={o.id}
@@ -207,14 +219,14 @@ export function FloorMap2D({
                 />
                 {w >= 22 && h >= 22 ? (
                   <g transform={upright ? `rotate(-90 ${cx} ${cy})` : undefined} fill={planned ? INK : ink} textAnchor="middle" pointerEvents="none">
-                    <text x={cx} y={cy + (showValue ? -2 : 4)} fontSize={11} fontWeight={700}>
+                    <text x={cx} y={top} fontSize={11} fontWeight={700}>
                       {o.name}
                     </text>
-                    {showValue ? (
-                      <text x={cx} y={cy + 11} fontSize={10.5}>
-                        {value}
+                    {extra.map((line, i) => (
+                      <text key={i} x={cx} y={top + (i + 1) * 12 + 1} fontSize={10.5} fontWeight={line.bad ? 700 : 400}>
+                        {line.text}
                       </text>
-                    ) : null}
+                    ))}
                   </g>
                 ) : null}
               </g>

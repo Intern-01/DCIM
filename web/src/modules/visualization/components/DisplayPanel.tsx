@@ -5,9 +5,12 @@ import { Checkbox, Select, TextInput } from "@/shared/ui/Field";
 import { Legend, TemperatureScale, ThresholdLegend } from "@/shared/ui/ThresholdLegend";
 
 import type { SceneObject } from "../api";
+import { classLabel } from "@/shared/itemClasses";
+
 import { COLOUR_MODES, rackValue } from "../colours";
 import type { ColourMode, ModeThresholds } from "../colours";
 import type { HeatmapKind } from "../heatmap";
+import { liveLines } from "../scene3d";
 
 export const INITIAL_THRESHOLDS: ModeThresholds = {
   temperature: DEFAULT_THRESHOLDS.inletTempC,
@@ -28,6 +31,8 @@ interface DisplayPanelProps {
   showBackground: boolean;
   onShowBackground: (on: boolean) => void;
   racks: ReadonlyArray<SceneObject>;
+  /** Floor equipment other than racks; listed instead of the racks in rooms that have none (UPS room, generator yard). */
+  equipment?: ReadonlyArray<SceneObject>;
   selectedId: number | null;
   onSelect: (o: SceneObject) => void;
 }
@@ -35,7 +40,7 @@ interface DisplayPanelProps {
 /** Left panel of the floor map: colour mode with its thresholds and legend, heatmap and layers, and the per-rack table. */
 export function DisplayPanel({
   mode, onMode, thresholds, onThresholds, heatmap, onHeatmap, showSensors, onShowSensors, hasBackground, showBackground, onShowBackground,
-  racks, selectedId, onSelect,
+  racks, equipment = [], selectedId, onSelect,
 }: DisplayPanelProps) {
   const info = COLOUR_MODES.find((m) => m.value === mode)!;
   const current: Thresholds | null = mode === "status" ? null : thresholds[mode];
@@ -116,6 +121,33 @@ export function DisplayPanel({
         </div>
       </Box>
 
+      {racks.length === 0 && equipment.length > 0 ? (
+        <Box title="Equipment" flush className="flex min-h-[120px] flex-1 flex-col" bodyClassName="min-h-0 flex-1 overflow-auto">
+          <table className="table table-hover">
+            <thead>
+              <tr>
+                <th>Name</th>
+                <th>Class</th>
+                <th>State</th>
+              </tr>
+            </thead>
+            <tbody>
+              {equipment.map((o) => {
+                const first = liveLines(o)[0];
+                return (
+                  <tr key={o.id} className={o.id === selectedId ? "selected cursor-pointer" : "cursor-pointer"} onClick={() => onSelect(o)}>
+                    <td>
+                      <strong>{o.name}</strong>
+                    </td>
+                    <td>{classLabel(o.itemClass)}</td>
+                    <td className={first?.bad ? "font-bold text-[var(--color-crit)]" : undefined}>{first?.value ?? "—"}</td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </Box>
+      ) : (
       <Box title="Racks" flush className="flex min-h-[120px] flex-1 flex-col" bodyClassName="min-h-0 flex-1 overflow-auto">
         <table className="table table-hover">
           <thead>
@@ -149,6 +181,7 @@ export function DisplayPanel({
           </tbody>
         </table>
       </Box>
+      )}
     </div>
   );
 }

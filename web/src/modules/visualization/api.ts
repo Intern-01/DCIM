@@ -259,6 +259,24 @@ export interface Elevation {
   summary: RackSummary;
 }
 
+export interface TrendSeries {
+  pointId: number;
+  itemName: string;
+  name: string;
+  unit: string | null;
+  values: Array<{ ts: string; avg: number | null; min: number | null; max: number | null }>;
+}
+
+export interface Trend {
+  from: string;
+  to: string;
+  bucket: string;
+  series: TrendSeries[];
+}
+
+export const getTrend = (pointIds: ReadonlyArray<number>, from: Date, to: Date, signal?: AbortSignal) =>
+  apiFetch<Trend>("/api/telemetry/trend", { query: { pointIds: pointIds.join(","), from: from.toISOString(), to: to.toISOString() }, signal });
+
 export const sceneKey = (roomId: number) => ["scene", roomId] as const;
 export const unplacedKey = (roomId: number) => ["unplaced", roomId] as const;
 export const floorPlanKey = (roomId: number) => ["floorplan", roomId] as const;
