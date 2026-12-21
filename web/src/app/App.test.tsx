@@ -55,7 +55,7 @@ test("the top bar has the eight tabs and each one navigates", async () => {
   expect(within(nav).getAllByRole("link").map((a) => a.textContent)).toEqual(NAV_TABS.map((t) => t.label));
 
   const titles: Record<string, string> = {
-    Dashboard: "Dashboard", Visualization: "Floor map", Assets: "Assets", Power: "Power chain",
+    Dashboard: "Dashboard", Visualization: "Floor map", Assets: "Assets", Power: "Power",
     Monitoring: "Monitoring", Events: "Events", Reports: "Reports", Settings: "Settings",
   };
   for (const tab of NAV_TABS) {

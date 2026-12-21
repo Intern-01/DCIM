@@ -1,3 +1,4 @@
+using System.Text.Json.Nodes;
 using System.Net;
 using Dcim.Api.Database;
 using Dcim.Api.Modules.FloorPlans;
@@ -113,5 +114,34 @@ public class SeedTests(DcimApiFactory factory)
         Assert.Equal(32, s["freeU"]!.GetValue<int>());
         Assert.Equal(24, s["largestFreeBlockU"]!.GetValue<int>());   // U16–U39
         Assert.Equal(2, (await api.Get($"/api/racks/{a01}/elevation"))["zeroU"]!.AsArray().Count);
+    }
+
+    [Fact]
+    public async Task Seeded_server_traces_up_to_the_generator()
+    {
+        var hall = await SeedAsync();
+        var (scope, db) = factory.NewDb();
+        using var _ = scope;
+        var srv = await db.Items.Where(i => i.Name == "SRV-A01-01" && i.LocationId == hall).Select(i => i.Id).SingleAsync(TestApi.Ct);
+        var paths = (await api.Get($"/api/power/trace/{srv}"))["paths"]!.AsArray();
+        string Names(JsonNode p) => string.Join(" → ", p["hops"]!.AsArray().Select(h => h!["name"]!.GetValue<string>()));
+        Assert.Equal("SRV-A01-01 → A01-PDU-A → FPDU-1 → UPS-1 → GEN-1", Names(paths[0]!));
+        Assert.Equal("SRV-A01-01 → A01-PDU-B → FPDU-2 → UPS-2 → GEN-1", Names(paths[1]!));
+    }
+
+    [Fact]
+    public async Task Seeded_miswired_rack_is_the_only_power_warning()
+    {
+        var hall = await SeedAsync();
+        var warnings = (await api.Get($"/api/power/warnings?locationId={hall}")).AsArray();
+        var w = Assert.Single(warnings)!;
+        Assert.Equal("same_ups", w["kind"]!.GetValue<string>());
+        Assert.Equal("B05", w["itemName"]!.GetValue<string>());
+        Assert.Contains("UPS-1", w["message"]!.GetValue<string>());
+
+        var tree = await api.Get($"/api/power/tree?locationId={hall}");
+        var gen = Assert.Single(tree["roots"]!.AsArray())!;
+        Assert.Equal("GEN-1", gen["name"]!.GetValue<string>());
+        Assert.Equal(["UPS-1", "UPS-2"], gen["children"]!.AsArray().Select(u => u!["name"]!.GetValue<string>()));
     }
 }

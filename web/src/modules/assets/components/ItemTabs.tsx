@@ -12,6 +12,8 @@ import { ConfirmDialog } from "@/shared/ui/ConfirmDialog";
 
 import { ATTACHMENT_KINDS, attachmentUrl, deleteAttachment, getAttachments, getHistory, getItemDevices, getItemPoints, uploadAttachment } from "../api";
 import type { Attachment, Item, ItemPoint } from "../api";
+import { isSource } from "@/modules/power/api";
+import { DownstreamTables, PortsTable, TraceTable } from "@/modules/power/components/PowerPanels";
 
 const PointTrendModal = lazy(async () => ({ default: (await import("./PointTrendModal")).PointTrendModal }));
 
@@ -29,30 +31,23 @@ function Empty({ cols, children }: { cols: number; children: ReactNode }) {
 
 // ---------------------------------------------------------------- power
 export function PowerTab({ item }: { item: Item }) {
+  const source = isSource(item.itemClass);
   return (
-    <table className="table">
-      <thead>
-        <tr>
-          <th>Kind</th>
-          <th className="num w-[50px]">No.</th>
-          <th>Port</th>
-          <th>Connector</th>
-          <th className="num">Budget (W)</th>
-        </tr>
-      </thead>
-      <tbody>
-        {item.powerPorts.length === 0 ? <Empty cols={5}>No power ports</Empty> : null}
-        {item.powerPorts.map((p) => (
-          <tr key={p.id}>
-            <td>{humanize(p.kind)}</td>
-            <td className="num">{p.portIndex}</td>
-            <td>{p.name}</td>
-            <td>{p.connector ?? "—"}</td>
-            <td className="num">{formatNumber(p.budgetedW, 0)}</td>
-          </tr>
-        ))}
-      </tbody>
-    </table>
+    <>
+      <PortsTable itemId={item.id} itemName={item.name} canFeed={source} />
+      {item.itemClass !== "generator" ? (
+        <>
+          <div className="form-section mx-[10px] mt-[14px]">Trace</div>
+          <TraceTable itemId={item.id} />
+        </>
+      ) : null}
+      {source ? (
+        <>
+          <div className="form-section mx-[10px] mt-[14px]">Feeds</div>
+          <DownstreamTables itemId={item.id} />
+        </>
+      ) : null}
+    </>
   );
 }
 

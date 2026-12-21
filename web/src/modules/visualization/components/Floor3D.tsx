@@ -318,10 +318,12 @@ export interface Floor3DProps {
   onSelect: (o: SceneObject | null) => void;
   /** Click on a rack or a sensor: the page opens the rack pop-up or the trend. */
   onOpen: (o: SceneObject) => void;
+  /** Racks fed by the selected power source: outlined; other racks faint. */
+  fed?: ReadonlySet<number> | null;
 }
 
 /** 3D view of a room. Left-drag turns it, right-drag or Shift-drag pans, the wheel zooms; the pad and the view buttons do the same. */
-export default function Floor3D({ ref, scene, mode, thresholds, heatmap, showSensors, backgroundUrl, selectedId, onSelect, onOpen }: Floor3DProps) {
+export default function Floor3D({ ref, scene, mode, thresholds, heatmap, showSensors, backgroundUrl, selectedId, onSelect, onOpen, fed = null }: Floor3DProps) {
   const { grid } = scene;
   const { width, depth } = floorSize(grid);
   const rig = useRef<RigApi>(null);
@@ -442,9 +444,9 @@ export default function Floor3D({ ref, scene, mode, thresholds, heatmap, showSen
               color={level ? LEVEL_COLOR[level] : classColor(o.itemClass)}
               ink={level ? LEVEL_TEXT[level] : "#ffffff"}
               value={rackValueText(o, mode)}
-              faded={activeRow !== "" && Boolean(o.rack) && o.rack?.rowName !== activeRow}
+              faded={(activeRow !== "" && Boolean(o.rack) && o.rack?.rowName !== activeRow) || (fed !== null && Boolean(o.rack) && !fed.has(o.id))}
               selected={o.id === selectedId}
-              hovered={o.id === hoverId}
+              hovered={o.id === hoverId || Boolean(fed?.has(o.id))}
               onHover={setHoverId}
               onPick={pick}
             />

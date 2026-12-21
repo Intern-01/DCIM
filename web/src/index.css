@@ -976,6 +976,32 @@
   .view input[type="date"]::-webkit-calendar-picker-indicator {
     display: none;
   }
+  /* ---------- power ---------- */
+  .tree-table td {
+    padding-top: 4px;
+    padding-bottom: 4px;
+  }
+  .tree-table tbody tr {
+    cursor: pointer;
+  }
+  .tree-toggle {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    width: 20px;
+    height: 20px;
+    margin-right: 2px;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: var(--color-muted);
+    cursor: pointer;
+  }
+  .tree-toggle:hover {
+    color: var(--color-ink-strong);
+  }
+
   /* tabs along the top of a box */
   .nav-tabs {
     display: flex;

@@ -49,15 +49,18 @@ interface FloorMap2DProps {
   onPointClick?: (xM: number, yM: number) => void;
   /** Calibration points (metres), drawn as markers joined by a line. */
   marks?: ReadonlyArray<{ xM: number; yM: number }>;
+  /** Racks fed by the selected power source: outlined; other racks faint. */
+  fed?: ReadonlySet<number> | null;
 }
 
 const LABEL_MARGIN = 24;
 const GRID_LINE = "#dfe3e8";
 const INK = "#1d2327";
+const FED = "#2b78b0";
 
 /** 2D floor map: tile grid with column letters and row numbers, room drawing, heatmap, objects, sensor pins and the edit ghost. */
 export function FloorMap2D({
-  scene, mode, thresholds, heatmap, showSensors, backgroundUrl, zoom, selectedId, onSelect, ghost, movingId, onTileHover, onTileClick, onPointClick, marks,
+  scene, mode, thresholds, heatmap, showSensors, backgroundUrl, zoom, selectedId, onSelect, ghost, movingId, onTileHover, onTileClick, onPointClick, marks, fed,
 }: FloorMap2DProps) {
   const [boxRef, box] = useElementSize<HTMLDivElement>();
   const { grid } = scene;
@@ -156,6 +159,8 @@ export function FloorMap2D({
             const fill = level ? LEVEL_COLOR[level] : classColor(o.itemClass);
             const ink = level ? LEVEL_TEXT[level] : "#ffffff";
             const selected = o.id === selectedId;
+            const fedRack = Boolean(fed?.has(o.id));
+            const faint = Boolean(fed && o.rack && !fedRack);
             const planned = o.status !== "installed";
             const edge = frontEdge(o.rotationDeg);
             const value = rackValueText(o, mode);
@@ -177,7 +182,7 @@ export function FloorMap2D({
             return (
               <g
                 key={o.id}
-                opacity={o.id === movingId ? 0.3 : 1}
+                opacity={o.id === movingId ? 0.3 : faint ? 0.28 : 1}
                 style={{ cursor: toolActive ? "crosshair" : "pointer" }}
                 pointerEvents={toolActive ? "none" : undefined}
                 role="button"
@@ -203,8 +208,8 @@ export function FloorMap2D({
                   height={h - 3}
                   fill={fill}
                   fillOpacity={planned ? 0.45 : 1}
-                  stroke={selected ? INK : "rgb(0 0 0 / 0.35)"}
-                  strokeWidth={selected ? 2.5 : 1}
+                  stroke={selected ? INK : fedRack ? FED : "rgb(0 0 0 / 0.35)"}
+                  strokeWidth={selected || fedRack ? 3 : 1}
                   strokeDasharray={planned && !selected ? "4 3" : undefined}
                 />
                 <line

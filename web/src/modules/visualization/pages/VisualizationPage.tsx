@@ -1,4 +1,4 @@
-import { mdiChartLine, mdiCubeOutline, mdiFitToPageOutline, mdiFullscreen, mdiMagnifyMinusOutline, mdiMagnifyPlusOutline, mdiPencil, mdiRedo, mdiRefresh, mdiUndo } from "@mdi/js";
+import { mdiChartLine, mdiClose, mdiCubeOutline, mdiFitToPageOutline, mdiFullscreen, mdiMagnifyMinusOutline, mdiMagnifyPlusOutline, mdiPencil, mdiRedo, mdiRefresh, mdiUndo } from "@mdi/js";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router";
@@ -19,6 +19,7 @@ import type { PlacementWrite, SceneObject, UnplacedItem } from "../api";
 import type { ColourMode, ModeThresholds } from "../colours";
 import { DisplayPanel } from "../components/DisplayPanel";
 import { useSystemThresholds } from "../useSystemThresholds";
+import { POWER_KEY, getDownstream, isSource } from "@/modules/power/api";
 import { EditPalette } from "../components/EditPalette";
 import { FloorMap2D } from "../components/FloorMap2D";
 import type { Ghost, Tile } from "../components/FloorMap2D";
@@ -34,6 +35,8 @@ import type { HeatmapKind } from "../heatmap";
 import { presetAngles } from "../scene3d";
 import type { RigApi } from "../three/OrbitRig";
 import { webglAvailable } from "../three/webgl";
+
+const DownstreamTables = lazy(() => import("@/modules/power/components/PowerViews").then((m) => ({ default: m.DownstreamTables })));
 
 // three.js is only downloaded when the 3D view or the rack pop-up is opened.
 const Floor3D = lazy(() => import("../components/Floor3D"));
@@ -146,6 +149,12 @@ export function VisualizationPage() {
   const objects = useMemo(() => scene?.objects ?? [], [scene]);
   const racks = useMemo(() => objects.filter((o) => o.rack && o.gridCol !== null), [objects]);
   const selected = objects.find((o) => o.id === selectedId) ?? null;
+  // Power: a selected UPS, PDU or generator, or ?feeds= from the Power page, marks the racks it feeds.
+  const feedsParam = Number(params.get("feeds")) || null;
+  const powerSelected = selected && !editing && isSource(selected.itemClass) ? selected : null;
+  const feedsId = powerSelected?.id ?? (editing ? null : feedsParam);
+  const feeds = useQuery({ queryKey: [...POWER_KEY, "downstream", feedsId], queryFn: ({ signal }) => getDownstream(feedsId!, signal), enabled: feedsId !== null });
+  const fed = useMemo(() => (feedsId !== null && feeds.data ? new Set(feeds.data.racks.map((r) => r.cabinetId)) : null), [feedsId, feeds.data]);
   const popupRack = objects.find((o) => o.id === popupId && o.rack) ?? null;
   const trendSensor = objects.find((o) => o.id === trendId && o.sensor) ?? null;
   // The layout is edited on the 2D map: Edit layout in 3D switches to it and comes back afterwards.
@@ -156,6 +165,19 @@ export function VisualizationPage() {
     else if (o.sensor) setTrendId(o.id);
   }, []);
   const select3d = useCallback((o: SceneObject | null) => setSelectedId(o?.id ?? null), []);
+
+  const clearFeeds = () => {
+    const next = new URLSearchParams(params);
+    next.delete("feeds");
+    setParams(next, { replace: true });
+  };
+  const goRoom = (target: number, source: number) => {
+    leaveRoomState();
+    const next = new URLSearchParams(params);
+    next.set("room", String(target));
+    next.set("feeds", String(source));
+    setParams(next, { replace: true });
+  };
 
   const leaveRoomState = () => {
     setSelectedId(null);
@@ -537,6 +559,7 @@ export function VisualizationPage() {
                   selectedId={selectedId}
                   onSelect={select3d}
                   onOpen={openObject}
+                  fed={fed}
                 />
               </Suspense>
             ) : scene ? (
@@ -554,6 +577,7 @@ export function VisualizationPage() {
                 movingId={tool.kind === "move" ? tool.objectId : null}
                 onTileHover={tool.kind !== "none" ? setHover : undefined}
                 onTileClick={tool.kind !== "none" ? onTileClick : undefined}
+                fed={fed}
               />
             ) : (
               <div className="flex h-full flex-col items-center justify-center gap-3 text-muted">
@@ -617,7 +641,27 @@ export function VisualizationPage() {
                 />
               )}
             </Box>
-          ) : (
+          ) : null}
+          {powerSelected ? (
+            <Box title="Feeds" flush className="mt-[15px]">
+              <Suspense fallback={null}>
+                <DownstreamTables compact currentRoomId={roomId} itemId={powerSelected.id} onRoom={(r) => goRoom(r, powerSelected.id)} />
+              </Suspense>
+            </Box>
+          ) : null}
+          {!placing && !selected && feedsParam !== null && !editing ? (
+            <Box
+              title={`Fed from ${feeds.data?.name ?? ""}`}
+              flush
+              className="mb-[15px]"
+              tools={<ToolButton icon={mdiClose} label="Clear" onClick={clearFeeds} />}
+            >
+              <Suspense fallback={null}>
+                <DownstreamTables compact currentRoomId={roomId} itemId={feedsParam} onRoom={(r) => goRoom(r, feedsParam)} />
+              </Suspense>
+            </Box>
+          ) : null}
+          {placing || selected ? null : (
             <Box title="Room">
               <dl className="props">
                 <dt>Size</dt>

@@ -32,7 +32,7 @@ export const routes: RouteObject[] = [
       { path: "assets", lazy: page(() => import("@/modules/assets/pages/AssetsPage"), "AssetsPage") },
       { path: "assets/:id", lazy: page(() => import("@/modules/assets/pages/ItemPage"), "ItemPage") },
 
-      { path: "power", element: <SectionPage title="Power chain" /> },
+      { path: "power", lazy: page(() => import("@/modules/power/pages/PowerPage"), "PowerPage") },
       { path: "monitoring", element: <SectionPage title="Monitoring" /> },
 
       { path: "events", element: <Navigate to="/events/active" replace /> },
