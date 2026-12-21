@@ -245,7 +245,7 @@ Order agreed 21-Dec-2026: **visualization first** (2D floor map with Edit layout
 
 ### Phase 6 — Frontend shell
 - **6.1** `apiFetch` (base URL, ProblemDetails → toast), TanStack Query provider. JWT header, 401 handling and protected routes are added in phase 15.
-- **6.2** Layout with top tabs, location picker, quick search, user menu; Tailwind theme tokens matching the mockup (dark navy top bar, blue accent, light grey page, status colours green/amber/red, temperature scale blue → green → yellow → red).
+- **6.2** Layout with top tabs, location picker, quick search, user menu; Enterprise theme matching the mockup: 52 px near-black top bar (#0b1220) with logo mark, tabs, site picker, search with Ctrl K, red/amber alarm count pills, help and user avatar; white breadcrumb bar under it; status bar at the bottom (API, devices online, site time, version); white panels with light borders and small shadow, uppercase 11 px panel titles; tables with uppercase headers, sticky header, zebra rows and hover; 13 px base font; blue #1d4ed8 primary; status colours green/amber/red; temperature scale blue → green → yellow → red.
 - **6.3** Shared kit: `DataTable` (TanStack Table: server paging, sort, column chooser saved in localStorage), form controls, `Drawer`, `Modal`, `StatusBadge`, `Led`, `EChart` wrapper, `ThresholdLegend`.
   **Done when:** tabs navigate, screenshot taken of the empty Visualization tab (the landing page until the dashboard exists).
 

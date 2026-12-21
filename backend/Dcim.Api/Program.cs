@@ -1,10 +1,75 @@
-// DCIM API. Phase 0 skeleton: only proves the project builds and starts.
-// Phase 1 adds controllers, ProblemDetails, CORS, OpenAPI + Scalar, database and health checks.
+using Dcim.Api.Common.Audit;
+using Dcim.Api.Common.Files;
+using Dcim.Api.Common.Health;
+using Dcim.Api.Common.Security;
+using Dcim.Api.Database;
+using Microsoft.AspNetCore.DataProtection;
+using Microsoft.AspNetCore.Diagnostics.HealthChecks;
+using Microsoft.AspNetCore.HttpLogging;
+using Microsoft.EntityFrameworkCore;
+using Scalar.AspNetCore;
+
 var builder = WebApplication.CreateBuilder(args);
+var services = builder.Services;
+var config = builder.Configuration;
+
+// ---- API basics ----
+services.AddControllers();
+services.AddProblemDetails();
+services.AddOpenApi();
+services.AddHttpContextAccessor();
+services.AddSingleton(TimeProvider.System);
+services.AddHttpLogging(o =>
+{
+    o.LoggingFields = HttpLoggingFields.RequestMethod | HttpLoggingFields.RequestPath |
+                      HttpLoggingFields.ResponseStatusCode | HttpLoggingFields.Duration;
+    o.CombineLogs = true;
+});
+
+// The web app (Vite dev server) runs on another port.
+const string WebCors = "web";
+services.AddCors(o => o.AddPolicy(WebCors, p => p
+    .WithOrigins(config.GetSection("Cors:Origins").Get<string[]>() ?? ["http://localhost:5190", "http://127.0.0.1:5190"])
+    .AllowAnyHeader().AllowAnyMethod()));
+
+// ---- Security (placeholders until phase 15: no login, loopback only) ----
+services.AddDcimPolicies();
+services.AddScoped<ICurrentUser, HttpCurrentUser>();
+
+// Encrypts stored device secrets (SNMP community, v3 secrets, SMTP password).
+var storageRoot = Path.Combine(builder.Environment.ContentRootPath, config["Storage:Root"] ?? "storage");
+services.AddDataProtection()
+    .SetApplicationName("DCIM")
+    .PersistKeysToFileSystem(new DirectoryInfo(Path.Combine(storageRoot, "keys")));
+
+// ---- Database ----
+services.AddScoped<AuditInterceptor>();
+services.AddDbContext<DcimDbContext>((sp, o) => o
+    .UseNpgsql(config.GetConnectionString("Dcim")
+               ?? throw new InvalidOperationException("ConnectionStrings:Dcim is not set"))
+    .AddInterceptors(sp.GetRequiredService<AuditInterceptor>()));
+
+// ---- Files ----
+services.AddSingleton<IFileStorage, DiskFileStorage>();
+
+// ---- Health ----
+services.AddHealthChecks()
+    .AddCheck<PostgresHealthCheck>("postgres", tags: ["db"])
+    .AddCheck<QuestDbHealthCheck>("questdb", tags: ["db"]);
 
 var app = builder.Build();
 
-app.MapGet("/api/ping", () => Results.Ok(new { status = "ok", service = "dcim-api" }));
+app.UseHttpLogging();
+app.UseExceptionHandler();
+app.UseStatusCodePages();
+app.UseCors(WebCors);
+app.UseAuthorization();
+
+app.MapOpenApi();                       // /openapi/v1.json
+app.MapScalarApiReference(o => o.WithTitle("DCIM API"));   // /scalar
+app.MapHealthChecks("/api/health", new HealthCheckOptions { ResponseWriter = HealthResponse.WriteAsync });
+app.MapGet("/api/ping", () => Results.Ok(new { status = "ok", service = "dcim-api" })).WithTags("System");
+app.MapControllers();
 
 app.Run();
 

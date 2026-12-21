@@ -7,6 +7,7 @@
     <Deterministic>true</Deterministic>
     <Company>DCIM</Company>
     <Product>DCIM</Product>
+    <Version>0.1.0</Version>
     <NeutralLanguage>en</NeutralLanguage>
   </PropertyGroup>
 </Project>
