@@ -268,6 +268,7 @@ Rule for phase 6+: UI text is labels, values, tables and short validation messag
   - **rack elevation print**: print-to-PDF of Data Hall 1 → 23 pages, one rack each, no app frame (`elevation-print-preview.png`);
   - **backup**: `backup-db.ps1` wrote `backups/dcim-dcim-20261222-011253.dump` (100 kB). **Restore into `dcim_test` not run yet:** the run was stopped by the permission check because it drops and re-creates a database; it needs the developer's approval.
 - **Test data left in the dev database:** none from this phase (device #73 deleted). Phase 9 and 10 data is still there.
+- **Restore check (done after phase 15):** `./scripts/restore-db.ps1 -File backups/dcim-dcim-20261222-011253.dump` into `dcim_test` → 279 items, 250 power links, 260 points, the same as `dcim`.
 
 ## 2026-12-22 · Phase 13 — Dashboards
 
@@ -399,5 +400,5 @@ Rule for phase 6+: UI text is labels, values, tables and short validation messag
 - **Alarms:**
   - Alarm delay timers live in memory: after an API restart a condition waits one more delay.
   - Raise / clear and lock-out counters are not in the audit log.
-- **Backup:** telemetry history (QuestDB) is not backed up. The phase 12 restore check into `dcim_test` is still pending (the command was refused once); see Phase 12.
+- **Backup:** telemetry history (QuestDB) is not backed up. Restore was checked: the phase 12 backup restored into `dcim_test` with the same counts as `dcim` (279 items, 250 power links, 260 points).
 - **Scope:** English only, no licensing, simple alarms only (no escalation, shelving or correlation).
