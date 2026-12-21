@@ -1,0 +1,202 @@
+using System.Net;
+using System.Text.Json;
+using Dcim.Api.Database.Entities;
+using Microsoft.EntityFrameworkCore;
+
+namespace Dcim.Api.Tests;
+
+[Collection(ApiCollection.Name)]
+public class ItemTests(DcimApiFactory factory)
+{
+    private readonly TestApi api = new(factory.CreateClient());
+
+    [Fact]
+    public async Task Name_model_class_and_location_are_required()
+    {
+        var p = await api.Problem(await api.PostRaw("/api/items", new { }), HttpStatusCode.BadRequest);
+        var errors = p["errors"]!.AsObject().Select(e => e.Key).ToList();
+        Assert.Contains("name", errors);
+        Assert.Contains("itemClass", errors);
+        Assert.Contains("modelId", errors);
+        Assert.Contains("locationId", errors);
+    }
+
+    [Fact]
+    public async Task Model_class_must_match_and_location_must_hold_assets()
+    {
+        var (site, room) = await api.RoomAsync();
+        var make = await api.MakeAsync();
+        var server = await api.ServerModelAsync(make);
+        await api.Problem(await api.PostRaw("/api/items", new { name = "X", itemClass = "network", modelId = server, locationId = room }), HttpStatusCode.BadRequest);
+        await api.Problem(await api.PostRaw("/api/items", new { name = "X", itemClass = "server", modelId = server, locationId = site }), HttpStatusCode.BadRequest);
+    }
+
+    [Fact]
+    public async Task Creating_cabinets_and_power_equipment_creates_their_details_and_ports()
+    {
+        var (_, room) = await api.RoomAsync();
+        var make = await api.MakeAsync();
+        var cab = await api.Get($"/api/items/{await api.CabinetAsync(room, await api.CabinetModelAsync(make, 47), 8)}");
+        Assert.Equal(47, cab["cabinet"]!["totalU"]!.GetValue<int>());
+        Assert.Equal(8, cab["cabinet"]!["powerLimitKw"]!.GetValue<double>());
+
+        var upsModel = await api.ModelAsync(make, "ups", "free_standing");
+        await api.Put($"/api/models/{upsModel}/power-port-templates", new object[]
+            { new { name = "Input", portIndex = 1, kind = "inlet" }, new { name = "Out 1", portIndex = 1, kind = "outlet" }, new { name = "Out 2", portIndex = 2, kind = "outlet" } });
+        var ups = await api.Post("/api/items", new { name = TestApi.U("UPS"), itemClass = "ups", modelId = upsModel, locationId = room, power = new { ratingKva = 200, phase = 3 } });
+        Assert.Equal(200, ups["power"]!["ratingKva"]!.GetValue<double>());
+        Assert.Equal(3, ups["powerPorts"]!.AsArray().Count);
+    }
+
+    [Fact]
+    public async Task Installed_items_cannot_be_deleted_until_archived()
+    {
+        var (_, room) = await api.RoomAsync();
+        var make = await api.MakeAsync();
+        var model = await api.CabinetModelAsync(make);
+        var name = TestApi.U("A");
+        var id = TestApi.Id(await api.Post("/api/items", new { name, itemClass = "cabinet", modelId = model, locationId = room, status = "installed" }));
+        await api.Problem(await api.Http.DeleteAsync($"/api/items/{id}", TestApi.Ct), HttpStatusCode.Conflict);
+        await api.Put($"/api/items/{id}", new { name, itemClass = "cabinet", modelId = model, locationId = room, status = "archived" });
+        Assert.Equal(HttpStatusCode.NoContent, (await api.Http.DeleteAsync($"/api/items/{id}", TestApi.Ct)).StatusCode);
+    }
+
+    [Fact]
+    public async Task Admin_required_fields_and_custom_fields_are_enforced()
+    {
+        var (_, room) = await api.RoomAsync();
+        var make = await api.MakeAsync();
+        var model = await api.ModelAsync(make, "storage", "rackable", 2);
+        var (scope, db) = factory.NewDb();
+        using var _ = scope;
+        var required = new RequiredField { ItemClass = "storage", FieldName = "serial_no" };
+        var tier = new CustomFieldDef { Label = TestApi.U("Tier"), FieldType = "select", Options = "[\"Gold\",\"Silver\"]", ItemClasses = ["storage"], IsRequired = true };
+        var tag = new CustomFieldDef { Label = TestApi.U("Contract"), FieldType = "text", ItemClasses = ["storage"], IsUnique = true };
+        var size = new CustomFieldDef { Label = TestApi.U("TB"), FieldType = "number", ItemClasses = ["storage"] };
+        db.AddRange(required, tier, tag, size);
+        await db.SaveChangesAsync(TestApi.Ct);
+        try
+        {
+            var p = await api.Problem(await api.PostRaw("/api/items", new { name = "ST", itemClass = "storage", modelId = model, locationId = room }), HttpStatusCode.BadRequest);
+            Assert.NotNull(p["errors"]!["serialNo"]);
+
+            p = await api.Problem(await api.PostRaw("/api/items", new { name = "ST", itemClass = "storage", modelId = model, locationId = room, serialNo = "S1" }), HttpStatusCode.BadRequest);
+            Assert.NotNull(p["errors"]![$"customFields.{tier.Id}"]);
+
+            p = await api.Problem(await api.PostRaw("/api/items", new
+            {
+                name = "ST", itemClass = "storage", modelId = model, locationId = room, serialNo = "S1",
+                customFields = new Dictionary<string, object> { [tier.Id.ToString()] = "Bronze", [size.Id.ToString()] = "lots" },
+            }), HttpStatusCode.BadRequest);
+            Assert.NotNull(p["errors"]![$"customFields.{tier.Id}"]);
+            Assert.NotNull(p["errors"]![$"customFields.{size.Id}"]);
+
+            var contract = TestApi.U("C");
+            var ok = await api.Post("/api/items", new
+            {
+                name = TestApi.U("ST"), itemClass = "storage", modelId = model, locationId = room, serialNo = "S1",
+                customFields = new Dictionary<string, object> { [tier.Id.ToString()] = "Gold", [tag.Id.ToString()] = contract, [size.Id.ToString()] = "12.5" },
+            });
+            Assert.Equal(12.5, ok["customFields"]![size.Id.ToString()]!.GetValue<double>());
+
+            p = await api.Problem(await api.PostRaw("/api/items", new
+            {
+                name = TestApi.U("ST"), itemClass = "storage", modelId = model, locationId = room, serialNo = "S2",
+                customFields = new Dictionary<string, object> { [tier.Id.ToString()] = "Gold", [tag.Id.ToString()] = contract },
+            }), HttpStatusCode.BadRequest);
+            Assert.Contains("already used", p["errors"]![$"customFields.{tag.Id}"]![0]!.GetValue<string>());
+        }
+        finally
+        {
+            await db.Items.Where(i => i.ItemClass == "storage" && i.ModelId == model).ExecuteDeleteAsync(TestApi.Ct);
+            db.RemoveRange(required, tier, tag, size);
+            await db.SaveChangesAsync(TestApi.Ct);
+        }
+    }
+
+    [Fact]
+    public async Task List_filters_by_location_subtree_class_and_search_and_sorts()
+    {
+        var (site, room) = await api.RoomAsync();
+        var make = await api.MakeAsync();
+        var cabModel = await api.CabinetModelAsync(make);
+        var srv = await api.ServerModelAsync(make, 1);
+        var cab = await api.CabinetAsync(room, cabModel, name: "RACK-B");
+        await api.MountAsync(srv, cab, 1, name: "web-01");
+        await api.MountAsync(srv, cab, 2, name: "db-01");
+
+        var all = await api.Get($"/api/items?locationId={site}&sort=-name");
+        Assert.Equal(3, all["total"]!.GetValue<int>());
+        Assert.Equal("web-01", all["items"]![0]!["name"]!.GetValue<string>());
+        Assert.Contains("›", all["items"]![0]!["locationPath"]!.GetValue<string>());
+        var servers = await api.Get($"/api/items?locationId={site}&class=server&search=db");
+        Assert.Equal("db-01", servers["items"]!.AsArray().Single()!["name"]!.GetValue<string>());
+        Assert.Equal("RACK-B", servers["items"]![0]!["cabinetName"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public async Task Clone_makes_numbered_copies_and_a_cabinet_with_contents()
+    {
+        var (_, room) = await api.RoomAsync();
+        var make = await api.MakeAsync();
+        var cabModel = await api.CabinetModelAsync(make);
+        var srv = await api.ServerModelAsync(make, 2);
+        var cab = await api.CabinetAsync(room, cabModel, name: "A01");
+        await api.Post("/api/items", new { name = "SRV-1", itemClass = "server", modelId = srv, cabinetId = cab, uPosition = 10, serialNo = "SN-1", status = "installed" });
+        await api.MountAsync(srv, cab, 20, name: "SRV-2");
+
+        var copies = (await api.Post($"/api/items/{cab}/clone", new { count = 2, withContents = true })).AsArray();
+        Assert.Equal(["A01-copy-1", "A01-copy-2"], copies.Select(c => c!["name"]!.GetValue<string>()));
+        var copyId = TestApi.Id(copies[0]!);
+        var elevation = await api.Get($"/api/racks/{copyId}/elevation");
+        var items = elevation["items"]!.AsArray();
+        Assert.Equal(2, items.Count);
+        Assert.Equal([20, 10], items.Select(i => i!["uPosition"]!.GetValue<int>()));
+        Assert.All(items, i => Assert.Equal("planned", i!["status"]!.GetValue<string>()));
+        Assert.Contains(items, i => i!["name"]!.GetValue<string>() == "SRV-1-copy-1");
+
+        var serverCopy = await api.Get($"/api/items/{TestApi.Id(items.First(i => i!["name"]!.GetValue<string>() == "SRV-1-copy-1")!)}");
+        Assert.Null(serverCopy["serialNo"]);
+
+        var single = (await api.Post($"/api/items/{TestApi.Id(items[0]!)}/clone", new { count = 1 })).AsArray();
+        Assert.Null(single[0]!["cabinetId"]);   // a copy of a mounted item is not mounted
+    }
+
+    [Fact]
+    public async Task Bulk_patch_changes_all_or_nothing_and_history_records_changes()
+    {
+        var (_, room) = await api.RoomAsync();
+        var make = await api.MakeAsync();
+        var cabModel = await api.CabinetModelAsync(make);
+        var a = await api.CabinetAsync(room, cabModel);
+        var b = await api.CabinetAsync(room, cabModel);
+
+        var r = await api.Ok(await api.Http.PatchAsync("/api/items/bulk", JsonContent(new { ids = new[] { a, b }, changes = new { customer = "Finance", status = "installed" } }), TestApi.Ct));
+        Assert.Equal(2, r["updated"]!.GetValue<int>());
+        await api.Problem(await api.Http.PatchAsync("/api/items/bulk", JsonContent(new { ids = new[] { a, 999999 }, changes = new { customer = "X" } }), TestApi.Ct), HttpStatusCode.BadRequest);
+        Assert.Equal("Finance", (await api.Get($"/api/items/{a}"))["customer"]!.GetValue<string>());
+
+        var history = await api.Get($"/api/items/{a}/history");
+        var entries = history["items"]!.AsArray();
+        Assert.Contains(entries, e => e!["action"]!.GetValue<string>() == "update" && e["field"]!.GetValue<string>() == "customer" && e["newValue"]!.GetValue<string>() == "Finance");
+        Assert.Contains(entries, e => e!["action"]!.GetValue<string>() == "create" && e["field"]!.GetValue<string>() == "name");
+    }
+
+    [Fact]
+    public async Task Attachments_upload_download_and_delete()
+    {
+        var (_, room) = await api.RoomAsync();
+        var make = await api.MakeAsync();
+        var cab = await api.CabinetAsync(room, await api.CabinetModelAsync(make));
+        var form = new MultipartFormDataContent { { new ByteArrayContent("datasheet"u8.ToArray()), "file", "spec.pdf" }, { new StringContent("datasheet"), "kind" } };
+        var att = await api.Ok(await api.Http.PostAsync($"/api/items/{cab}/attachments", form, TestApi.Ct));
+        Assert.Equal("spec.pdf", att["fileName"]!.GetValue<string>());
+        Assert.Equal("datasheet", await api.Http.GetStringAsync($"/api/attachments/{TestApi.Id(att)}", TestApi.Ct));
+        Assert.Equal(1, (await api.Get($"/api/items/{cab}"))["attachmentCount"]!.GetValue<int>());
+        Assert.Equal(HttpStatusCode.NoContent, (await api.Http.DeleteAsync($"/api/attachments/{TestApi.Id(att)}", TestApi.Ct)).StatusCode);
+        var bad = new MultipartFormDataContent { { new ByteArrayContent([1]), "file", "x.bin" }, { new StringContent("selfie"), "kind" } };
+        await api.Problem(await api.Http.PostAsync($"/api/items/{cab}/attachments", bad, TestApi.Ct), HttpStatusCode.BadRequest);
+    }
+
+    private static StringContent JsonContent(object o) => new(JsonSerializer.Serialize(o), System.Text.Encoding.UTF8, "application/json");
+}

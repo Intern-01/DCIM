@@ -1,4 +1,5 @@
 using Dcim.Api.Common.Audit;
+using Dcim.Api.Common.Errors;
 using Dcim.Api.Common.Files;
 using Dcim.Api.Common.Health;
 using Dcim.Api.Common.Security;
@@ -7,6 +8,7 @@ using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Diagnostics.HealthChecks;
 using Microsoft.AspNetCore.HttpLogging;
 using Microsoft.EntityFrameworkCore;
+using FluentValidation;
 using Scalar.AspNetCore;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -16,6 +18,8 @@ var config = builder.Configuration;
 // ---- API basics ----
 services.AddControllers();
 services.AddProblemDetails();
+services.AddExceptionHandler<ApiExceptionHandler>();
+services.AddValidatorsFromAssemblyContaining<Program>();
 services.AddOpenApi();
 services.AddHttpContextAccessor();
 services.AddSingleton(TimeProvider.System);
@@ -48,6 +52,16 @@ services.AddDbContext<DcimDbContext>((sp, o) => o
     .UseNpgsql(config.GetConnectionString("Dcim")
                ?? throw new InvalidOperationException("ConnectionStrings:Dcim is not set"))
     .AddInterceptors(sp.GetRequiredService<AuditInterceptor>()));
+
+// ---- Modules ----
+services.AddScoped<Dcim.Api.Modules.Locations.LocationService>();
+services.AddScoped<Dcim.Api.Modules.Models.ModelService>();
+services.AddScoped<Dcim.Api.Modules.Racks.RackRules>();
+services.AddScoped<Dcim.Api.Modules.Racks.RackService>();
+services.AddScoped<Dcim.Api.Modules.Assets.CustomFieldRules>();
+services.AddScoped<Dcim.Api.Modules.Assets.ItemService>();
+services.AddScoped<Dcim.Api.Modules.Assets.AttachmentService>();
+services.AddScoped<Dcim.Api.Modules.Assets.ImportExportService>();
 
 // ---- Files ----
 services.AddSingleton<IFileStorage, DiskFileStorage>();

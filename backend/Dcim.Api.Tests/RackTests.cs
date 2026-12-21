@@ -1,0 +1,124 @@
+using System.Net;
+
+namespace Dcim.Api.Tests;
+
+[Collection(ApiCollection.Name)]
+public class RackTests(DcimApiFactory factory)
+{
+    private readonly TestApi api = new(factory.CreateClient());
+
+    private async Task<(long Room, long Make, long Cabinet, long Server2U)> SetupAsync(int totalU = 42)
+    {
+        var (_, room) = await api.RoomAsync();
+        var make = await api.MakeAsync();
+        var cab = await api.CabinetAsync(room, await api.CabinetModelAsync(make, totalU));
+        return (room, make, cab, await api.ServerModelAsync(make, 2));
+    }
+
+    [Fact]
+    public async Task Item_must_fit_inside_the_cabinet()
+    {
+        var (_, _, cab, srv) = await SetupAsync();
+        var p = await api.Problem(await api.MountRaw(srv, cab, 42), HttpStatusCode.Conflict);
+        Assert.Contains("U43", p["detail"]!.GetValue<string>());
+        await api.MountAsync(srv, cab, 41);                     // U41–U42 fits exactly
+        await api.Problem(await api.MountRaw(srv, cab, null), HttpStatusCode.BadRequest);
+    }
+
+    [Fact]
+    public async Task Overlap_on_the_same_face_is_rejected_but_other_face_is_allowed()
+    {
+        var (_, _, cab, srv) = await SetupAsync();
+        await api.MountAsync(srv, cab, 10);                     // U10–U11 front
+        var p = await api.Problem(await api.MountRaw(srv, cab, 11), HttpStatusCode.Conflict);
+        Assert.Contains("overlaps", p["detail"]!.GetValue<string>());
+        await api.MountAsync(srv, cab, 11, face: "back");       // back face is free
+        await api.MountAsync(srv, cab, 20, rails: "both");      // free on both faces
+    }
+
+    [Fact]
+    public async Task Both_rails_block_front_and_back()
+    {
+        var (_, _, cab, srv) = await SetupAsync();
+        await api.MountAsync(srv, cab, 5, rails: "both");
+        await api.Problem(await api.MountRaw(srv, cab, 6, face: "back"), HttpStatusCode.Conflict);
+        await api.Problem(await api.MountRaw(srv, cab, 4, face: "front"), HttpStatusCode.Conflict);
+    }
+
+    [Fact]
+    public async Task Zero_U_and_shelf_items_are_exempt_from_U_overlap()
+    {
+        var (_, make, cab, srv) = await SetupAsync();
+        await api.MountAsync(srv, cab, 1);
+        var pdu = await api.ModelAsync(make, "rack_pdu", "zero_u");
+        await api.MountAsync(pdu, cab, null, cls: "rack_pdu");
+        await api.MountAsync(pdu, cab, null, cls: "rack_pdu");
+        var shelfItem = await api.ModelAsync(make, "network", "shelf", 1);
+        await api.MountAsync(shelfItem, cab, 1, cls: "network");
+        await api.Problem(await api.MountRaw(pdu, cab, 3, cls: "rack_pdu"), HttpStatusCode.BadRequest);
+
+        var elevation = await api.Get($"/api/racks/{cab}/elevation");
+        Assert.Equal(2, elevation["zeroU"]!.AsArray().Count);
+    }
+
+    [Fact]
+    public async Task Free_standing_equipment_cannot_go_in_a_rack()
+    {
+        var (_, make, cab, _) = await SetupAsync();
+        var ups = await api.ModelAsync(make, "ups", "free_standing");
+        await api.Problem(await api.MountRaw(ups, cab, 1, cls: "ups"), HttpStatusCode.BadRequest);
+    }
+
+    [Fact]
+    public async Task Moving_an_item_rechecks_the_rules_and_ignores_itself()
+    {
+        var (_, _, cab, srv) = await SetupAsync();
+        var a = await api.MountAsync(srv, cab, 10);
+        await api.MountAsync(srv, cab, 20);
+        var moved = await api.Put($"/api/items/{a}/rack-position", new { cabinetId = cab, uPosition = 11, face = "front" });  // overlaps only itself
+        Assert.Equal(11, moved["uPosition"]!.GetValue<int>());
+        await api.Problem(await api.PutRaw($"/api/items/{a}/rack-position", new { cabinetId = cab, uPosition = 19 }), HttpStatusCode.Conflict);
+        var unmounted = await api.Put($"/api/items/{a}/rack-position", new { cabinetId = (long?)null });
+        Assert.Null(unmounted["uPosition"]);
+    }
+
+    [Fact]
+    public async Task Reserved_U_blocks_placement_and_overlapping_reservations()
+    {
+        var (_, _, cab, srv) = await SetupAsync();
+        await api.Post($"/api/racks/{cab}/reservations", new { uFrom = 30, uTo = 33, reservedFor = "Project X" });
+        var p = await api.Problem(await api.MountRaw(srv, cab, 32), HttpStatusCode.Conflict);
+        Assert.Contains("Project X", p["detail"]!.GetValue<string>());
+        await api.Problem(await api.PostRaw($"/api/racks/{cab}/reservations", new { uFrom = 33, uTo = 35 }), HttpStatusCode.Conflict);
+        await api.MountAsync(srv, cab, 10);
+        await api.Problem(await api.PostRaw($"/api/racks/{cab}/reservations", new { uFrom = 11, uTo = 12 }), HttpStatusCode.Conflict);
+    }
+
+    [Fact]
+    public async Task Elevation_summary_counts_used_free_largest_block_power_and_weight()
+    {
+        var (_, make, cab, srv2u) = await SetupAsync();          // 42U, 6 kW limit, 400 W / 20 kg per 2U server
+        var srv1u = await api.ServerModelAsync(make, 1, typicalW: 250, weightKg: 10);
+        await api.MountAsync(srv2u, cab, 1);                     // U1–2
+        await api.MountAsync(srv2u, cab, 3);                     // U3–4
+        await api.MountAsync(srv1u, cab, 10);                    // U10
+        await api.MountAsync(srv2u, cab, 3, face: "back");       // same U on back: does not add used U
+        await api.Post($"/api/racks/{cab}/reservations", new { uFrom = 20, uTo = 21 });
+
+        var e = await api.Get($"/api/racks/{cab}/elevation");
+        var s = e["summary"]!;
+        Assert.Equal(42, s["totalU"]!.GetValue<int>());
+        Assert.Equal(5, s["usedU"]!.GetValue<int>());
+        Assert.Equal(37, s["freeU"]!.GetValue<int>());
+        Assert.Equal(2, s["reservedU"]!.GetValue<int>());
+        Assert.Equal(21, s["largestFreeBlockU"]!.GetValue<int>());          // U22–U42
+        Assert.Equal(4, s["itemCount"]!.GetValue<int>());
+        Assert.Equal(1450, s["budgetedW"]!.GetValue<double>());
+        Assert.Equal(24.2, s["budgetPct"]!.GetValue<double>());
+        Assert.Equal(70, s["weightKg"]!.GetValue<double>());
+        Assert.Equal(Math.Round(1450 * 3.412), s["budgetedBtu"]!.GetValue<double>());
+        Assert.Equal(26.1, s["ampsCapacity"]!.GetValue<double>());
+        Assert.Null(s["measuredKw"]);
+        Assert.Equal([10, 3, 3, 1], e["items"]!.AsArray().Select(i => i!["uPosition"]!.GetValue<int>()));
+    }
+}

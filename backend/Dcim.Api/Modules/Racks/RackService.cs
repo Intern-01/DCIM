@@ -1,0 +1,148 @@
+using Dcim.Api.Common;
+using Dcim.Api.Common.Errors;
+using Dcim.Api.Database;
+using Dcim.Api.Database.Entities;
+using FluentValidation;
+using Microsoft.EntityFrameworkCore;
+
+namespace Dcim.Api.Modules.Racks;
+
+public sealed class RackService(DcimDbContext db, TimeProvider clock)
+{
+    /// <summary>Volts used to turn budgeted watts into amps until measured values exist.</summary>
+    public const double NominalVoltage = 230;
+    public const double BtuPerWatt = 3.412;
+    private static readonly string[] Passive = [ItemClasses.Passive];
+
+    public async Task<ElevationDto> ElevationAsync(long cabinetId, CancellationToken ct)
+    {
+        var (cabinet, details, rowName) = await LoadCabinetAsync(cabinetId, ct);
+        var contents = await ContentsAsync(cabinetId, ct);
+        var reservations = await ReservationsAsync(cabinetId, ct);
+        var summary = Summarize(cabinet, details, contents, reservations);
+        var index = await LocationIndex.LoadAsync(db, ct);
+
+        return new ElevationDto(cabinet.Id, cabinet.Name, index.Path(cabinet.LocationId), rowName, summary.TotalU,
+            contents.Where(c => c.UPosition is not null && c.Mounting != "zero_u").OrderByDescending(c => c.UPosition).ToList(),
+            contents.Where(c => c.Mounting == "zero_u").OrderBy(c => c.ZeroUSide).ThenBy(c => c.Name).ToList(),
+            contents.Where(c => c.UPosition is null && c.Mounting != "zero_u").OrderBy(c => c.Name).ToList(),
+            reservations, summary);
+    }
+
+    public async Task<RackSummaryDto> SummaryAsync(long cabinetId, CancellationToken ct)
+    {
+        var (cabinet, details, _) = await LoadCabinetAsync(cabinetId, ct);
+        return Summarize(cabinet, details, await ContentsAsync(cabinetId, ct), await ReservationsAsync(cabinetId, ct));
+    }
+
+    public async Task<List<ReservationDto>> ReservationsAsync(long cabinetId, CancellationToken ct)
+    {
+        await LoadCabinetAsync(cabinetId, ct);
+        var now = clock.GetUtcNow().UtcDateTime;
+        return await db.Reservations.AsNoTracking().Where(r => r.CabinetId == cabinetId).OrderByDescending(r => r.UFrom)
+            .Select(r => new ReservationDto(r.Id, r.UFrom, r.UTo, r.Face, r.ReservedFor, r.RequestedBy, r.ExpiresAt, r.ExpiresAt != null && r.ExpiresAt <= now))
+            .ToListAsync(ct);
+    }
+
+    /// <summary>Reserve a free U range (no item and no other live reservation on that face).</summary>
+    public async Task<ReservationDto> ReserveAsync(long cabinetId, ReservationWriteDto dto, IValidator<ReservationWriteDto> validator, CancellationToken ct)
+    {
+        await validator.EnsureValidAsync(dto, ct);
+        await LoadCabinetAsync(cabinetId, ct);
+        var totalU = await new RackRules(db).TotalUAsync(cabinetId, ct);
+        if (dto.UTo > totalU) throw ApiException.Invalid("uTo", $"The cabinet has {totalU}U.");
+        var face = new HashSet<string> { dto.Face };
+
+        foreach (var c in (await ContentsAsync(cabinetId, ct)).Where(c => c.UPosition is not null && c.Mounting == "rackable"))
+        {
+            var top = c.UPosition!.Value + c.RuHeight - 1;
+            if (c.UPosition <= dto.UTo && top >= dto.UFrom && RackRules.Faces(c.Face, c.Rails).Overlaps(face))
+                throw ApiException.Conflict($"U{dto.UFrom}–U{dto.UTo} overlaps {c.Name} (U{c.UPosition}–U{top}).");
+        }
+        var now = clock.GetUtcNow().UtcDateTime;
+        if (await db.Reservations.AnyAsync(r => r.CabinetId == cabinetId && r.Face == dto.Face && r.UFrom <= dto.UTo && r.UTo >= dto.UFrom
+                                                && (r.ExpiresAt == null || r.ExpiresAt > now), ct))
+            throw ApiException.Conflict($"U{dto.UFrom}–U{dto.UTo} overlaps an existing reservation.");
+
+        var r = new Reservation
+        {
+            CabinetId = cabinetId, UFrom = dto.UFrom, UTo = dto.UTo, Face = dto.Face, ReservedFor = dto.ReservedFor,
+            RequestedBy = dto.RequestedBy, ExpiresAt = dto.ExpiresAt?.ToUniversalTime(),
+        };
+        db.Reservations.Add(r);
+        await db.SaveChangesAsync(ct);
+        return new ReservationDto(r.Id, r.UFrom, r.UTo, r.Face, r.ReservedFor, r.RequestedBy, r.ExpiresAt, false);
+    }
+
+    public async Task DeleteReservationAsync(long id, CancellationToken ct)
+    {
+        var r = await db.Reservations.FirstOrDefaultAsync(x => x.Id == id, ct) ?? throw ApiException.NotFound("Reservation", id);
+        db.Reservations.Remove(r);
+        await db.SaveChangesAsync(ct);
+    }
+
+    // ---- helpers ----
+    private async Task<(Item Cabinet, CabinetDetail? Details, string? RowName)> LoadCabinetAsync(long cabinetId, CancellationToken ct)
+    {
+        var cabinet = await db.Items.AsNoTracking().FirstOrDefaultAsync(i => i.Id == cabinetId, ct) ?? throw ApiException.NotFound("Cabinet", cabinetId);
+        if (cabinet.ItemClass != ItemClasses.Cabinet) throw ApiException.Invalid("id", $"{cabinet.Name} is not a cabinet.");
+        var details = await db.CabinetDetails.AsNoTracking().FirstOrDefaultAsync(c => c.ItemId == cabinetId, ct);
+        var rowName = details?.RowId is { } rowId ? await db.Rows.Where(r => r.Id == rowId).Select(r => r.Name).FirstOrDefaultAsync(ct) : null;
+        return (cabinet, details, rowName);
+    }
+
+    private Task<List<ElevationItemDto>> ContentsAsync(long cabinetId, CancellationToken ct) =>
+        (from i in db.Items.AsNoTracking()
+         join m0 in db.Models on i.ModelId equals m0.Id into mj
+         from m in mj.DefaultIfEmpty()
+         join k0 in db.Makes on m.MakeId equals k0.Id into kj
+         from k in kj.DefaultIfEmpty()
+         where i.CabinetId == cabinetId
+         select new ElevationItemDto(i.Id, i.Name, i.ItemClass, i.Status, k.Name, m.Name, m.Mounting ?? "rackable", i.UPosition,
+             m.RuHeight == null || m.RuHeight < 1 ? 1 : m.RuHeight.Value, i.Face, i.Rails, i.ZeroUSide,
+             i.BudgetedW ?? m.TypicalW ?? m.NameplateW, m.WeightKg)).ToListAsync(ct);
+
+    private RackSummaryDto Summarize(Item cabinet, CabinetDetail? details, List<ElevationItemDto> contents, List<ReservationDto> reservations)
+    {
+        var totalU = details?.TotalU ?? RackRules.DefaultTotalU;
+        var used = new bool[totalU + 1];
+        foreach (var c in contents.Where(c => c.UPosition is not null && c.Mounting is "rackable" or "shelf"))
+            for (var u = c.UPosition!.Value; u < c.UPosition.Value + c.RuHeight && u <= totalU; u++) used[u] = true;
+        var reserved = new bool[totalU + 1];
+        foreach (var r in reservations.Where(r => !r.Expired))
+            for (var u = r.UFrom; u <= r.UTo && u <= totalU; u++) if (!used[u]) reserved[u] = true;
+
+        var usedU = used.Count(x => x);
+        var reservedU = reserved.Count(x => x);
+        int largest = 0, run = 0;
+        for (var u = 1; u <= totalU; u++)
+        {
+            run = used[u] || reserved[u] ? 0 : run + 1;
+            largest = Math.Max(largest, run);
+        }
+
+        var budgetedW = contents.Where(c => c.Status != ItemStatuses.Archived).Sum(c => c.BudgetedW ?? 0);
+        var limitKw = details?.PowerLimitKw;
+        var weight = contents.Sum(c => c.WeightKg ?? 0);
+        var devices = contents.Count(c => !Passive.Contains(c.ItemClass));
+        double? ampsCapacity = limitKw is null ? null : Math.Round(limitKw.Value * 1000 / NominalVoltage, 1);
+
+        return new RackSummaryDto(
+            cabinet.Id, cabinet.Name, totalU, usedU, totalU - usedU, reservedU, largest, Math.Round(100.0 * usedU / totalU, 1),
+            contents.Count, devices,
+            Math.Round(budgetedW, 1), limitKw, limitKw is > 0 ? Math.Round(budgetedW / (limitKw.Value * 10), 1) : null, null,
+            Math.Round(weight, 1), details?.MaxWeightKg,
+            ampsCapacity, Math.Round(budgetedW / NominalVoltage, 1), null,
+            limitKw is null ? null : Math.Round(limitKw.Value * 1000 * BtuPerWatt), Math.Round(budgetedW * BtuPerWatt), null);
+    }
+}
+
+public sealed class ReservationWriteValidator : AbstractValidator<ReservationWriteDto>
+{
+    public ReservationWriteValidator()
+    {
+        RuleFor(x => x.UFrom).GreaterThanOrEqualTo(1);
+        RuleFor(x => x.UTo).GreaterThanOrEqualTo(x => x.UFrom).WithMessage("The last U must not be below the first U.");
+        RuleFor(x => x.Face).Must(f => f is "front" or "back").WithMessage("Face must be front or back.");
+    }
+}

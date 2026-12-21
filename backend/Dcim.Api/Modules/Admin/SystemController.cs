@@ -4,7 +4,7 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 
-namespace Dcim.Api.Modules.System;
+namespace Dcim.Api.Modules.Admin;
 
 public record SystemInfoDto(string Name, string Version, string Environment, DateTime ServerTimeUtc, int SettingsCount, string CurrentUser);
 
