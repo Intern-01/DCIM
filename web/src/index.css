@@ -944,6 +944,83 @@
     max-height: 100%;
     object-fit: contain;
   }
+  /* ---------- assets ---------- */
+  fieldset {
+    min-width: 0;
+    margin: 0;
+    padding: 0;
+    border: 0;
+  }
+  /* item page in view mode: the same layout, values read as text */
+  .view .form-control,
+  .view .form-control:disabled {
+    border-color: transparent;
+    background: transparent;
+    color: var(--color-ink-strong);
+    padding-left: 0;
+    cursor: default;
+    opacity: 1;
+    -webkit-text-fill-color: var(--color-ink-strong);
+  }
+  .view select.form-control {
+    appearance: none;
+    background-image: none;
+  }
+  .view .form-control::placeholder {
+    color: var(--color-muted);
+    -webkit-text-fill-color: var(--color-muted);
+  }
+  .view .required::before {
+    content: none;
+  }
+  .view input[type="date"]::-webkit-calendar-picker-indicator {
+    display: none;
+  }
+  /* tabs along the top of a box */
+  .nav-tabs {
+    display: flex;
+    flex-wrap: wrap;
+    padding: 0 4px;
+    border-bottom: 1px solid var(--color-line);
+    background: #f7f8fa;
+  }
+  .nav-tabs button {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    margin-bottom: -1px;
+    padding: 9px 14px 8px;
+    border: 1px solid transparent;
+    border-top: 3px solid transparent;
+    background: transparent;
+    color: var(--color-muted);
+    font: inherit;
+    cursor: pointer;
+  }
+  .nav-tabs button:hover {
+    color: var(--color-ink-strong);
+  }
+  .nav-tabs .active,
+  .nav-tabs .active:hover {
+    border-color: var(--color-line);
+    border-top-color: var(--color-primary);
+    border-bottom-color: var(--color-surface);
+    background: var(--color-surface);
+    color: var(--color-ink-strong);
+    font-weight: 600;
+  }
+  .nav-tabs .count {
+    min-width: 18px;
+    padding: 0 5px;
+    border-radius: 9px;
+    background: #dfe3e8;
+    color: var(--color-ink);
+    font-size: 11px;
+    font-weight: 600;
+    line-height: 17px;
+    text-align: center;
+  }
+
   /* text button that reads as a link inside a table */
   .link {
     padding: 0;

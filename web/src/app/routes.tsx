@@ -29,8 +29,8 @@ export const routes: RouteObject[] = [
 
       { path: "visualization", element: <VisualizationPage /> },
 
-      { path: "assets", element: <SectionPage title="Assets" /> },
-      { path: "assets/:id", element: <SectionPage title="Item" breadcrumb={[{ label: "Assets", to: "/assets" }, { label: "Item" }]} /> },
+      { path: "assets", lazy: page(() => import("@/modules/assets/pages/AssetsPage"), "AssetsPage") },
+      { path: "assets/:id", lazy: page(() => import("@/modules/assets/pages/ItemPage"), "ItemPage") },
 
       { path: "power", element: <SectionPage title="Power chain" /> },
       { path: "monitoring", element: <SectionPage title="Monitoring" /> },

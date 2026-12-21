@@ -121,4 +121,22 @@ public class RackTests(DcimApiFactory factory)
         Assert.Null(s["measuredKw"]);
         Assert.Equal([10, 3, 3, 1], e["items"]!.AsArray().Select(i => i!["uPosition"]!.GetValue<int>()));
     }
+
+    [Fact]
+    public async Task Elevation_items_say_which_model_images_exist()
+    {
+        var (_, _, cab, srv) = await SetupAsync();
+        var item = await api.MountAsync(srv, cab, 5);
+        byte[] png = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 0];
+        var form = new MultipartFormDataContent();
+        var part = new ByteArrayContent(png);
+        part.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("image/png");
+        form.Add(part, "file", "front.png");
+        await api.Ok(await api.Http.PostAsync($"/api/models/{srv}/image?face=front", form, TestApi.Ct));
+
+        var row = (await api.Get($"/api/racks/{cab}/elevation"))["items"]!.AsArray().Single(i => TestApi.Id(i!) == item)!;
+        Assert.Equal(srv, row["modelId"]!.GetValue<long>());
+        Assert.True(row["hasFrontImage"]!.GetValue<bool>());
+        Assert.False(row["hasRearImage"]!.GetValue<bool>());
+    }
 }

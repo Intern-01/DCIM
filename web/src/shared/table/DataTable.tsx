@@ -11,7 +11,10 @@ import { Icon } from "@/shared/ui/Icon";
 export interface DataColumn<T extends RowData> {
   /** Also the sort key sent to the API. */
   id: string;
-  header: string;
+  /** Text, or a control such as a select-all box (then give `label`). */
+  header: ReactNode;
+  /** Name in the column chooser when the header is not text. */
+  label?: string;
   cell: (row: T) => ReactNode;
   sortable?: boolean;
   /** Right-aligned numbers. */
@@ -107,7 +110,7 @@ export function DataTable<T extends RowData>({
     () =>
       columns.map((c) => ({
         id: c.id,
-        header: c.header,
+        header: typeof c.header === "string" ? c.header : (c.label ?? c.id),
         cell: (ctx) => c.cell(ctx.row.original),
         enableSorting: Boolean(c.sortable && onSortChange),
         enableHiding: c.hideable !== false,
@@ -153,7 +156,7 @@ export function DataTable<T extends RowData>({
               {table.getAllLeafColumns().filter((c) => c.getCanHide()).map((c) => (
                 <label key={c.id}>
                   <input type="checkbox" checked={c.getIsVisible()} onChange={c.getToggleVisibilityHandler()} />
-                  {byId.get(c.id)?.header ?? c.id}
+                  {byId.get(c.id)?.label ?? byId.get(c.id)?.header ?? c.id}
                 </label>
               ))}
             </div>

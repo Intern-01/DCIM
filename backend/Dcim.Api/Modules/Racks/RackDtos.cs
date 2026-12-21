@@ -2,7 +2,8 @@ namespace Dcim.Api.Modules.Racks;
 
 public record ElevationItemDto(
     long Id, string Name, string ItemClass, string Status, string? MakeName, string? ModelName, string Mounting,
-    int? UPosition, int RuHeight, string? Face, string? Rails, string? ZeroUSide, double? BudgetedW, double? WeightKg);
+    int? UPosition, int RuHeight, string? Face, string? Rails, string? ZeroUSide, double? BudgetedW, double? WeightKg,
+    long? ModelId = null, bool HasFrontImage = false, bool HasRearImage = false);
 
 public record ReservationDto(long Id, int UFrom, int UTo, string Face, string? ReservedFor, string? RequestedBy, DateTime? ExpiresAt, bool Expired);
 

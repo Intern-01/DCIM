@@ -105,7 +105,8 @@ public sealed class RackService(DcimDbContext db, TimeProvider clock, Dcim.Api.M
          where i.CabinetId == cabinetId
          select new ElevationItemDto(i.Id, i.Name, i.ItemClass, i.Status, k.Name, m.Name, m.Mounting ?? "rackable", i.UPosition,
              m.RuHeight == null || m.RuHeight < 1 ? 1 : m.RuHeight.Value, i.Face, i.Rails, i.ZeroUSide,
-             i.BudgetedW ?? m.TypicalW ?? m.NameplateW, m.WeightKg)).ToListAsync(ct);
+             i.BudgetedW ?? m.TypicalW ?? m.NameplateW, m.WeightKg,
+             i.ModelId, m.FrontImagePath != null, m.RearImagePath != null)).ToListAsync(ct);
 
     private static RackSummaryDto Summarize(Item cabinet, CabinetDetail? details, List<ElevationItemDto> contents, List<ReservationDto> reservations,
         Dcim.Api.Modules.Telemetry.RackLive? live)
