@@ -1,7 +1,11 @@
+using System.Net.Http.Headers;
+using Dcim.Api.Common.Security;
 using Dcim.Api.Database;
+using Dcim.Api.Database.Entities;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.Configuration;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
 
@@ -45,6 +49,52 @@ public sealed class DcimApiFactory : WebApplicationFactory<Program>, IAsyncLifet
     {
         await base.DisposeAsync();
         try { Directory.Delete(StorageRoot, recursive: true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+    }
+
+    /// <summary>
+    /// Every client signs in as the seeded <c>admin</c> (its first-sign-in password change is skipped for tests);
+    /// <see cref="ClientAs"/> gives a client for another role.
+    /// </summary>
+    protected override void ConfigureClient(HttpClient client)
+    {
+        base.ConfigureClient(client);
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", TokenFor("admin"));
+    }
+
+    /// <summary>A bearer token for an existing user, without the "must change password" claim.</summary>
+    public string TokenFor(string username)
+    {
+        using var scope = Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<DcimDbContext>();
+        var user = db.Users.AsNoTracking().Single(u => u.Username == username);
+        user.MustChangePassword = false;
+        return scope.ServiceProvider.GetRequiredService<TokenService>().Issue(user, TimeSpan.FromHours(1)).Token;
+    }
+
+    /// <summary>A client without a token.</summary>
+    public HttpClient AnonymousClient()
+    {
+        var client = CreateClient();
+        client.DefaultRequestHeaders.Authorization = null;
+        return client;
+    }
+
+    /// <summary>A client signed in as a new user with this role (and location scope, if given).</summary>
+    public HttpClient ClientAs(string role, params long[] scopeLocationIds)
+    {
+        var username = $"{role}-{Guid.NewGuid().ToString("N")[..8]}";
+        using (var scope = Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<DcimDbContext>();
+            var user = new User { Username = username, Role = role, PasswordHash = "x" };
+            db.Users.Add(user);
+            db.SaveChanges();
+            foreach (var id in scopeLocationIds) db.UserLocationScopes.Add(new UserLocationScope { UserId = user.Id, LocationId = id });
+            db.SaveChanges();
+        }
+        var client = CreateClient();
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", TokenFor(username));
+        return client;
     }
 
     /// <summary>A DbContext from the app's own container (with the audit interceptor).</summary>

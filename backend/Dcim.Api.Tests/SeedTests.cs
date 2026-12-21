@@ -1,5 +1,6 @@
 using System.Text.Json.Nodes;
 using System.Net;
+using System.Net.Http.Json;
 using Dcim.Api.Database;
 using Dcim.Api.Modules.FloorPlans;
 using Microsoft.EntityFrameworkCore;
@@ -205,5 +206,18 @@ public class SeedTests(DcimApiFactory factory)
 
         await api.Problem(await api.Http.GetAsync($"/api/dashboard/environment?hours=0", TestApi.Ct), HttpStatusCode.BadRequest);
         await api.Problem(await api.Http.GetAsync($"/api/dashboard/overview?locationId=999999", TestApi.Ct), HttpStatusCode.NotFound);
+    }
+
+    [Fact]
+    public async Task Seeded_editor_and_viewer_sign_in_with_the_demo_password_and_must_change_it()
+    {
+        await SeedAsync();
+        foreach (var (name, role) in new[] { ("editor", "editor"), ("viewer", "viewer") })
+        {
+            var r = await factory.AnonymousClient().PostAsJsonAsync("/api/auth/login", new { username = name, password = "ChangeMe!123" }, TestApi.Ct);
+            var login = await api.Ok(r);
+            Assert.Equal(role, login["user"]!["role"]!.GetValue<string>());
+            Assert.True(login["user"]!["mustChangePassword"]!.GetValue<bool>());
+        }
     }
 }

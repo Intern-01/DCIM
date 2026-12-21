@@ -9,7 +9,8 @@ namespace Dcim.Api.Modules.Collection;
 
 public sealed class DeviceService(
     DcimDbContext db, DeviceSecrets secrets, DeviceReader reader, LatestValueCache cache,
-    IValidator<DeviceWriteDto> deviceValidator, IValidator<PointWriteDto> pointValidator, Dcim.Api.Modules.Alarms.AlarmService alarmRules)
+    IValidator<DeviceWriteDto> deviceValidator, IValidator<PointWriteDto> pointValidator, Dcim.Api.Modules.Alarms.AlarmService alarmRules,
+    Dcim.Api.Common.Security.LocationScope scope)
 {
     // ---- devices ----
     public async Task<List<DeviceDto>> ListAsync(long? itemId, string? protocol, string? status, CancellationToken ct)
@@ -18,6 +19,11 @@ public sealed class DeviceService(
         if (itemId is not null) q = q.Where(d => d.ItemId == itemId);
         if (!string.IsNullOrEmpty(protocol)) q = q.Where(d => d.Protocol == protocol);
         if (!string.IsNullOrEmpty(status)) q = q.Where(d => d.CommStatus == status);
+        if (await scope.AllowedAsync(ct) is { } allowed)
+        {
+            var visible = allowed.ToList();
+            q = q.Where(d => db.Items.Any(i => i.Id == d.ItemId && visible.Contains(i.LocationId)));
+        }
         return [.. (await Project(q).ToListAsync(ct)).OrderBy(d => d.ItemName, StringComparer.OrdinalIgnoreCase).ThenBy(d => d.Id)];
     }
 

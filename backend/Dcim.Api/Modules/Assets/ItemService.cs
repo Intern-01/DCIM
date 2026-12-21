@@ -16,13 +16,13 @@ namespace Dcim.Api.Modules.Assets;
 public sealed class ItemService(
     DcimDbContext db, RackRules rackRules, FloorPlanRules floorRules, CustomFieldRules customFields, IFileStorage files,
     IValidator<ItemWriteDto> validator, IValidator<RackPositionDto> positionValidator,
-    IValidator<CloneDto> cloneValidator, IValidator<BulkPatchDto> bulkValidator)
+    IValidator<CloneDto> cloneValidator, IValidator<BulkPatchDto> bulkValidator, Dcim.Api.Common.Security.LocationScope scope)
 {
     // =========================================================== read
     public async Task<PagedResult<ItemListDto>> ListAsync(ItemFilter filter, PageRequest page, CancellationToken ct)
     {
         var index = await LocationIndex.LoadAsync(db, ct);
-        var result = await Filtered(filter, index).ToPagedAsync(page, nameof(ItemListDto.Name), ct);
+        var result = await Filtered(filter, index, await scope.AllowedAsync(ct)).ToPagedAsync(page, nameof(ItemListDto.Name), ct);
         foreach (var row in result.Items) row.LocationPath = index.Path(row.LocationId);
         return result;
     }
@@ -31,14 +31,15 @@ public sealed class ItemService(
     public async Task<List<ItemListDto>> AllAsync(ItemFilter filter, int max, CancellationToken ct)
     {
         var index = await LocationIndex.LoadAsync(db, ct);
-        var rows = await Filtered(filter, index).OrderBy(i => i.Name).Take(max).ToListAsync(ct);
+        var rows = await Filtered(filter, index, await scope.AllowedAsync(ct)).OrderBy(i => i.Name).Take(max).ToListAsync(ct);
         foreach (var row in rows) row.LocationPath = index.Path(row.LocationId);
         return rows;
     }
 
-    private IQueryable<ItemListDto> Filtered(ItemFilter f, LocationIndex index)
+    private IQueryable<ItemListDto> Filtered(ItemFilter f, LocationIndex index, HashSet<long>? allowed)
     {
         var q = db.Items.AsNoTracking();
+        if (allowed is not null) { var visible = allowed.ToList(); q = q.Where(i => visible.Contains(i.LocationId)); }
         if (!string.IsNullOrWhiteSpace(f.ItemClass)) q = q.Where(i => i.ItemClass == f.ItemClass);
         if (!string.IsNullOrWhiteSpace(f.Status)) q = q.Where(i => i.Status == f.Status);
         if (f.CabinetId is not null) q = q.Where(i => i.CabinetId == f.CabinetId);
@@ -73,6 +74,7 @@ public sealed class ItemService(
     public async Task<ItemDto> GetAsync(long id, CancellationToken ct)
     {
         var i = await db.Items.AsNoTracking().FirstOrDefaultAsync(x => x.Id == id, ct) ?? throw ApiException.NotFound("Item", id);
+        await scope.EnsureVisibleAsync(i.LocationId, "Item", id, ct);
         var model = i.ModelId is null ? null : await db.Models.AsNoTracking().FirstOrDefaultAsync(m => m.Id == i.ModelId, ct);
         var make = model is null ? null : await db.Makes.AsNoTracking().Where(k => k.Id == model.MakeId).Select(k => k.Name).FirstOrDefaultAsync(ct);
         var cabinetName = i.CabinetId is null ? null : await db.Items.AsNoTracking().Where(c => c.Id == i.CabinetId).Select(c => c.Name).FirstOrDefaultAsync(ct);

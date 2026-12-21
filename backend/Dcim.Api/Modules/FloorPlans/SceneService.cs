@@ -10,7 +10,8 @@ namespace Dcim.Api.Modules.FloorPlans;
 /// footprint, height, status, alarm and device state; rack capacity and power; sensors with their latest values;
 /// key live values of UPS, generators, CRACs and floor PDUs.
 /// </summary>
-public sealed class SceneService(DcimDbContext db, FloorPlanRules rules, RackService racks, Dcim.Api.Modules.Telemetry.DerivedValues derived)
+public sealed class SceneService(DcimDbContext db, FloorPlanRules rules, RackService racks, Dcim.Api.Modules.Telemetry.DerivedValues derived,
+    Dcim.Api.Common.Security.LocationScope scope)
 {
     private static readonly Dictionary<string, string[]> KeyRoles = new()
     {
@@ -30,6 +31,7 @@ public sealed class SceneService(DcimDbContext db, FloorPlanRules rules, RackSer
 
     public async Task<SceneDto> GetAsync(long roomId, CancellationToken ct)
     {
+        await scope.EnsureVisibleAsync(roomId, "Location", roomId, ct);
         var plan = await rules.PlanAsync(roomId, ct);
         var room = await db.Locations.AsNoTracking().FirstAsync(l => l.Id == roomId, ct);
         var cols = FloorPlanGeometry.GridCount(plan.LengthM, plan.TileSizeM);

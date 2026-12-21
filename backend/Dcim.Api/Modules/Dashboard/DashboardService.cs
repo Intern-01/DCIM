@@ -14,7 +14,7 @@ namespace Dcim.Api.Modules.Dashboard;
 /// Live values come from the poller's cache, falling back to the last stored value.
 /// </summary>
 public sealed class DashboardService(DcimDbContext db, LatestValueCache cache, DerivedValues derived, RackService racks,
-    PowerService power, QuestDbReader questDb, TimeProvider clock)
+    PowerService power, QuestDbReader questDb, TimeProvider clock, Dcim.Api.Common.Security.LocationScope scope)
 {
     private static readonly string[] UpsRoles = ["ups_mode", "ups_load_pct", "ups_battery_pct", "ups_runtime_min", "ups_output_kw", "ups_alarm"];
     private static readonly string[] GenRoles = ["gen_status", "gen_mode", "gen_fuel_pct", "gen_output_kw", "gen_battery_v", "gen_run_hours", "gen_alarm"];
@@ -30,9 +30,12 @@ public sealed class DashboardService(DcimDbContext db, LatestValueCache cache, D
     private async Task<Scope> ScopeAsync(long? locationId, CancellationToken ct)
     {
         var index = await LocationIndex.LoadAsync(db, ct);
-        if (locationId is not { } id) return new Scope(null, index);
-        if (!index.Exists(id)) throw ApiException.NotFound("Location", id);
-        return new Scope(index.SelfAndDescendants(id), index);
+        var allowed = await scope.AllowedAsync(ct);
+        if (locationId is not { } id) return new Scope(allowed, index);
+        if (!index.Exists(id) || (allowed is not null && !allowed.Contains(id))) throw ApiException.NotFound("Location", id);
+        var below = index.SelfAndDescendants(id);
+        if (allowed is not null) below.IntersectWith(allowed);
+        return new Scope(below, index);
     }
 
     private IQueryable<Item> ItemsIn(Scope s, bool activeOnly = true)

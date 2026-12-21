@@ -39,6 +39,10 @@ public class User : Entity
     public string Role { get; set; } = "viewer";           // admin | editor | viewer
     public bool IsActive { get; set; } = true;
     public DateTime? LastLoginAt { get; set; }
+    public bool MustChangePassword { get; set; }
+    public int FailedLogins { get; set; }
+    public DateTime? LockedUntil { get; set; }
+    public DateTime? PasswordChangedAt { get; set; }
 }
 
 [Table("user_location_scopes")]

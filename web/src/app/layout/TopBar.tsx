@@ -1,7 +1,13 @@
 import { mdiAccountCircle, mdiBellRing, mdiMenuDown } from "@mdi/js";
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
-import { Link, NavLink } from "react-router";
+import { Link, NavLink, useNavigate } from "react-router";
+
+import { roleLabel } from "@/modules/auth/api";
+import { ChangePasswordForm } from "@/modules/auth/pages/LoginPage";
+import { clearSession, hasRole, useSession } from "@/shared/api/session";
+import { setTemperatureUnit, temperatureUnit } from "@/shared/units";
+import { Modal } from "@/shared/ui/Modal";
 
 import { ALARMS_KEY, ALARM_REFRESH_MS, getAlarmCounts } from "@/modules/events/api";
 import { apiBaseUrl } from "@/shared/api/config";
@@ -64,7 +70,11 @@ export function AlarmCount() {
 }
 
 function UserMenu() {
+  const session = useSession();
+  const navigate = useNavigate();
   const [open, setOpen] = useState(false);
+  const [changing, setChanging] = useState(false);
+  const unit = temperatureUnit();
   const ref = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -80,34 +90,75 @@ function UserMenu() {
     };
   }, [open]);
 
-  // Until phase 15 there is no login: everyone is the built-in administrator.
+  const user = session?.user;
   return (
     <div className="relative" ref={ref}>
       <button type="button" className="topbar-user" aria-haspopup="true" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
         <Icon path={mdiAccountCircle} size={24} />
-        Admin
+        {user?.username ?? "—"}
         <Icon path={mdiMenuDown} size={18} />
       </button>
-      {open ? (
-        <div className="dropdown-menu right-0">
+      {open && user ? (
+        <div className="dropdown-menu right-0 min-w-[220px]">
+          <dl className="props props-compact border-b border-[var(--color-line-soft)] px-[12px] py-[8px]">
+            <dt>Name</dt>
+            <dd>{user.fullName ?? user.username}</dd>
+            <dt>Role</dt>
+            <dd>{roleLabel(user.role)}</dd>
+          </dl>
+          <button
+            type="button"
+            onClick={() => {
+              setOpen(false);
+              setChanging(true);
+            }}
+          >
+            Change password
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setTemperatureUnit(unit === "C" ? "F" : "C");
+              window.location.reload();
+            }}
+          >
+            Temperature in {unit === "C" ? "°F" : "°C"}
+          </button>
           <a href={`${apiBaseUrl}/scalar`} target="_blank" rel="noreferrer" onClick={() => setOpen(false)}>
             API reference
           </a>
+          <button
+            type="button"
+            onClick={() => {
+              setOpen(false);
+              clearSession();
+              void navigate("/login", { replace: true });
+            }}
+          >
+            Log out
+          </button>
         </div>
+      ) : null}
+      {changing ? (
+        <Modal open onClose={() => setChanging(false)} title="Change password" width={520}>
+          <ChangePasswordForm minLength={10} onDone={() => setChanging(false)} onCancel={() => setChanging(false)} />
+        </Modal>
       ) : null}
     </div>
   );
 }
 
-/** Dark bar at the top: wordmark, the eight tabs, location picker, quick search, user menu. */
+/** Dark bar at the top: wordmark, the tabs (Settings for administrators), location picker, quick search, alarms, user menu. */
 export function TopBar() {
+  const session = useSession();
+  const tabs = NAV_TABS.filter((t) => t.to !== "/settings" || hasRole(session, "admin"));
   return (
     <header className="topbar">
       <Link to="/" className="topbar-logo">
         DCIM
       </Link>
       <nav className="topnav" aria-label="Main">
-        {NAV_TABS.map((tab) => (
+        {tabs.map((tab) => (
           <NavLink key={tab.to} to={tab.to} className={({ isActive }) => (isActive ? "active" : undefined)}>
             {tab.label}
           </NavLink>

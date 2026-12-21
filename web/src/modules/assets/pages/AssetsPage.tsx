@@ -1,10 +1,16 @@
-import { mdiDownload, mdiPencilBoxMultipleOutline, mdiPlus, mdiUpload } from "@mdi/js";
+import {
+  mdiDownload,
+  mdiPencilBoxMultipleOutline,
+  mdiPlus,
+  mdiUpload,
+} from "@mdi/js";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router";
 
 import { Workspace } from "@/app/layout/AppLayout";
 import { useLocationScope } from "@/app/layout/locations";
+import { useCan } from "@/shared/api/session";
 import { errorMessage } from "@/shared/api/apiFetch";
 import { formatDateTime, formatNumber, humanize } from "@/shared/format";
 import { ITEM_CLASSES, classLabel } from "@/shared/itemClasses";
@@ -24,37 +30,172 @@ import { ImportDialog } from "../components/ImportDialog";
 
 const stop = (e: React.MouseEvent) => e.stopPropagation();
 const room = (path: string) => path.split(" › ").pop() ?? path;
-const uText = (r: ItemRow) => (r.uPosition === null ? "—" : r.ruHeight && r.ruHeight > 1 ? `${r.uPosition}–${r.uPosition + r.ruHeight - 1}` : String(r.uPosition));
+const uText = (r: ItemRow) =>
+  r.uPosition === null
+    ? "—"
+    : r.ruHeight && r.ruHeight > 1
+      ? `${r.uPosition}–${r.uPosition + r.ruHeight - 1}`
+      : String(r.uPosition);
 
-function columns(selected: Set<number>, pageIds: number[], toggle: (id: number) => void, togglePage: () => void): DataColumn<ItemRow>[] {
-  const allOnPage = pageIds.length > 0 && pageIds.every((id) => selected.has(id));
+function columns(
+  selected: Set<number>,
+  pageIds: number[],
+  toggle: (id: number) => void,
+  togglePage: () => void,
+): DataColumn<ItemRow>[] {
+  const allOnPage =
+    pageIds.length > 0 && pageIds.every((id) => selected.has(id));
   return [
     {
       id: "select",
       label: "Select",
       hideable: false,
       width: 34,
-      header: <input type="checkbox" aria-label="Select all on this page" checked={allOnPage} onChange={togglePage} />,
-      cell: (r) => <input type="checkbox" aria-label={`Select ${r.name}`} checked={selected.has(r.id)} onClick={stop} onChange={() => toggle(r.id)} />,
+      header: (
+        <input
+          type="checkbox"
+          aria-label="Select all on this page"
+          checked={allOnPage}
+          onChange={togglePage}
+        />
+      ),
+      cell: (r) => (
+        <input
+          type="checkbox"
+          aria-label={`Select ${r.name}`}
+          checked={selected.has(r.id)}
+          onClick={stop}
+          onChange={() => toggle(r.id)}
+        />
+      ),
     },
-    { id: "name", header: "Name", sortable: true, hideable: false, cell: (r) => <Link to={`/assets/${r.id}`} onClick={stop}>{r.name}</Link> },
-    { id: "itemClass", header: "Class", sortable: true, cell: (r) => classLabel(r.itemClass) },
-    { id: "status", header: "Status", sortable: true, cell: (r) => <StatusBadge status={r.status} /> },
-    { id: "makeName", header: "Make", sortable: true, cell: (r) => r.makeName ?? "—" },
-    { id: "modelName", header: "Model", sortable: true, cell: (r) => r.modelName ?? "—" },
-    { id: "locationPath", header: "Location", cell: (r) => <span title={r.locationPath}>{room(r.locationPath)}</span> },
-    { id: "cabinetName", header: "Cabinet", sortable: true, cell: (r) => (r.cabinetId ? <Link to={`/assets/${r.cabinetId}`} onClick={stop}>{r.cabinetName}</Link> : "—") },
-    { id: "uPosition", header: "U", sortable: true, numeric: true, width: 64, cell: uText },
-    { id: "face", header: "Face", defaultHidden: true, cell: (r) => humanize(r.face) },
-    { id: "serialNo", header: "Serial number", sortable: true, cell: (r) => r.serialNo ?? "—" },
-    { id: "assetTag", header: "Asset tag", sortable: true, cell: (r) => r.assetTag ?? "—" },
-    { id: "hostname", header: "Hostname", sortable: true, defaultHidden: true, cell: (r) => r.hostname ?? "—" },
-    { id: "mgmtIp", header: "Management IP", sortable: true, cell: (r) => r.mgmtIp ?? "—" },
-    { id: "customer", header: "Customer", sortable: true, cell: (r) => r.customer ?? "—" },
-    { id: "department", header: "Department", sortable: true, defaultHidden: true, cell: (r) => r.department ?? "—" },
-    { id: "owner", header: "Owner", sortable: true, defaultHidden: true, cell: (r) => r.owner ?? "—" },
-    { id: "budgetedW", header: "Budget (W)", sortable: true, numeric: true, defaultHidden: true, cell: (r) => formatNumber(r.budgetedW, 0) },
-    { id: "updatedAt", header: "Updated", sortable: true, defaultHidden: true, cell: (r) => formatDateTime(r.updatedAt ?? r.createdAt, false) },
+    {
+      id: "name",
+      header: "Name",
+      sortable: true,
+      hideable: false,
+      cell: (r) => (
+        <Link to={`/assets/${r.id}`} onClick={stop}>
+          {r.name}
+        </Link>
+      ),
+    },
+    {
+      id: "itemClass",
+      header: "Class",
+      sortable: true,
+      cell: (r) => classLabel(r.itemClass),
+    },
+    {
+      id: "status",
+      header: "Status",
+      sortable: true,
+      cell: (r) => <StatusBadge status={r.status} />,
+    },
+    {
+      id: "makeName",
+      header: "Make",
+      sortable: true,
+      cell: (r) => r.makeName ?? "—",
+    },
+    {
+      id: "modelName",
+      header: "Model",
+      sortable: true,
+      cell: (r) => r.modelName ?? "—",
+    },
+    {
+      id: "locationPath",
+      header: "Location",
+      cell: (r) => <span title={r.locationPath}>{room(r.locationPath)}</span>,
+    },
+    {
+      id: "cabinetName",
+      header: "Cabinet",
+      sortable: true,
+      cell: (r) =>
+        r.cabinetId ? (
+          <Link to={`/assets/${r.cabinetId}`} onClick={stop}>
+            {r.cabinetName}
+          </Link>
+        ) : (
+          "—"
+        ),
+    },
+    {
+      id: "uPosition",
+      header: "U",
+      sortable: true,
+      numeric: true,
+      width: 64,
+      cell: uText,
+    },
+    {
+      id: "face",
+      header: "Face",
+      defaultHidden: true,
+      cell: (r) => humanize(r.face),
+    },
+    {
+      id: "serialNo",
+      header: "Serial number",
+      sortable: true,
+      cell: (r) => r.serialNo ?? "—",
+    },
+    {
+      id: "assetTag",
+      header: "Asset tag",
+      sortable: true,
+      cell: (r) => r.assetTag ?? "—",
+    },
+    {
+      id: "hostname",
+      header: "Hostname",
+      sortable: true,
+      defaultHidden: true,
+      cell: (r) => r.hostname ?? "—",
+    },
+    {
+      id: "mgmtIp",
+      header: "Management IP",
+      sortable: true,
+      cell: (r) => r.mgmtIp ?? "—",
+    },
+    {
+      id: "customer",
+      header: "Customer",
+      sortable: true,
+      cell: (r) => r.customer ?? "—",
+    },
+    {
+      id: "department",
+      header: "Department",
+      sortable: true,
+      defaultHidden: true,
+      cell: (r) => r.department ?? "—",
+    },
+    {
+      id: "owner",
+      header: "Owner",
+      sortable: true,
+      defaultHidden: true,
+      cell: (r) => r.owner ?? "—",
+    },
+    {
+      id: "budgetedW",
+      header: "Budget (W)",
+      sortable: true,
+      numeric: true,
+      defaultHidden: true,
+      cell: (r) => formatNumber(r.budgetedW, 0),
+    },
+    {
+      id: "updatedAt",
+      header: "Updated",
+      sortable: true,
+      defaultHidden: true,
+      cell: (r) => formatDateTime(r.updatedAt ?? r.createdAt, false),
+    },
   ];
 }
 
@@ -66,6 +207,7 @@ function sortFrom(text: string | null): SortState | null {
 /** Assets › Items: every asset, filtered by the top-bar location, class, status and search; bulk edit, export, import. */
 export function AssetsPage() {
   const navigate = useNavigate();
+  const canEdit = useCan("editor");
   const { locationId } = useLocationScope();
   const [params, setParams] = useSearchParams();
   const itemClass = params.get("class") ?? "";
@@ -83,12 +225,16 @@ export function AssetsPage() {
   const exportRef = useRef<HTMLDivElement>(null);
 
   /** Changes some query-string values; any filter change goes back to page 1 and clears the selection. */
-  const update = (changes: Record<string, string | number | null>, keepPage = false) => {
+  const update = (
+    changes: Record<string, string | number | null>,
+    keepPage = false,
+  ) => {
     setParams(
       (old) => {
         const next = new URLSearchParams(old);
         for (const [k, v] of Object.entries(changes)) {
-          if (v === null || v === "" || (k === "page" && v === 1)) next.delete(k);
+          if (v === null || v === "" || (k === "page" && v === 1))
+            next.delete(k);
           else next.set(k, String(v));
         }
         if (!keepPage) next.delete("page");
@@ -117,10 +263,23 @@ export function AssetsPage() {
   }, [exportOpen]);
 
   const query = useMemo<ItemQuery>(
-    () => ({ search, itemClass, status, locationId, page, pageSize, sort: sort ? `${sort.desc ? "-" : ""}${sort.id}` : "" }),
+    () => ({
+      search,
+      itemClass,
+      status,
+      locationId,
+      page,
+      pageSize,
+      sort: sort ? `${sort.desc ? "-" : ""}${sort.id}` : "",
+    }),
     [search, itemClass, status, locationId, page, pageSize, sort],
   );
-  const items = useQuery({ queryKey: ["items", "list", query], queryFn: ({ signal }) => getItems(query, signal), placeholderData: keepPreviousData, meta: { silent: true } });
+  const items = useQuery({
+    queryKey: ["items", "list", query],
+    queryFn: ({ signal }) => getItems(query, signal),
+    placeholderData: keepPreviousData,
+    meta: { silent: true },
+  });
   const rows = items.data?.items ?? [];
   const pageIds = rows.map((r) => r.id);
 
@@ -148,9 +307,18 @@ export function AssetsPage() {
     <>
       <PageHeader title="Assets" breadcrumb={[{ label: "Assets" }]} />
       <Workspace>
-        <Box primary flush title="Items" tools={selected.size > 0 ? <span className="text-muted">{selected.size} selected</span> : null}>
+        <Box
+          primary
+          flush
+          title="Items"
+          tools={
+            selected.size > 0 ? (
+              <span className="text-muted">{selected.size} selected</span>
+            ) : null
+          }
+        >
           <DataTable
-            columns={columns(selected, pageIds, toggle, togglePage)}
+            columns={canEdit ? columns(selected, pageIds, toggle, togglePage) : columns(selected, pageIds, toggle, togglePage).filter((c) => c.id !== "select")}
             rows={rows}
             rowKey={(r) => r.id}
             total={items.data?.total ?? 0}
@@ -159,7 +327,9 @@ export function AssetsPage() {
             onPageChange={(p) => update({ page: p }, true)}
             onPageSizeChange={(n) => update({ size: n === 50 ? null : n })}
             sort={sort}
-            onSortChange={(s) => update({ sort: s ? `${s.desc ? "-" : ""}${s.id}` : null })}
+            onSortChange={(s) =>
+              update({ sort: s ? `${s.desc ? "-" : ""}${s.id}` : null })
+            }
             loading={items.isFetching}
             error={items.isError ? errorMessage(items.error) : null}
             emptyLabel="No items"
@@ -167,14 +337,21 @@ export function AssetsPage() {
             onRowClick={(r) => void navigate(`/assets/${r.id}`)}
             toolbar={
               <>
-                <Link className="btn btn-primary btn-sm" to="/assets/new">
-                  <Icon path={mdiPlus} size={14} />
-                  Add item
-                </Link>
+                {canEdit ? (
+                  <Link className="btn btn-primary btn-sm" to="/assets/new">
+                    <Icon path={mdiPlus} size={14} />
+                    Add item
+                  </Link>
+                ) : null}
                 <label className="control-label ml-2" htmlFor="items-class">
                   Class
                 </label>
-                <Select id="items-class" className="auto" value={itemClass} onChange={(e) => update({ class: e.target.value })}>
+                <Select
+                  id="items-class"
+                  className="auto"
+                  value={itemClass}
+                  onChange={(e) => update({ class: e.target.value })}
+                >
                   <option value="">All</option>
                   {Object.entries(ITEM_CLASSES).map(([value, c]) => (
                     <option key={value} value={value}>
@@ -185,7 +362,12 @@ export function AssetsPage() {
                 <label className="control-label ml-2" htmlFor="items-status">
                   Status
                 </label>
-                <Select id="items-status" className="auto" value={status} onChange={(e) => update({ status: e.target.value })}>
+                <Select
+                  id="items-status"
+                  className="auto"
+                  value={status}
+                  onChange={(e) => update({ status: e.target.value })}
+                >
                   <option value="">All</option>
                   {STATUSES.map((s) => (
                     <option key={s} value={s}>
@@ -193,29 +375,63 @@ export function AssetsPage() {
                     </option>
                   ))}
                 </Select>
-                <TextInput type="search" className="auto ml-2 !w-[240px]" placeholder="Name, serial, asset tag, IP" aria-label="Search items" value={searchText} onChange={(e) => setSearchText(e.target.value)} />
+                <TextInput
+                  type="search"
+                  className="auto ml-2 !w-[240px]"
+                  placeholder="Name, serial, asset tag, IP"
+                  aria-label="Search items"
+                  value={searchText}
+                  onChange={(e) => setSearchText(e.target.value)}
+                />
                 <span className="mx-1 h-5 border-l border-[var(--color-line)]" />
-                <Button size="sm" icon={mdiPencilBoxMultipleOutline} disabled={selected.size === 0} onClick={() => setBulkOpen(true)}>
-                  Bulk edit
-                </Button>
+                {canEdit ? (
+                  <Button
+                    size="sm"
+                    icon={mdiPencilBoxMultipleOutline}
+                    disabled={selected.size === 0}
+                    onClick={() => setBulkOpen(true)}
+                  >
+                    Bulk edit
+                  </Button>
+                ) : null}
                 <div className="relative" ref={exportRef}>
-                  <Button size="sm" icon={mdiDownload} aria-haspopup="true" aria-expanded={exportOpen} onClick={() => setExportOpen((o) => !o)}>
+                  <Button
+                    size="sm"
+                    icon={mdiDownload}
+                    aria-haspopup="true"
+                    aria-expanded={exportOpen}
+                    onClick={() => setExportOpen((o) => !o)}
+                  >
                     Export
                   </Button>
                   {exportOpen ? (
                     <div className="dropdown-menu left-0">
-                      <a href={exportUrl(filters, "xlsx")} download onClick={() => setExportOpen(false)}>
+                      <a
+                        href={exportUrl(filters, "xlsx")}
+                        download
+                        onClick={() => setExportOpen(false)}
+                      >
                         Excel (.xlsx)
                       </a>
-                      <a href={exportUrl(filters, "csv")} download onClick={() => setExportOpen(false)}>
+                      <a
+                        href={exportUrl(filters, "csv")}
+                        download
+                        onClick={() => setExportOpen(false)}
+                      >
                         CSV (.csv)
                       </a>
                     </div>
                   ) : null}
                 </div>
-                <Button size="sm" icon={mdiUpload} onClick={() => setImportOpen(true)}>
-                  Import
-                </Button>
+                {canEdit ? (
+                  <Button
+                    size="sm"
+                    icon={mdiUpload}
+                    onClick={() => setImportOpen(true)}
+                  >
+                    Import
+                  </Button>
+                ) : null}
               </>
             }
           />
@@ -229,7 +445,9 @@ export function AssetsPage() {
           }}
         />
       ) : null}
-      {importOpen ? <ImportDialog onClose={() => setImportOpen(false)} /> : null}
+      {importOpen ? (
+        <ImportDialog onClose={() => setImportOpen(false)} />
+      ) : null}
     </>
   );
 }

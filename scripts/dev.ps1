@@ -2,7 +2,7 @@
 .SYNOPSIS
   Starts DCIM for development: databases → API → device simulator → web, each app in its own window.
 .NOTES
-  API  http://localhost:5180 (Scalar at /scalar)   Web  http://localhost:5190
+  API  http://127.0.0.1:5180 (Scalar at /scalar)   Web  http://127.0.0.1:5190
   Close a window (or Ctrl+C in it) to stop that app. Databases keep running; stop them with
   docker compose -f docker/compose.dcim-infra.yml down
 #>
@@ -32,4 +32,4 @@ if (-not $NoWeb) {
   if (-not (Test-Path (Join-Path $web "node_modules"))) { Push-Location $web; pnpm install; Pop-Location }
   Start-Window "DCIM web :5190" $web "pnpm dev"
 }
-Write-Host "API http://localhost:5180   Web http://localhost:5190" -ForegroundColor Green
+Write-Host "API http://127.0.0.1:5180   Web http://127.0.0.1:5190" -ForegroundColor Green

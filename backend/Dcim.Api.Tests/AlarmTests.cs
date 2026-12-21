@@ -109,12 +109,12 @@ public class AlarmTests(DcimApiFactory factory, SimulatorFixture sim) : IClassFi
 
             var before = DateTime.UtcNow.AddSeconds(-5);
             var acked = await api.Post($"/api/alarms/{alarm["id"]}/ack", new { comment = "  Utility feed down, generator running  " });
-            Assert.Equal("system", acked["acknowledgedBy"]!.GetValue<string>());
+            Assert.Equal("admin", acked["acknowledgedBy"]!.GetValue<string>());
             Assert.InRange(acked["acknowledgedAt"]!.GetValue<DateTime>().ToUniversalTime(), before, DateTime.UtcNow.AddSeconds(5));
             Assert.Equal("Utility feed down, generator running", acked["comment"]!.GetValue<string>());
             await api.Problem(await api.PostRaw($"/api/alarms/{alarm["id"]}/ack", new { }), HttpStatusCode.Conflict);
             var audit = (await api.Get($"/api/audit?entityType=alarms&entityId={alarm["id"]}"))["items"]!.AsArray();
-            Assert.Contains(audit, a => a!["field"]?.GetValue<string>() == "acknowledged_by" && a["newValue"]?.GetValue<string>() == "system");
+            Assert.Contains(audit, a => a!["field"]?.GetValue<string>() == "acknowledged_by" && a["newValue"]?.GetValue<string>() == "admin");
         }
         finally { sim.World.OutageOverride = false; }
 
@@ -124,7 +124,7 @@ public class AlarmTests(DcimApiFactory factory, SimulatorFixture sim) : IClassFi
         var cleared = Assert.Single(history["rows"]!.AsArray())!;
         Assert.Equal("cleared", cleared["state"]!.GetValue<string>());
         Assert.NotNull(cleared["clearedAt"]);
-        Assert.Equal("system", cleared["acknowledgedBy"]!.GetValue<string>());     // ack stays on the cleared alarm
+        Assert.Equal("admin", cleared["acknowledgedBy"]!.GetValue<string>());     // ack stays on the cleared alarm
         Assert.Equal(0, (await api.Get($"/api/alarms/counts?locationId={room}"))["active"]!.GetValue<int>());
     }
 
@@ -201,7 +201,7 @@ public class AlarmTests(DcimApiFactory factory, SimulatorFixture sim) : IClassFi
 
         var alarm = Assert.Single(await ActiveAsync(room))!;
         Assert.Equal("warning", alarm["severity"]!.GetValue<string>());
-        Assert.Matches($@"^{name} Temperature 2[7-9]\.\d+ °C above 27 °C$", alarm["message"]!.GetValue<string>());
+        Assert.Matches($@"^{name} Temperature 2[7-9](\.\d+)? °C above 27 °C$", alarm["message"]!.GetValue<string>());
         Assert.Equal("°C", alarm["unit"]!.GetValue<string>());
 
         async Task<int> Count(string q) => (await api.Get($"/api/alarms/history?locationId={room}&{q}"))["total"]!.GetValue<int>();

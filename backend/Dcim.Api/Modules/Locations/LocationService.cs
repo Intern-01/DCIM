@@ -7,11 +7,25 @@ using Microsoft.EntityFrameworkCore;
 
 namespace Dcim.Api.Modules.Locations;
 
-public sealed class LocationService(DcimDbContext db, IValidator<LocationWriteDto> validator, IValidator<RowWriteDto> rowValidator)
+public sealed class LocationService(DcimDbContext db, IValidator<LocationWriteDto> validator, IValidator<RowWriteDto> rowValidator,
+    Dcim.Api.Common.Security.LocationScope scope)
 {
+    /// <summary>Locations the user may see plus the parents above them (so the tree and paths stay whole); null = all.</summary>
+    private async Task<HashSet<long>?> VisibleAsync(CancellationToken ct)
+    {
+        var allowed = await scope.AllowedAsync(ct);
+        if (allowed is null) return null;
+        var parents = await db.Locations.AsNoTracking().ToDictionaryAsync(l => l.Id, l => l.ParentId, ct);
+        var visible = new HashSet<long>(allowed);
+        foreach (var id in allowed)
+            for (var p = parents.GetValueOrDefault(id); p is { } pid && visible.Add(pid); p = parents.GetValueOrDefault(pid)) { }
+        return visible;
+    }
+
     public async Task<List<LocationTreeNode>> TreeAsync(CancellationToken ct)
     {
-        var all = await db.Locations.AsNoTracking().OrderBy(l => l.Name).ToListAsync(ct);
+        var visible = await VisibleAsync(ct);
+        var all = (await db.Locations.AsNoTracking().OrderBy(l => l.Name).ToListAsync(ct)).Where(l => visible is null || visible.Contains(l.Id)).ToList();
         var counts = await ItemCountsAsync(ct);
         var byParent = all.ToLookup(l => l.ParentId);
         List<LocationTreeNode> Build(long? parentId) => byParent[parentId]
@@ -27,13 +41,15 @@ public sealed class LocationService(DcimDbContext db, IValidator<LocationWriteDt
         if (parentId is not null) q = q.Where(l => l.ParentId == parentId);
         if (!string.IsNullOrWhiteSpace(level)) q = q.Where(l => l.Level == level);
         if (!string.IsNullOrWhiteSpace(search)) q = q.Where(l => EF.Functions.ILike(l.Name, $"%{search}%") || EF.Functions.ILike(l.Code, $"%{search}%"));
-        var list = await q.OrderBy(l => l.Name).ToListAsync(ct);
+        var visible = await VisibleAsync(ct);
+        var list = (await q.OrderBy(l => l.Name).ToListAsync(ct)).Where(l => visible is null || visible.Contains(l.Id)).ToList();
         return await ToDtosAsync(list, ct);
     }
 
     public async Task<LocationDto> GetAsync(long id, CancellationToken ct)
     {
         var l = await db.Locations.AsNoTracking().FirstOrDefaultAsync(x => x.Id == id, ct) ?? throw ApiException.NotFound("Location", id);
+        if (await VisibleAsync(ct) is { } visible && !visible.Contains(id)) throw ApiException.NotFound("Location", id);
         return (await ToDtosAsync([l], ct))[0];
     }
 

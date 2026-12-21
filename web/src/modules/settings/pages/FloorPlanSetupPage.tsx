@@ -66,7 +66,7 @@ function SetupForm({ room, plan, scene }: { room: FlatLocation; plan: FloorPlan 
   const calibration = points && distance > 0 ? { ...points, distanceM: distance } : null;
 
   const background = plan?.background ?? null;
-  const backgroundUrl = background?.displayable ? `${apiUrl(`/api/floorplans/${roomId}/background`)}?v=${plan?.updatedAt ?? ""}-${version}` : null;
+  const backgroundUrl = background?.displayable ? apiUrl(`/api/floorplans/${roomId}/background`, { v: `${plan?.updatedAt ?? ""}-${version}` }) : null;
   const natural = useImageSize(backgroundUrl);
 
   const preview = useMemo<Scene | null>(() => {

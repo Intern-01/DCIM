@@ -6,8 +6,8 @@ import { seriesStats, unitAxes } from "./pages/TrendReportPage";
 test("asset report URL carries only the filters that are set", () => {
   const url = new URL(assetReportUrl({ search: " srv ", itemClass: "server", status: "", locationId: 4 }, "csv"), "http://x");
   expect(url.pathname).toBe("/api/reports/assets.csv");
-  expect(Object.fromEntries(url.searchParams)).toEqual({ search: "srv", class: "server", locationId: "4" });
-  expect(new URL(assetReportUrl({ search: "", itemClass: "", status: "", locationId: null }, "xlsx"), "http://x").search).toBe("");
+  expect(Object.fromEntries(url.searchParams)).toEqual({ search: "srv", class: "server", locationId: "4", access_token: "test-token-admin" });
+  expect(new URL(assetReportUrl({ search: "", itemClass: "", status: "", locationId: null }, "xlsx"), "http://x").search).toBe("?access_token=test-token-admin");
 });
 
 test("trend statistics: last, min of mins, average of bucket averages, max of maxes", () => {

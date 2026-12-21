@@ -1,5 +1,7 @@
 import dayjs from "dayjs";
 
+import { convertTemperature } from "./units";
+
 const EMPTY = "—";
 
 /** 1234.5 → "1,234.5"; null → "—". */
@@ -10,6 +12,7 @@ export function formatNumber(value: number | null | undefined, digits = 1): stri
 
 /** 23.84, "°C" → "23.8 °C". */
 export function formatValue(value: number | null | undefined, unit?: string | null, digits = 1): string {
+  if (value !== null && value !== undefined && unit === "°C") ({ value, unit } = convertTemperature(value, unit));
   const text = formatNumber(value, digits);
   return text === EMPTY || !unit ? text : unit === "%" ? `${text} %` : `${text} ${unit}`;
 }

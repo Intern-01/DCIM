@@ -6,6 +6,7 @@ import { toast } from "sonner";
 
 import { Workspace } from "@/app/layout/AppLayout";
 import { flattenLocations, useLocationScope, useLocationTree } from "@/app/layout/locations";
+import { useCan } from "@/shared/api/session";
 import { ApiError, apiUrl, errorMessage } from "@/shared/api/apiFetch";
 import { formatNumber } from "@/shared/format";
 import { Box } from "@/shared/ui/Box";
@@ -70,6 +71,7 @@ function isTyping(target: EventTarget | null): boolean {
 
 /** Floor map. The map is also the layout editor: Edit layout turns the side panels into a palette and a link form. */
 export function VisualizationPage() {
+  const canEdit = useCan("editor");
   const queryClient = useQueryClient();
   const [params, setParams] = useSearchParams();
   const { data: tree } = useLocationTree();
@@ -437,7 +439,7 @@ export function VisualizationPage() {
             </option>
           ))}
         </Select>
-        {!editing ? (
+        {!editing && canEdit ? (
           <Button
             icon={mdiPencil}
             disabled={!scene}

@@ -173,7 +173,7 @@ public class AdminTests(DcimApiFactory factory)
         var row = page["items"]![0]!;
         Assert.Equal("name", row["field"]!.GetValue<string>());
         Assert.Equal(name, row["newValue"]!.GetValue<string>());
-        Assert.Equal("system", row["username"]!.GetValue<string>());
+        Assert.Equal("admin", row["username"]!.GetValue<string>());
 
         Assert.Equal(1, (await api.Get($"/api/audit?search={name[^6..]}&pageSize=5"))["total"]!.GetValue<int>());
         Assert.Equal(0, (await api.Get($"/api/audit?entityType=makes&entityId={make}&to=2000-01-01T00:00:00Z"))["total"]!.GetValue<int>());
@@ -181,7 +181,7 @@ public class AdminTests(DcimApiFactory factory)
 
         var facets = await api.Get("/api/audit/facets");
         Assert.Contains(facets["entityTypes"]!.AsArray(), t => t!.GetValue<string>() == "makes");
-        Assert.Contains(facets["users"]!.AsArray(), u => u!.GetValue<string>() == "system");
+        Assert.Contains(facets["users"]!.AsArray(), u => u!.GetValue<string>() == "admin");
     }
 
     [Fact]

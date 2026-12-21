@@ -35,12 +35,12 @@ public class ApiTests(DcimApiFactory factory)
     }
 
     [Fact]
-    public async Task System_info_works_without_login_and_reports_the_system_user()
+    public async Task System_info_reports_the_signed_in_user()
     {
         using var client = factory.CreateClient();
         var json = JsonDocument.Parse(await client.GetStringAsync("/api/system/info", Ct)).RootElement;
         Assert.Equal("DCIM", json.GetProperty("name").GetString());
-        Assert.Equal("system", json.GetProperty("currentUser").GetString());
+        Assert.Equal("admin", json.GetProperty("currentUser").GetString());
         Assert.True(json.GetProperty("settingsCount").GetInt32() >= 7);
     }
 

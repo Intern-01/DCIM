@@ -71,6 +71,12 @@ public static class SettingCatalog
         new("sms_gateway_url", "sms", SettingKinds.Url),
         new("sms_api_key", "sms", SettingKinds.Secret),
         new("sms_sender", "sms", SettingKinds.Text),
+
+        new("session_timeout_min", "security", SettingKinds.Int, "30", 5, 1440),
+        new("password_min_length", "security", SettingKinds.Int, "10", 8, 64),
+        new("lockout_attempts", "security", SettingKinds.Int, "5", 1, 20),
+        new("lockout_minutes", "security", SettingKinds.Int, "15", 1, 1440),
+        new("login_banner", "security", SettingKinds.Text, "Authorised users only. All activity is logged."),
     ];
 
     public static readonly IReadOnlyDictionary<string, SettingDef> ByKey = All.ToDictionary(d => d.Key);

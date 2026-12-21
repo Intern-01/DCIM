@@ -11,6 +11,7 @@ import { Workspace } from "@/app/layout/AppLayout";
 import { flattenLocations, useLocationScope, useLocationTree } from "@/app/layout/locations";
 import { fieldError, formLine, getCustomFields, getModels, getRows, numberOrNull } from "@/modules/settings/api";
 import type { CustomField } from "@/modules/settings/api";
+import { useCan } from "@/shared/api/session";
 import { ApiError, errorMessage } from "@/shared/api/apiFetch";
 import { formatDateTime, humanize } from "@/shared/format";
 import { ITEM_CLASSES, classLabel } from "@/shared/itemClasses";
@@ -204,6 +205,7 @@ interface EditorProps {
 }
 
 function ItemEditor({ item, defaults }: EditorProps) {
+  const canEdit = useCan("editor");
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const isNew = item === null;
@@ -667,7 +669,7 @@ function ItemEditor({ item, defaults }: EditorProps) {
                       Cancel
                     </Button>
                   </>
-                ) : item ? (
+                ) : item && canEdit ? (
                   <div className="flex items-center gap-1">
                     <Button size="sm" variant="primary" icon={mdiPencil} onClick={startEdit}>
                       Edit

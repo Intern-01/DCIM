@@ -7,6 +7,7 @@ import { Link, useNavigate, useSearchParams } from "react-router";
 import { Workspace } from "@/app/layout/AppLayout";
 import { useLocationScope } from "@/app/layout/locations";
 import { useSystemThresholds } from "@/modules/visualization/useSystemThresholds";
+import { useCan } from "@/shared/api/session";
 import { formatNumber } from "@/shared/format";
 import { classLabel } from "@/shared/itemClasses";
 import { levelFor } from "@/shared/thresholds";
@@ -74,6 +75,7 @@ type PanelTab = "trace" | "feeds" | "ports";
 
 /** Power › power chain: tree from the generators down, wiring warnings, and trace / feeds / ports of the selected item. */
 export function PowerPage() {
+  const canEdit = useCan("editor");
   const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
   const { locationId } = useLocationScope();
@@ -188,9 +190,11 @@ export function PowerPage() {
                   <ToolButton icon={mdiArrowExpandVertical} label="Expand all" onClick={() => setOpenKeys(allKeys(roots))} />
                   <ToolButton icon={mdiArrowCollapseVertical} label="Collapse all" onClick={() => setOpenKeys(new Set())} />
                   <ToolButton icon={mdiRefresh} label="Refresh" onClick={() => void tree.refetch()} />
-                  <Button size="sm" variant="primary" icon={mdiPlus} onClick={() => setAdding(true)}>
-                    Link
-                  </Button>
+                  {canEdit ? (
+                    <Button size="sm" variant="primary" icon={mdiPlus} onClick={() => setAdding(true)}>
+                      Link
+                    </Button>
+                  ) : null}
                 </div>
               }
             >

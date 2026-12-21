@@ -16,7 +16,7 @@ public record AlarmFilter(long? LocationId, DateTime? From, DateTime? To, string
 /// <summary>Alarm lists, acknowledge and comment, alarm rules, notification recipients, alarm CSV (plan 14.2–14.4).</summary>
 public sealed class AlarmService(
     DcimDbContext db, ICurrentUser user, AlarmEngine engine, TimeProvider clock,
-    IValidator<AlarmRuleWriteDto> ruleValidator, IValidator<RecipientWriteDto> recipientValidator)
+    IValidator<AlarmRuleWriteDto> ruleValidator, IValidator<RecipientWriteDto> recipientValidator, LocationScope scope)
 {
     public const int MaxPageSize = 500;
 
@@ -55,10 +55,17 @@ public sealed class AlarmService(
     {
         var index = await LocationIndex.LoadAsync(db, ct);
         var q = Rows();
+        var allowed = await scope.AllowedAsync(ct);
         if (f.LocationId is { } loc)
         {
-            if (!index.Exists(loc)) throw ApiException.NotFound("Location", loc);
+            if (!index.Exists(loc) || (allowed is not null && !allowed.Contains(loc))) throw ApiException.NotFound("Location", loc);
             var locs = index.SelfAndDescendants(loc);
+            if (allowed is not null) locs.IntersectWith(allowed);
+            q = q.Where(r => r.LocationId != null && locs.Contains(r.LocationId.Value));
+        }
+        else if (allowed is not null)
+        {
+            var locs = allowed.ToList();
             q = q.Where(r => r.LocationId != null && locs.Contains(r.LocationId.Value));
         }
         if (f.From is { } from) { var u = from.ToUniversalTime(); q = q.Where(r => r.A.RaisedAt >= u); }

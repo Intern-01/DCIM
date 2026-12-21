@@ -314,3 +314,90 @@ Rule for phase 6+: UI text is labels, values, tables and short validation messag
   - **test email logs the SMTP response or a clear error:** `SMTP is not configured: no SMTP host in Settings › Notifications.` in the Test box and the API log (`settings-notifications-test.png`); the SMTP answer path is covered by the SMTP sink test;
   - Reports › Alarms (`reports-alarms.png`, CSV 6 rows + header), Settings › Alarm rules (`settings-alarm-rules.png`), Dashboard › Alarms live (`dashboard-alarms.png`).
 - **Test data left in the dev database:** the six alarms above (two still active while the hot spots last) and the 167 default rules; no recipients.
+
+## 2026-12-22 · Phase 15 — Users, roles, login
+
+- **15.1 JWT sign-in** (`Microsoft.AspNetCore.Authentication.JwtBearer` 11.0.1, the only new package): HMAC-SHA256 tokens, issuer and audience `dcim`, claims user id / name / role / must-change. Signing key from `Auth:JwtKey`, else a random key created once in `storage/keys/jwt-signing.key`. Token lifetime = Settings › System `Session timeout` (30 min); `POST /api/auth/refresh` issues a new one and re-reads the user (disabled or deleted → 401). `admin` is created at start-up when the database has no administrator (password `DCIM_ADMIN_PASSWORD`, default `ChangeMe!123`, must change); `editor` and `viewer` are in the demo seed (`ChangeMe!123`, PasswordHasher v3 hashes, must change).
+- **15.2 API:** `GET /api/auth/login-page` (banner, minimum length; anonymous), `POST /auth/login`, `GET /auth/me`, `POST /auth/refresh`, `POST /auth/change-password`, `GET/POST /users`, `GET/PUT/DELETE /users/{id}`, `PUT /users/{id}/scopes`, `POST /users/{id}/unlock`. Every endpoint needs a signed-in user except health, ping, OpenAPI / Scalar and the two sign-in calls. Role policies on every controller: viewer = GET, editor = assets, placement, layout, power links, attachments, alarm ack / comment, admin = the rest (a reflection test fails if a POST / PUT / DELETE lacks editor or admin). While `must_change_password` is set, everything outside `/api/auth` answers 403 `Password change required`.
+  - Password policy (Settings › System): minimum length (10), at most 128, a letter and a digit, not containing the user name, different from the current one.
+  - Lock-out: `Lockout attempts` (5) wrong passwords in a row lock the account for `Lockout minutes` (15), 423; an admin can unlock, and a password reset unlocks. Unknown users get the same 401 text and the same hashing time as a wrong password.
+  - Location scope (`Common/Security/LocationScope.cs`): a user's scope roots and everything below them filter the location tree, item list / export / page, device list, dashboards, active / history alarms and the floor plan scene; outside the scope = 404. No scopes = all locations.
+  - New columns on `users`: `must_change_password`, `failed_logins`, `locked_until`, `password_changed_at` (schema file and the dev database altered in place). New settings group `security`.
+- **15.3 Web:**
+  - Login page with the banner, and a forced change-password page.
+  - `apiFetch` sends `Authorization: Bearer`; a 401 signs out and returns to the login page, then back to the page that was open.
+  - File links and images carry `?access_token=` (GET only on the API).
+  - The token is renewed past half its life only if the user clicked or typed since it was issued, so polling alone does not keep an idle session open. The session ends exactly at expiry, and another tab's sign-in / sign-out follows.
+  - User menu: name, role, change password, temperature °C / °F (this browser), API reference, log out.
+  - Settings › Users: users table (role, status, locations, last sign-in, password changed), add / edit dialog with role, active, reset password + "change at next sign-in", location tree scopes; unlock and delete. Roles matrix below the table.
+  - Role-based screens:
+    - Settings, including Users, is admin only. The tab is hidden for other roles; a direct URL shows "Access denied".
+    - Viewers see no Add item, Bulk edit, Import, item Edit / Clone / Delete, power Link, Edit layout or Ack.
+    - Device and point editing is admin only.
+- **15.4 Audit:** `AuditInterceptor` already took the user from `ICurrentUser`; it is now the signed-in user (`system` only for start-up work). Every sign-in attempt writes a `login` row (success: no field; failure: `result` = failed / locked / disabled / "failed, locked"). Alarm ack and comment record the signed-in user. Password hashes are stored as `***` in the audit log.
+- **15.5 Hand-over:** `README.md` (prerequisites, ports, first run, logins, tests, layout), `docs/API.md` (conventions, sign-in, roles and scope, every endpoint with its role, generated from the controllers), this entry and the summary below.
+- **Decisions not in the plan:**
+  - "Groups" in 15.2 are the three fixed roles: there are no custom groups.
+  - Lock-out counters and last sign-in are written with plain SQL, so they are not in the audit log (the `login` rows are).
+  - `/api/system/info` now needs a token.
+  - Locked-out recovery: delete the `admin` row and restart the API (README).
+- **Found and fixed while checking:** the edit-user dialog ticked "change at next sign-in" for every save (now the user's current value); the user menu's name / role lines stacked; viewers still had the row check boxes that only serve bulk edit; the clean API ignored `ASPNETCORE_URLS` because appsettings sets `Urls` (README uses the defaults, nothing to change); a flaky alarm test expected a decimal in every temperature.
+- **Checks (Done when):**
+  - Backend: `dotnet test --solution backend/Dcim.slnx` **142/142**, 9 of them new.
+    - `AuthTests` covers:
+      - 401 without a token; health, ping and the login page open; `access_token` works; a tampered token fails.
+      - Seeded admin must change the password; must-change blocks with 403; login audit row.
+      - Password policy, the new token works and refresh works.
+      - Wrong password 401 (same text as an unknown user); 5 failures lock with 423; unlock; disabled account.
+      - Viewer 403 on POST items and ack, and on users; editor creates an item audited as the editor; editor 403 on users, settings, alarm-rule defaults and locations.
+      - Scope: tree, items, item and location 404, dashboard, alarms, scene, inventory counts.
+      - User CRUD validation, duplicate name, scopes, promote, self-demote and self-delete 409, delete.
+    - Every write endpoint needs editor or admin.
+    - Seeded editor and viewer sign in with the demo password.
+  - Web: `pnpm typecheck`, `pnpm lint`, `pnpm build` clean (main bundle 494 kB). `pnpm test` **69/69**, 8 new:
+    - Login with banner, wrong and right password, return to the page.
+    - Forced change with repeat check.
+    - Viewer and editor have no Settings tab, and Users is refused.
+    - User menu log out; Users list and add user; status order.
+    - Viewer asset list without edit buttons.
+    - Bearer header and 401 sign-out.
+  - Live API and web, captures in `docs/screenshots/phase15/`: `login.png`, `change-password.png`, `settings-users.png`, `settings-users-edit.png`, `user-menu.png`, `viewer-assets.png` (no Settings tab, no edit buttons), `editor-settings-denied.png`. In the Browser pane: wrong password → "Wrong user name or password.", `admin` / `ChangeMe!123` → New password page, then (must-change cleared for the captures and set again afterwards) back to Settings › Users.
+  - **Clean path:**
+    - Setup: a new database `dcim_clean` built with `reset-db.ps1`'s steps (schema + seed), a second API on 127.0.0.1:5181 with polling off.
+    - Admin and sign-in: `admin` created at start-up; first sign-in must change (403 before); after the change, every tab's main GET answers 200 (dashboard, tree, all three room scenes, items, power tree, devices, alarms, asset CSV, models, alarm rules, recipients, settings, users, audit, system info).
+    - Viewer: after its change, 200 on items, 403 on POST items and on users.
+    - Audit: `login` and password-change rows by `admin` and `viewer`.
+    - The database was dropped afterwards. `reset-db.ps1` itself was not run, so the dev database was kept.
+- **Dev database:** demo users `editor` and `viewer` added; all three must change their password at the next sign-in (`ChangeMe!123`).
+
+## Summary: phases 0–15
+
+**Built:**
+- The plan's 15 phases on .NET 11 + PostgreSQL + QuestDB + React 19:
+  - Locations and floor plans (2D editor, 3D view, heatmap).
+  - Models library; assets with rack elevation, import / export and attachments.
+  - Power chain with trace and warnings.
+  - Device collection over Modbus TCP, SNMP v1/v2c/v3 and BACnet/IP, with a simulator.
+  - Monitoring and trends; reports; backup and restore.
+  - Dashboards with NOC mode; alarms with email / SMS notifications.
+  - Users, roles and location scope.
+- Run it with `README.md`; the API is in `docs/API.md`.
+
+**Known limits:**
+- **Sessions:**
+  - Tokens are not revoked. Log out, disabling a user or a role change takes effect when the token is refreshed or expires (at most the session timeout, 30 min by default).
+  - The `?access_token=` on download and image links can show in browser history. The API log records paths only.
+- **Location scope** covers the location tree, assets, devices, dashboards, alarms and the floor plan. It does not cover:
+  - The power tree and trace.
+  - Telemetry trend / export by point id.
+  - Device and point pages opened by id.
+  - Reports › Trends.
+  - Alarm rules and notification recipients (admin only).
+- **Roles:** three fixed roles, no custom groups or per-screen permissions. No self-service password reset: an admin resets it.
+- **Units:** the °F choice changes values shown through the common formatter only. Chart axes, colour scales, thresholds and inputs stay in °C.
+- **Network:** no HTTPS. Everything listens on 127.0.0.1; for use on a network put it behind a reverse proxy with TLS and set `Auth:JwtKey` and `DCIM_ADMIN_PASSWORD`.
+- **Alarms:**
+  - Alarm delay timers live in memory: after an API restart a condition waits one more delay.
+  - Raise / clear and lock-out counters are not in the audit log.
+- **Backup:** telemetry history (QuestDB) is not backed up. The phase 12 restore check into `dcim_test` is still pending (the command was refused once); see Phase 12.
+- **Scope:** English only, no licensing, simple alarms only (no escalation, shelving or correlation).

@@ -8,6 +8,7 @@ import { toast } from "sonner";
 import { Workspace } from "@/app/layout/AppLayout";
 import { useLocationScope } from "@/app/layout/locations";
 import { EVENTS_TABS } from "@/app/pages/sections";
+import { useCan } from "@/shared/api/session";
 import { errorMessage } from "@/shared/api/apiFetch";
 import { formatDateTime, formatValue } from "@/shared/format";
 import { DataTable } from "@/shared/table/DataTable";
@@ -134,13 +135,14 @@ export function AlarmDialog({ alarm, mode, onClose }: { alarm: Alarm; mode: "ack
 }
 
 function AckCell({ alarm, onAck }: { alarm: Alarm; onAck: (a: Alarm) => void }) {
+  const canAck = useCan("editor");
   if (alarm.acknowledgedAt)
     return (
       <span title={`${formatDateTime(alarm.acknowledgedAt)} ${alarm.acknowledgedBy ?? ""}`}>
         {formatDateTime(alarm.acknowledgedAt, false)} <span className="text-muted">{alarm.acknowledgedBy}</span>
       </span>
     );
-  if (alarm.state === "cleared") return <>—</>;
+  if (alarm.state === "cleared" || !canAck) return <>—</>;
   return (
     <Button size="sm" icon={mdiCheck} onClick={() => onAck(alarm)}>
       Ack

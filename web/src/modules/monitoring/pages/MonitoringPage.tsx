@@ -5,6 +5,7 @@ import { useMemo } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router";
 
 import { Workspace } from "@/app/layout/AppLayout";
+import { useCan } from "@/shared/api/session";
 import { errorMessage } from "@/shared/api/apiFetch";
 import { formatDateTime, humanize } from "@/shared/format";
 import { classLabel } from "@/shared/itemClasses";
@@ -38,6 +39,7 @@ export function filterDevices(rows: ReadonlyArray<DeviceRow>, search: string, st
 
 /** Monitoring: every device connection with its comm status; a row opens the device page. */
 export function MonitoringPage() {
+  const isAdmin = useCan("admin");
   const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
   const protocol = params.get("protocol") ?? "";
@@ -65,9 +67,11 @@ export function MonitoringPage() {
   return (
     <>
       <PageHeader title="Monitoring" breadcrumb={[{ label: "Devices" }]}>
-        <Button variant="primary" icon={mdiPlus} onClick={() => navigate("/monitoring/devices/new")}>
-          Device
-        </Button>
+        {isAdmin ? (
+          <Button variant="primary" icon={mdiPlus} onClick={() => navigate("/monitoring/devices/new")}>
+            Device
+          </Button>
+        ) : null}
       </PageHeader>
       <Workspace>
         <Box

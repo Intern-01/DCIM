@@ -362,3 +362,11 @@ UNION ALL SELECT id, 'above', default_high, 60, sev, CASE WHEN role LIKE '%\_ala
   WHERE role NOT IN ('temperature', 'ups_mode', 'gen_mode') AND default_high IS NOT NULL
 UNION ALL SELECT id, 'below', default_low, 60, sev, NULL FROM p
   WHERE role NOT IN ('temperature', 'ups_mode', 'gen_mode') AND default_low IS NOT NULL;
+
+-- ===================== demo users (phase 15) =====================
+-- admin is created by the API on first start (password from DCIM_ADMIN_PASSWORD, default ChangeMe!123).
+-- editor and viewer: password ChangeMe!123 (ASP.NET Core PasswordHasher v3), changed at the first sign-in.
+INSERT INTO users (username, full_name, role, password_hash, must_change_password) VALUES
+  ('editor', 'Demo editor', 'editor', 'AQAAAAIAAYagAAAAEO3te/y4HSYkd3DRim02nyVvgyUILh6e5mE4OO8AbRgVH0l6vgMNkadHfwKV5XoJ7Q==', true),
+  ('viewer', 'Demo viewer', 'viewer', 'AQAAAAIAAYagAAAAEPA2yst6+q1CghqjiVgXoDGLX5x+THUZGDGItX+n5XVmcFHVo3g9IeBOtwX6opbiSQ==', true)
+ON CONFLICT (username) DO NOTHING;

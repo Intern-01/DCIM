@@ -46,6 +46,10 @@ CREATE TABLE users (
   role           text NOT NULL DEFAULT 'viewer' CHECK (role IN ('admin','editor','viewer')),
   is_active      boolean NOT NULL DEFAULT true,
   last_login_at  timestamptz,
+  must_change_password boolean NOT NULL DEFAULT false,
+  failed_logins  integer NOT NULL DEFAULT 0,
+  locked_until   timestamptz,
+  password_changed_at timestamptz,
   created_at     timestamptz NOT NULL DEFAULT now(),
   updated_at     timestamptz
 );

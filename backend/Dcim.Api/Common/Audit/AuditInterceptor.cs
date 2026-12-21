@@ -16,7 +16,7 @@ public sealed class AuditInterceptor(ICurrentUser currentUser, TimeProvider cloc
 {
     private static readonly HashSet<string> Skipped = [nameof(ITimestamped.CreatedAt), nameof(ITimestamped.UpdatedAt)];
     /// <summary>Encrypted device secrets: the log records that they changed, never the ciphertext.</summary>
-    private static readonly HashSet<string> Masked = ["Community", "V3AuthSecret", "V3PrivSecret"];
+    private static readonly HashSet<string> Masked = ["Community", "V3AuthSecret", "V3PrivSecret", "PasswordHash"];
 
     private List<PendingAudit>? _pending;
     private bool _writingAudit;

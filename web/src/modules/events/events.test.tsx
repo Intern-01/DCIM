@@ -20,7 +20,7 @@ test("helpers: rule text, durations, CSV URL with only the filters that are set"
 
   const url = new URL(alarmCsvUrl({ locationId: 5, severity: "critical", kind: "", state: "", search: " ups ", from: "", to: "" }), "http://x");
   expect(url.pathname).toBe("/api/reports/alarms.csv");
-  expect(Object.fromEntries(url.searchParams)).toEqual({ locationId: "5", severity: "critical", search: "ups" });
+  expect(Object.fromEntries(url.searchParams)).toEqual({ locationId: "5", severity: "critical", search: "ups", access_token: "test-token-admin" });
   const ranged = new URL(alarmCsvUrl({ locationId: null, severity: "", kind: "", state: "", search: "", from: "2026-12-22T08:00", to: "" }), "http://x");
   expect(ranged.searchParams.get("from")).toBe(new Date("2026-12-22T08:00").toISOString());
 });
