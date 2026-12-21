@@ -1,6 +1,7 @@
 import { Navigate } from "react-router";
 import type { RouteObject } from "react-router";
 
+import { FloorPlanSetupPage } from "@/modules/settings/pages/FloorPlanSetupPage";
 import { VisualizationPage } from "@/modules/visualization/pages/VisualizationPage";
 
 import { AppLayout } from "./layout/AppLayout";
@@ -35,6 +36,7 @@ export const routes: RouteObject[] = [
       { path: "reports/:page", element: <SectionPage title="Reports" tabs={REPORTS_TABS} /> },
 
       { path: "settings", element: <Navigate to="/settings/locations" replace /> },
+      { path: "settings/floor-plans", element: <FloorPlanSetupPage /> },
       { path: "settings/:page", element: <SectionPage title="Settings" tabs={SETTINGS_TABS} /> },
 
       // Development only: every shared component on one page.

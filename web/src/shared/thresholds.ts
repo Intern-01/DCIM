@@ -1,14 +1,25 @@
 /** Status levels used by badges, LEDs, legends and (from phase 7) the floor map. */
 export type Level = "ok" | "warn" | "crit" | "info" | "off";
 
-/** Solid colours for map fills and chart marks; the CSS tokens in index.css hold the same values. */
+/** Solid fills for the floor map, legends and chart marks (same values as the .label-* classes in index.css). */
 export const LEVEL_COLOR: Record<Level, string> = {
-  ok: "#00a65a",
+  ok: "#00804a",
   warn: "#f39c12",
-  crit: "#dd4b39",
-  info: "#00a7d0",
-  off: "#8a939c",
+  crit: "#d33724",
+  info: "#0e7fa8",
+  off: "#6b757e",
 };
+
+/** Text colour that reads on each fill (≥ 4.5:1). */
+export const LEVEL_TEXT: Record<Level, string> = {
+  ok: "#ffffff",
+  warn: "#2b1f05",
+  crit: "#ffffff",
+  info: "#ffffff",
+  off: "#ffffff",
+};
+
+export const LEVEL_LABEL: Record<Level, string> = { ok: "Normal", warn: "Warning", crit: "Critical", info: "Info", off: "No data" };
 
 export interface Thresholds {
   warn: number;

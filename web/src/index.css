@@ -224,6 +224,28 @@
     color: var(--color-ink);
   }
 
+  /* ---------- edit bar (amber strip while a layout is being edited) ---------- */
+  .editbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 10px;
+    min-height: 44px;
+    flex: none;
+    padding: 6px 15px;
+    background: #fbe9b7;
+    border-bottom: 1px solid #dfb650;
+    color: #3d2f08;
+  }
+  .editbar-title {
+    font-weight: 700;
+    text-transform: uppercase;
+  }
+  .editbar-error {
+    color: #a12313;
+    font-weight: 700;
+  }
+
   /* ---------- sub-tab strip ---------- */
   .subtabs {
     display: flex;
@@ -604,7 +626,7 @@
     background: var(--color-info);
   }
   .label-off {
-    background: #7b858e;
+    background: #6b757e;
   }
   .led {
     display: inline-block;
