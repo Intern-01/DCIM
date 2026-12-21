@@ -11,5 +11,6 @@ export default defineConfig({
   root: __dirname,
   plugins: [react(), tailwindcss()],
   resolve: { alias: { "@": resolve(__dirname, "src") } },
+  define: { __APP_VERSION__: JSON.stringify(process.env.npm_package_version ?? "0.1.0") },
   server: { port: 5190, strictPort: true, host: "127.0.0.1" },
 });

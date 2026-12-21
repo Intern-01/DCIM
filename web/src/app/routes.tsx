@@ -1,0 +1,46 @@
+import { Navigate } from "react-router";
+import type { RouteObject } from "react-router";
+
+import { VisualizationPage } from "@/modules/visualization/pages/VisualizationPage";
+
+import { AppLayout } from "./layout/AppLayout";
+import { SectionPage } from "./pages/SectionPage";
+import { DASHBOARD_TABS, EVENTS_TABS, REPORTS_TABS, SETTINGS_TABS } from "./pages/sections";
+
+/**
+ * Route table (plan §5). Visualization is the landing page until the dashboards exist (phase 13).
+ * A tab whose screens are not built yet shows its page frame only.
+ */
+export const routes: RouteObject[] = [
+  {
+    element: <AppLayout />,
+    children: [
+      { index: true, element: <Navigate to="/visualization" replace /> },
+
+      { path: "dashboard", element: <Navigate to="/dashboard/overview" replace /> },
+      { path: "dashboard/:page", element: <SectionPage title="Dashboard" tabs={DASHBOARD_TABS} /> },
+
+      { path: "visualization", element: <VisualizationPage /> },
+
+      { path: "assets", element: <SectionPage title="Assets" /> },
+      { path: "assets/:id", element: <SectionPage title="Item" breadcrumb={[{ label: "Assets", to: "/assets" }, { label: "Item" }]} /> },
+
+      { path: "power", element: <SectionPage title="Power chain" /> },
+      { path: "monitoring", element: <SectionPage title="Monitoring" /> },
+
+      { path: "events", element: <Navigate to="/events/active" replace /> },
+      { path: "events/:page", element: <SectionPage title="Events" tabs={EVENTS_TABS} /> },
+
+      { path: "reports", element: <Navigate to="/reports/assets" replace /> },
+      { path: "reports/:page", element: <SectionPage title="Reports" tabs={REPORTS_TABS} /> },
+
+      { path: "settings", element: <Navigate to="/settings/locations" replace /> },
+      { path: "settings/:page", element: <SectionPage title="Settings" tabs={SETTINGS_TABS} /> },
+
+      // Development only: every shared component on one page.
+      ...(import.meta.env.DEV ? [{ path: "dev/kit", lazy: async () => ({ Component: (await import("@/modules/dev/KitPage")).KitPage }) }] : []),
+
+      { path: "*", element: <SectionPage title="Page not found" /> },
+    ],
+  },
+];

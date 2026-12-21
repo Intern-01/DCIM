@@ -1,12 +1,31 @@
-// Phase 0 placeholder page. Phase 6 replaces it with the top-tab layout and router.
-export function App() {
+import { QueryClientProvider } from "@tanstack/react-query";
+import { useState } from "react";
+import { RouterProvider, createBrowserRouter } from "react-router";
+import { Toaster } from "sonner";
+
+import { createQueryClient } from "@/shared/api/queryClient";
+
+import { LocationScopeProvider } from "./layout/locations";
+import { routes } from "./routes";
+
+type Router = ReturnType<typeof createBrowserRouter>;
+
+/** Providers around the routed screens. Tests pass their own router (memory history). */
+export function App({ router }: { router?: Router }) {
+  const [queryClient] = useState(createQueryClient);
+  const [appRouter] = useState(() => router ?? createBrowserRouter(routes));
   return (
-    <div className="flex min-h-full flex-col">
-      <header className="flex items-center gap-3 bg-nav px-4 py-3 text-white">
-        <span className="font-bold">DCIM</span>
-        <span className="text-sm text-slate-300">Data Centre Infrastructure Management</span>
-      </header>
-      <main className="p-6 text-sm text-slate-600">Web app scaffold is running.</main>
-    </div>
+    <QueryClientProvider client={queryClient}>
+      <LocationScopeProvider>
+        <RouterProvider router={appRouter} />
+      </LocationScopeProvider>
+      <Toaster
+        position="top-right"
+        offset={58}
+        richColors
+        closeButton
+        toastOptions={{ style: { borderRadius: 3, fontFamily: "inherit", fontSize: 13 } }}
+      />
+    </QueryClientProvider>
   );
 }
