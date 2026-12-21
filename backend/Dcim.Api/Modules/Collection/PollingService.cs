@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using Dcim.Api.Database;
 using Dcim.Api.Database.Entities;
+using Dcim.Api.Modules.Alarms;
 using Dcim.Api.Modules.Telemetry;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
@@ -12,7 +13,8 @@ namespace Dcim.Api.Modules.Collection;
 /// <summary>
 /// Polls every enabled device on its own interval, at most 16 at a time. Each poll updates points.last_*,
 /// the latest-value cache and the device's comm status (offline after 3 failed polls in a row), and queues
-/// values for QuestDB when they change or when the point's log interval has passed.
+/// values for QuestDB when they change or when the point's log interval has passed. After each poll the alarm rules of the
+/// device's points are evaluated, and going offline / answering again raises / clears its comm-loss alarm.
 /// Status and value updates are plain SQL, so they do not fill the audit log.
 /// </summary>
 public sealed class PollingService(
@@ -20,6 +22,7 @@ public sealed class PollingService(
     DeviceReader reader,
     LatestValueCache cache,
     TelemetryWriter writer,
+    AlarmEngine alarms,
     IOptions<CollectionOptions> options,
     TimeProvider clock,
     ILogger<PollingService> log) : BackgroundService
@@ -148,6 +151,8 @@ public sealed class PollingService(
                 }
                 else cache.Set(new LatestValue(p.Id, p.ItemId, p.Role, p.LastValue, p.LastText, p.LastTs, "bad"));
             }
+            await RunAlarmsAsync(() => alarms.CommRestoredAsync(db, device.Id, ct), device.Id);
+            await RunAlarmsAsync(() => alarms.EvaluateAsync(db, read.Points, ct), device.Id);
             return;
         }
 
@@ -163,6 +168,14 @@ public sealed class PollingService(
             log.LogWarning("Device {Device} ({Host}:{Port}) offline after {Failures} failed polls: {Error}",
                 device.Id, device.Host, device.Port, failures, read.Error);
         }
+        if (offline) await RunAlarmsAsync(() => alarms.CommLostAsync(db, device, read.Error, ct), device.Id);
+    }
+
+    /// <summary>An alarm failure is logged and never stops polling.</summary>
+    private async Task RunAlarmsAsync(Func<Task> work, long deviceId)
+    {
+        try { await work(); }
+        catch (Exception e) when (e is not OperationCanceledException) { log.LogError(e, "Alarm evaluation for device {Device} failed", deviceId); }
     }
 
     private bool ShouldLog(Point p, double value, DateTime now)

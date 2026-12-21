@@ -9,7 +9,7 @@ namespace Dcim.Api.Modules.Collection;
 
 public sealed class DeviceService(
     DcimDbContext db, DeviceSecrets secrets, DeviceReader reader, LatestValueCache cache,
-    IValidator<DeviceWriteDto> deviceValidator, IValidator<PointWriteDto> pointValidator)
+    IValidator<DeviceWriteDto> deviceValidator, IValidator<PointWriteDto> pointValidator, Dcim.Api.Modules.Alarms.AlarmService alarmRules)
 {
     // ---- devices ----
     public async Task<List<DeviceDto>> ListAsync(long? itemId, string? protocol, string? status, CancellationToken ct)
@@ -118,7 +118,8 @@ public sealed class DeviceService(
     }
 
     /// <summary>
-    /// Creates the item's model point templates as points of this device. An address that already exists on the device is skipped.
+    /// Creates the item's model point templates as points of this device, with their default alarm rules.
+    /// An address that already exists on the device is skipped.
     /// <paramref name="index"/> replaces {n} in template addresses (e.g. the PDU number in an OID).
     /// </summary>
     public async Task<ApplyTemplateResultDto> ApplyTemplateAsync(long id, int? index, CancellationToken ct)
@@ -148,6 +149,9 @@ public sealed class DeviceService(
             });
         }
         db.Points.AddRange(created);
+        await db.SaveChangesAsync(ct);
+        // Default alarm rules from the template limits (plan 14.1).
+        await alarmRules.AddDefaultRulesAsync(created, ct);
         await db.SaveChangesAsync(ct);
         var ids = created.Select(p => p.Id).ToHashSet();
         var dtos = await ProjectPoints(db.Points.AsNoTracking().Where(p => ids.Contains(p.Id))).ToListAsync(ct);

@@ -182,7 +182,7 @@ BEGIN
 
   PERFORM pg_temp.tpl(m_gen, 'Status', 'gen_status', '40001', 'enum', 1, NULL);
   PERFORM pg_temp.tpl(m_gen, 'Mode', 'gen_mode', '40002', 'enum', 1, NULL);
-  PERFORM pg_temp.tpl(m_gen, 'Fuel level', 'gen_fuel_pct', '40003', 'uint16', 1, '%', 25, NULL, 'warning');
+  PERFORM pg_temp.tpl(m_gen, 'Fuel level', 'gen_fuel_pct', '40003', 'uint16', 1, '%', 30, NULL, 'warning');
   PERFORM pg_temp.tpl(m_gen, 'Starter battery', 'gen_battery_v', '40004', 'uint16', 0.1, 'V', 23, NULL, 'warning');
   PERFORM pg_temp.tpl(m_gen, 'Run hours', 'gen_run_hours', '40005', 'uint32', 1, 'h');
   PERFORM pg_temp.tpl(m_gen, 'Output voltage', 'gen_output_v', '40007', 'uint16', 0.1, 'V');
@@ -342,3 +342,23 @@ BEGIN
     ('function', 'Production', 1), ('function', 'Development', 2), ('function', 'Backup', 3),
     ('vendor', 'Dell', 1), ('vendor', 'HPE', 2), ('vendor', 'Cisco', 3), ('vendor', 'NetApp', 4);
 END $$;
+
+-- ===================== default alarm rules =====================
+-- What apply-template creates for a point (DefaultRules.cs, plan 14.1): template limits, temperature warning at the limit and
+-- critical 5 °C above it, UPS on battery critical, generator not in Auto warning. Delay 60 s.
+WITH p AS (
+  SELECT pt.id, pt.role, t.default_low, t.default_high, COALESCE(t.default_severity, 'warning') AS sev
+  FROM points pt
+  JOIN items i ON i.id = pt.item_id
+  LEFT JOIN model_point_templates t ON t.model_id = i.model_id AND t.role = pt.role AND lower(t.name) = lower(pt.name)
+)
+INSERT INTO alarm_rules (point_id, condition, threshold, delay_s, severity, message)
+SELECT id, 'above', COALESCE(default_high, 27), 60, 'warning', NULL FROM p WHERE role = 'temperature'
+UNION ALL SELECT id, 'above', COALESCE(default_high, 27) + 5, 60, 'critical', NULL FROM p WHERE role = 'temperature'
+UNION ALL SELECT id, 'below', default_low, 60, sev, NULL FROM p WHERE role = 'temperature' AND default_low IS NOT NULL
+UNION ALL SELECT id, 'equals', 2, 60, 'critical', 'On battery' FROM p WHERE role = 'ups_mode'
+UNION ALL SELECT id, 'not_equals', 2, 60, 'warning', 'Not in Auto' FROM p WHERE role = 'gen_mode'
+UNION ALL SELECT id, 'above', default_high, 60, sev, CASE WHEN role LIKE '%\_alarm' THEN 'Alarm' END FROM p
+  WHERE role NOT IN ('temperature', 'ups_mode', 'gen_mode') AND default_high IS NOT NULL
+UNION ALL SELECT id, 'below', default_low, 60, sev, NULL FROM p
+  WHERE role NOT IN ('temperature', 'ups_mode', 'gen_mode') AND default_low IS NOT NULL;

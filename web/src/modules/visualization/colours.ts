@@ -31,6 +31,11 @@ export function statusLevel(o: SceneObject): Level {
   return "ok";
 }
 
+/** Active alarm of an object (its own, or for a rack anything inside it): crit / warn, or null. Drawn in every colour mode. */
+export function alarmLevel(o: SceneObject): "crit" | "warn" | null {
+  return o.alarm.state === "critical" ? "crit" : o.alarm.state === "warning" ? "warn" : null;
+}
+
 /** Level a rack is drawn in for the chosen colour mode. Other equipment only has a level in Status mode. */
 export function objectLevel(o: SceneObject, mode: ColourMode, thresholds: ModeThresholds): Level | null {
   if (mode === "status") return statusLevel(o);

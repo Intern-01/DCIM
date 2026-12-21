@@ -8,7 +8,7 @@ import { useElementSize } from "@/shared/useElementSize";
 import type { Scene, SceneObject } from "../api";
 import { backgroundSizeM, useImageSize } from "../background";
 import { liveLines } from "../scene3d";
-import { objectLevel, rackValueText } from "../colours";
+import { alarmLevel, objectLevel, rackValueText } from "../colours";
 import type { ColourMode, ModeThresholds } from "../colours";
 import { frontEdge, rectOf } from "../geometry";
 import type { PlacementCheck, TileRect } from "../geometry";
@@ -156,6 +156,7 @@ export function FloorMap2D({
             const w = r.cols * tile;
             const h = r.rows * tile;
             const level = objectLevel(o, mode, thresholds);
+            const alarm = alarmLevel(o);
             const fill = level ? LEVEL_COLOR[level] : classColor(o.itemClass);
             const ink = level ? LEVEL_TEXT[level] : "#ffffff";
             const selected = o.id === selectedId;
@@ -200,7 +201,8 @@ export function FloorMap2D({
                   }
                 }}
               >
-                <title>{[o.name, o.modelName, o.tiles, value].filter(Boolean).join("  ")}</title>
+                <title>{[o.name, o.modelName, o.tiles, value, alarm ? `${o.alarm.count} active alarm${o.alarm.count === 1 ? "" : "s"}` : null].filter(Boolean).join("  ")}</title>
+                {alarm ? <rect className="alarm-ring" x={x - 1} y={y - 1} width={w + 2} height={h + 2} fill="none" stroke={LEVEL_COLOR[alarm]} strokeWidth={2} pointerEvents="none" /> : null}
                 <rect
                   x={x + 1.5}
                   y={y + 1.5}
@@ -208,8 +210,8 @@ export function FloorMap2D({
                   height={h - 3}
                   fill={fill}
                   fillOpacity={planned ? 0.45 : 1}
-                  stroke={selected ? INK : fedRack ? FED : "rgb(0 0 0 / 0.35)"}
-                  strokeWidth={selected || fedRack ? 3 : 1}
+                  stroke={selected ? INK : fedRack ? FED : alarm && mode !== "status" ? LEVEL_COLOR[alarm] : "rgb(0 0 0 / 0.35)"}
+                  strokeWidth={selected || fedRack ? 3 : alarm && mode !== "status" ? 3 : 1}
                   strokeDasharray={planned && !selected ? "4 3" : undefined}
                 />
                 <line
@@ -241,7 +243,8 @@ export function FloorMap2D({
           {showSensors
             ? sensors.map((o) => {
                 const s = o.sensor!;
-                const level = levelFor(s.temperatureC, thresholds.temperature);
+                const alarm = alarmLevel(o);
+                const level = alarm ?? levelFor(s.temperatureC, thresholds.temperature);
                 const selected = o.id === selectedId;
                 return (
                   <g
@@ -267,6 +270,7 @@ export function FloorMap2D({
                         .filter(Boolean)
                         .join("  ")}
                     </title>
+                    {alarm ? <circle className="alarm-ring" cx={s.x * tile} cy={s.y * tile} r={5} fill="none" stroke={LEVEL_COLOR[alarm]} strokeWidth={2} /> : null}
                     <circle cx={s.x * tile} cy={s.y * tile} r={selected ? 6 : 4.5} fill={LEVEL_COLOR[level]} stroke={selected ? INK : "#ffffff"} strokeWidth={selected ? 2 : 1.5} />
                   </g>
                 );

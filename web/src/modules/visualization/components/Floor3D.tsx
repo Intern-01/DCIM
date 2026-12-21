@@ -5,7 +5,7 @@ import type { ThreeEvent } from "@react-three/fiber";
 import { memo, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
 import type { KeyboardEvent, ReactNode, Ref, RefObject } from "react";
 import { BufferGeometry, Color, Float32BufferAttribute, SRGBColorSpace, TextureLoader, Vector3 } from "three";
-import type { Texture } from "three";
+import type { Mesh, MeshBasicMaterial, Texture } from "three";
 
 import { classColor, classLabel } from "@/shared/itemClasses";
 import { LEVEL_COLOR, LEVEL_TEXT, levelFor } from "@/shared/thresholds";
@@ -14,7 +14,7 @@ import { Icon } from "@/shared/ui/Icon";
 
 import type { Scene, SceneObject } from "../api";
 import { backgroundSizeM } from "../background";
-import { objectLevel, rackValueText } from "../colours";
+import { alarmLevel, objectLevel, rackValueText } from "../colours";
 import type { ColourMode, ModeThresholds } from "../colours";
 import { heatmapCanvas } from "../heatmap";
 import type { HeatPoint, HeatmapKind } from "../heatmap";
@@ -163,6 +163,7 @@ const Equipment = memo(function Equipment({ o, box, color, ink, value, faded, se
   const across = (turned ? box.depth : box.width) - 0.06;
   const deep = (turned ? box.width : box.depth) - 0.06;
   const planned = o.status !== "installed";
+  const alarm = alarmLevel(o);
   const front = useMemo(() => `#${new Color(color).multiplyScalar(0.62).getHexString()}`, [color]);
   const edge = useMemo(() => `#${new Color(color).multiplyScalar(0.4).getHexString()}`, [color]);
   const label = useDisposable(useMemo(() => (faded ? null : topLabelTexture(o.name, value, across, deep, ink)), [faded, o.name, value, across, deep, ink]));
@@ -188,6 +189,7 @@ const Equipment = memo(function Equipment({ o, box, color, ink, value, faded, se
           <meshStandardMaterial key={opacity < 1 ? "clear" : "solid"} color={color} roughness={0.78} metalness={0.05} transparent={opacity < 1} opacity={opacity} depthWrite={opacity === 1} />
           <Edges threshold={15} color={selected || hovered ? INK : edge} lineWidth={selected ? 2.6 : hovered ? 1.8 : 1} transparent={faded} opacity={faded ? 0.3 : 1} />
         </mesh>
+        {alarm && !faded ? <AlarmHalo box={box} color={LEVEL_COLOR[alarm]} /> : null}
         {opacity === 1 ? (
           <mesh position={[0, box.height * 0.5, box.depth / 2 - 0.004]}>
             <planeGeometry args={[box.width * 0.84, box.height * 0.9]} />
@@ -221,9 +223,55 @@ interface PinProps {
   onPick: (o: SceneObject) => void;
 }
 
-/** A sensor: a ball at its mounting height. Room sensors stand on a stem and carry their reading. */
-const SensorPin = memo(function SensorPin({ o, point, color, selected, hovered, onHover, onPick }: PinProps) {
+/** The scene renders on demand; an alarm asks for about 15 frames a second while it is shown, so its pulse moves. */
+function usePulseFrames() {
+  const invalidate = useThree((s) => s.invalidate);
+  useEffect(() => {
+    const t = window.setInterval(() => invalidate(), 66);
+    return () => window.clearInterval(t);
+  }, [invalidate]);
+}
+
+/** Red (or amber) glow around equipment with an active alarm: a see-through shell that pulses, and coloured edges. */
+function AlarmHalo({ box, color }: { box: Box3; color: string }) {
+  usePulseFrames();
+  const material = useRef<MeshBasicMaterial>(null);
+  useFrame(({ clock }) => {
+    if (material.current) material.current.opacity = 0.14 + 0.24 * (0.5 + 0.5 * Math.sin(clock.elapsedTime * 2 * Math.PI * 0.9));
+  });
+  return (
+    <mesh position={[0, box.height / 2 + 0.01, 0]} renderOrder={2}>
+      <boxGeometry args={[box.width + 0.07, box.height + 0.05, box.depth + 0.07]} />
+      <meshBasicMaterial ref={material} color={color} transparent opacity={0.3} depthWrite={false} toneMapped={false} />
+      <Edges threshold={15} color={color} lineWidth={2.4} />
+    </mesh>
+  );
+}
+
+/** Ring that grows and fades around an alarming sensor ball. */
+function PinPulse({ y, color }: { y: number; color: string }) {
+  usePulseFrames();
+  const mesh = useRef<Mesh>(null);
+  useFrame(({ clock }) => {
+    const m = mesh.current;
+    if (!m) return;
+    const t = (clock.elapsedTime * 0.9) % 1;
+    m.scale.setScalar(1 + 1.6 * t);
+    (m.material as MeshBasicMaterial).opacity = 0.65 * (1 - t);
+  });
+  return (
+    <mesh ref={mesh} position={[0, y, 0]}>
+      <sphereGeometry args={[0.08, 20, 14]} />
+      <meshBasicMaterial color={color} transparent opacity={0.6} depthWrite={false} toneMapped={false} />
+    </mesh>
+  );
+}
+
+/** A sensor: a ball at its mounting height. Room sensors stand on a stem and carry their reading. An alarming sensor pulses. */
+const SensorPin = memo(function SensorPin({ o, point, color: valueColor, selected, hovered, onHover, onPick }: PinProps) {
   const free = o.sensor?.cabinetId === null || o.sensor?.cabinetId === undefined;
+  const alarm = alarmLevel(o);
+  const color = alarm ? LEVEL_COLOR[alarm] : valueColor;
   return (
     <group
       position={[point.x, 0, point.z]}
@@ -251,6 +299,7 @@ const SensorPin = memo(function SensorPin({ o, point, color, selected, hovered, 
         <sphereGeometry args={[0.092, 20, 14]} />
         <meshBasicMaterial color={selected ? INK : "#ffffff"} side={1} toneMapped={false} />
       </mesh>
+      {alarm ? <PinPulse y={point.y} color={LEVEL_COLOR[alarm]} /> : null}
     </group>
   );
 });

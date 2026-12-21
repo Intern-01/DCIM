@@ -1,7 +1,9 @@
-import { mdiAccountCircle, mdiMenuDown } from "@mdi/js";
+import { mdiAccountCircle, mdiBellRing, mdiMenuDown } from "@mdi/js";
+import { useQuery } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { Link, NavLink } from "react-router";
 
+import { ALARMS_KEY, ALARM_REFRESH_MS, getAlarmCounts } from "@/modules/events/api";
 import { apiBaseUrl } from "@/shared/api/config";
 import { Icon } from "@/shared/ui/Icon";
 
@@ -38,6 +40,26 @@ function LocationPicker() {
         </option>
       ))}
     </select>
+  );
+}
+
+/** Active alarms in the chosen location: red with any critical, amber with warnings only; opens Events › Active alarms. */
+export function AlarmCount() {
+  const { locationId } = useLocationScope();
+  const { data } = useQuery({
+    queryKey: [...ALARMS_KEY, "counts", locationId],
+    queryFn: ({ signal }) => getAlarmCounts(locationId, signal),
+    refetchInterval: ALARM_REFRESH_MS,
+    meta: { silent: true },
+  });
+  const active = data?.active ?? 0;
+  const level = !data || active === 0 ? "none" : data.critical > 0 ? "crit" : "warn";
+  const title = data ? `${data.active} active (${data.critical} critical, ${data.warning} warning), ${data.unacknowledged} not acknowledged` : "Active alarms";
+  return (
+    <Link to="/events/active" className={`topbar-alarms topbar-alarms-${level}`} title={title} aria-label={`Active alarms: ${active}`}>
+      <Icon path={mdiBellRing} size={18} />
+      <span className="topbar-alarms-count">{data ? active : "—"}</span>
+    </Link>
   );
 }
 
@@ -94,6 +116,7 @@ export function TopBar() {
       <div className="topbar-tools">
         <LocationPicker />
         <QuickSearch />
+        <AlarmCount />
         <UserMenu />
       </div>
     </header>

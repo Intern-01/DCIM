@@ -10,6 +10,7 @@
     <PackageReference Include="FluentValidation" Version="12.2.0" />
     <PackageReference Include="FluentValidation.DependencyInjectionExtensions" Version="12.2.0" />
     <PackageReference Include="Lextm.SharpSnmpLib" Version="12.5.9" />
+    <PackageReference Include="MailKit" Version="5.1.1" />
     <PackageReference Include="Microsoft.AspNetCore.OpenApi" Version="11.0.1" />
     <PackageReference Include="net-questdb-client" Version="4.0.1" />
     <PackageReference Include="netDxf" Version="2023.11.10" />

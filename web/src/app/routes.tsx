@@ -7,7 +7,7 @@ import { VisualizationPage } from "@/modules/visualization/pages/VisualizationPa
 
 import { AppLayout } from "./layout/AppLayout";
 import { SectionPage } from "./pages/SectionPage";
-import { EVENTS_TABS, REPORTS_TABS, SETTINGS_TABS } from "./pages/sections";
+import { REPORTS_TABS, SETTINGS_TABS } from "./pages/sections";
 
 /** A screen loaded on first visit, so the settings screens stay out of the first download. */
 function page<K extends string>(load: () => Promise<Record<K, ComponentType>>, name: K) {
@@ -38,11 +38,12 @@ export const routes: RouteObject[] = [
       { path: "monitoring/devices/:id", lazy: page(() => import("@/modules/monitoring/pages/DevicePage"), "DevicePage") },
 
       { path: "events", element: <Navigate to="/events/active" replace /> },
-      { path: "events/:page", element: <SectionPage title="Events" tabs={EVENTS_TABS} /> },
+      { path: "events/:page", lazy: page(() => import("@/modules/events/pages/EventsPage"), "EventsPage") },
 
       { path: "reports", element: <Navigate to="/reports/assets" replace /> },
       { path: "reports/assets", lazy: page(() => import("@/modules/reports/pages/AssetReportPage"), "AssetReportPage") },
       { path: "reports/trends", lazy: page(() => import("@/modules/reports/pages/TrendReportPage"), "TrendReportPage") },
+      { path: "reports/alarms", lazy: page(() => import("@/modules/reports/pages/AlarmReportPage"), "AlarmReportPage") },
       { path: "reports/elevation", lazy: page(() => import("@/modules/reports/pages/ElevationReportPage"), "ElevationReportPage") },
       // Alarm export comes with phase 14.
       { path: "reports/:page", element: <SectionPage title="Reports" tabs={REPORTS_TABS} /> },
@@ -53,6 +54,7 @@ export const routes: RouteObject[] = [
       { path: "settings/models", lazy: page(() => import("@/modules/settings/pages/ModelsPage"), "ModelsPage") },
       { path: "settings/models/:id", lazy: page(() => import("@/modules/settings/pages/ModelEditPage"), "ModelEditPage") },
       { path: "settings/custom-fields", lazy: page(() => import("@/modules/settings/pages/CustomFieldsPage"), "CustomFieldsPage") },
+      { path: "settings/alarm-rules", lazy: page(() => import("@/modules/settings/pages/AlarmRulesPage"), "AlarmRulesPage") },
       { path: "settings/notifications", lazy: page(() => import("@/modules/settings/pages/NotificationsPage"), "NotificationsPage") },
       { path: "settings/system", lazy: page(() => import("@/modules/settings/pages/SystemPage"), "SystemPage") },
       { path: "settings/retention", element: <Navigate to="/settings/system" replace /> },
