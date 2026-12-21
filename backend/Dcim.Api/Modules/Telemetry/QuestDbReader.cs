@@ -46,6 +46,34 @@ public sealed class QuestDbReader(IConfiguration config, TelemetryWriter writer)
         return list;
     }
 
+    /// <summary>avg/min/max per bucket across several points together (e.g. every temperature sensor of a room).</summary>
+    public async Task<List<TrendBucket>> GroupTrendAsync(IReadOnlyCollection<long> pointIds, DateTime fromUtc, DateTime toUtc, string bucket, CancellationToken ct)
+    {
+        if (!TrendBuckets.Allowed.ContainsKey(bucket)) throw new ArgumentException($"Unknown bucket {bucket}.", nameof(bucket));
+        if (pointIds.Count == 0) return [];
+        var ids = string.Join(",", pointIds.Distinct().Select(id => checked((int)id).ToString(System.Globalization.CultureInfo.InvariantCulture)));
+        await using var conn = Connection();
+        await conn.OpenAsync(ct);
+        await using var cmd = new NpgsqlCommand($"""
+            SELECT ts, avg(value), min(value), max(value), count()
+            FROM {Table}
+            WHERE point_id IN ({ids}) AND ts >= @from_utc AND ts < @to_utc
+            SAMPLE BY {bucket} ALIGN TO CALENDAR
+            """, conn);
+        cmd.Parameters.Add(new NpgsqlParameter("from_utc", NpgsqlDbType.Timestamp) { Value = Plain(fromUtc) });
+        cmd.Parameters.Add(new NpgsqlParameter("to_utc", NpgsqlDbType.Timestamp) { Value = Plain(toUtc) });
+        var list = new List<TrendBucket>();
+        try
+        {
+            await using var reader = await cmd.ExecuteReaderAsync(ct);
+            while (await reader.ReadAsync(ct))
+                list.Add(new TrendBucket(DateTime.SpecifyKind(reader.GetDateTime(0), DateTimeKind.Utc),
+                    Math.Round(reader.GetDouble(1), 4), reader.GetDouble(2), reader.GetDouble(3), reader.GetInt64(4)));
+        }
+        catch (PostgresException e) when (e.MessageText.Contains("does not exist", StringComparison.OrdinalIgnoreCase)) { }
+        return list;
+    }
+
     /// <summary>Every stored value of the points in the range, oldest first.</summary>
     public async IAsyncEnumerable<RawValue> RawAsync(IReadOnlyList<long> pointIds, DateTime fromUtc, DateTime toUtc,
         [EnumeratorCancellation] CancellationToken ct)

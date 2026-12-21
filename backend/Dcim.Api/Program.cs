@@ -61,6 +61,7 @@ services.AddScoped<Dcim.Api.Modules.Models.ModelService>();
 services.AddScoped<Dcim.Api.Modules.Racks.RackRules>();
 services.AddScoped<Dcim.Api.Modules.Racks.RackService>();
 services.AddScoped<Dcim.Api.Modules.Power.PowerService>();
+services.AddScoped<Dcim.Api.Modules.Dashboard.DashboardService>();
 services.AddScoped<Dcim.Api.Modules.Assets.CustomFieldRules>();
 services.AddScoped<Dcim.Api.Modules.Assets.ItemService>();
 services.AddScoped<Dcim.Api.Modules.Assets.AttachmentService>();

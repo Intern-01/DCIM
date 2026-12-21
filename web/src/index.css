@@ -1238,3 +1238,120 @@
     break-after: auto;
   }
 }
+
+/* Dashboards (phase 13): value tiles, device boxes, NOC mode. */
+@layer components {
+  .stat {
+    background: var(--color-surface);
+    border-top: 3px solid var(--color-line);
+    border-radius: 3px;
+    box-shadow: 0 1px 1px rgb(0 0 0 / 0.1);
+    padding: 8px 12px 9px;
+    min-width: 0;
+  }
+  .stat-ok { border-top-color: var(--color-ok); }
+  .stat-warn { border-top-color: var(--color-warn); }
+  .stat-crit { border-top-color: var(--color-crit); }
+  .stat-info { border-top-color: var(--color-primary); }
+  .stat-link {
+    display: block;
+    color: inherit;
+    text-decoration: none;
+  }
+  .stat-link:hover .stat-value { color: var(--color-primary); }
+  .stat-label {
+    color: var(--color-muted);
+    font-size: 11.5px;
+    font-weight: 700;
+    letter-spacing: 0.03em;
+    text-transform: uppercase;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .stat-value {
+    color: var(--color-ink-strong);
+    font-size: 24px;
+    font-weight: 600;
+    line-height: 1.25;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+  .stat-value small {
+    margin-left: 4px;
+    color: var(--color-muted);
+    font-size: 13px;
+    font-weight: 400;
+  }
+  .stat-sub {
+    color: var(--color-muted);
+    font-size: 12px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    font-variant-numeric: tabular-nums;
+  }
+  .props-compact {
+    gap: 3px 10px;
+    font-size: 12.5px;
+    font-variant-numeric: tabular-nums;
+  }
+  .dash-device .box-body { padding: 4px 10px 10px; }
+
+  .noc {
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+    min-width: 1200px;
+    background: var(--color-page);
+  }
+  .noc-bar {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    height: 44px;
+    padding: 0 12px 0 15px;
+    background: var(--color-nav);
+    color: var(--color-nav-text);
+  }
+  .noc-bar h1 {
+    margin: 0;
+    color: #fff;
+    font-size: 15px;
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+  }
+  .noc-pages {
+    display: flex;
+    height: 100%;
+  }
+  .noc-pages button {
+    padding: 0 14px;
+    border: 0;
+    background: transparent;
+    color: var(--color-nav-text);
+    font: inherit;
+    cursor: pointer;
+  }
+  .noc-pages button:hover { background: var(--color-nav-hover); color: #fff; }
+  .noc-pages button[aria-current="page"] { background: var(--color-primary); color: #fff; }
+  .noc-bar .btn {
+    border-color: var(--color-nav-line);
+    background: var(--color-nav-hover);
+    color: var(--color-nav-text);
+  }
+  .noc-bar .btn:hover { color: #fff; }
+  .noc-progress {
+    height: 3px;
+    background: var(--color-nav-line);
+  }
+  .noc-progress > i {
+    display: block;
+    height: 100%;
+    background: var(--color-primary);
+  }
+}
+@layer components {
+  .props-compact dd { white-space: nowrap; }
+}

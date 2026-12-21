@@ -81,7 +81,7 @@ function UserMenu() {
 export function TopBar() {
   return (
     <header className="topbar">
-      <Link to="/visualization" className="topbar-logo">
+      <Link to="/" className="topbar-logo">
         DCIM
       </Link>
       <nav className="topnav" aria-label="Main">

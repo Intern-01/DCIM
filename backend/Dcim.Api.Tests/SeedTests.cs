@@ -144,4 +144,66 @@ public class SeedTests(DcimApiFactory factory)
         Assert.Equal("GEN-1", gen["name"]!.GetValue<string>());
         Assert.Equal(["UPS-1", "UPS-2"], gen["children"]!.AsArray().Select(u => u!["name"]!.GetValue<string>()));
     }
+    [Fact]
+    public async Task Seeded_overview_leads_with_ups_and_generator_tiles()
+    {
+        var site = await SeedAsync("HQ Data Centre");
+        var o = await api.Get($"/api/dashboard/overview?locationId={site}");
+        Assert.Equal(["UPS-1", "UPS-2"], o["ups"]!.AsArray().Select(u => u!["name"]!.GetValue<string>()));
+        var ups = o["ups"]![0]!;
+        Assert.Equal("UPS Room", ups["room"]!.GetValue<string>());
+        Assert.Equal(200, ups["ratingKw"]!.GetValue<double>());
+        Assert.NotNull(ups["loadPct"]!["pointId"]);                                // tiles carry the point for their trend
+        Assert.Equal("GEN-1", Assert.Single(o["generators"]!.AsArray())!["name"]!.GetValue<string>());
+        Assert.NotNull(o["generators"]![0]!["fuelPct"]);
+        Assert.Equal(2, o["cooling"]!.AsArray().Count);
+
+        var hall = await SeedAsync();
+        var space = await api.Get($"/api/dashboard/space?locationId={hall}");
+        var racks = space["racks"]!.AsArray();
+        Assert.Equal(o["racks"]!.GetValue<int>(), racks.Count);                     // every cabinet is in Data Hall 1
+        Assert.Equal(racks.Sum(r => r!["usedU"]!.GetValue<int>()), space["usedU"]!.GetValue<int>());
+        Assert.Equal(space["usedU"]!.GetValue<int>(), o["usedU"]!.GetValue<int>());
+        var room = Assert.Single(space["rooms"]!.AsArray())!;
+        Assert.Equal("Data Hall 1", room["name"]!.GetValue<string>());
+        Assert.Equal(space["totalU"]!.GetValue<int>(),
+            room["usedU"]!.GetValue<int>() + room["reservedU"]!.GetValue<int>() + room["freeU"]!.GetValue<int>());
+
+        var alarms = await api.Get($"/api/dashboard/alarms?locationId={site}");
+        Assert.Equal(0, alarms["counts"]!["active"]!.GetValue<int>());
+        Assert.Empty(alarms["recent"]!.AsArray());
+    }
+
+    [Fact]
+    public async Task Seeded_inventory_power_and_environment_dashboards_add_up()
+    {
+        var site = await SeedAsync("HQ Data Centre");
+        var inv = await api.Get($"/api/dashboard/inventory?locationId={site}");
+        var total = inv["items"]!.GetValue<int>();
+        Assert.Equal(total, inv["byClass"]!.AsArray().Sum(c => c!["count"]!.GetValue<int>()));
+        Assert.Equal(total, inv["byStatus"]!.AsArray().Sum(c => c!["count"]!.GetValue<int>()));
+        Assert.Equal(total, inv["byRoom"]!.AsArray().Sum(c => c!["count"]!.GetValue<int>()));
+        var servers = inv["classStatus"]!.AsArray().Single(c => c!["itemClass"]!.GetValue<string>() == "server")!;
+        Assert.Equal(inv["byClass"]!.AsArray().Single(c => c!["key"]!.GetValue<string>() == "server")!["count"]!.GetValue<int>(),
+            servers["planned"]!.GetValue<int>() + servers["installed"]!.GetValue<int>() + servers["poweredOff"]!.GetValue<int>()
+            + servers["storage"]!.GetValue<int>() + servers["archived"]!.GetValue<int>());
+        var devices = inv["devices"]!;
+        Assert.Equal(devices["total"]!.GetValue<int>(), inv["devicesByProtocol"]!.AsArray().Sum(c => c!["count"]!.GetValue<int>()));
+
+        var power = await api.Get($"/api/dashboard/power?locationId={site}");
+        Assert.Equal(1, power["powerWarnings"]!.GetValue<int>());                 // B05 A and B on UPS-1
+        Assert.Equal(["FPDU-1", "FPDU-2"], power["floorPdus"]!.AsArray().Select(f => f!["name"]!.GetValue<string>()));
+        Assert.True(power["budgetKw"]!.GetValue<double>() > 0);
+        Assert.Equal(power["racks"]!.AsArray().Sum(r => r!["budgetKw"]!.GetValue<double>()), power["budgetKw"]!.GetValue<double>(), 1);
+
+        var env = await api.Get($"/api/dashboard/environment?locationId={site}&hours=6");
+        var rooms = env["rooms"]!.AsArray().Select(r => r!["name"]!.GetValue<string>()).ToList();
+        Assert.Contains("Data Hall 1", rooms);
+        Assert.Equal("1m", env["bucket"]!.GetValue<string>());
+        Assert.Equal(rooms, env["trends"]!.AsArray().Select(t => t!["name"]!.GetValue<string>()));
+        Assert.Equal(power["racks"]!.AsArray().Count, env["racks"]!.AsArray().Count);
+
+        await api.Problem(await api.Http.GetAsync($"/api/dashboard/environment?hours=0", TestApi.Ct), HttpStatusCode.BadRequest);
+        await api.Problem(await api.Http.GetAsync($"/api/dashboard/overview?locationId=999999", TestApi.Ct), HttpStatusCode.NotFound);
+    }
 }

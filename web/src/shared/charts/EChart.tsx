@@ -47,18 +47,27 @@ interface EChartProps {
   loading?: boolean;
   className?: string;
   style?: CSSProperties;
+  /** Called with the data index of a clicked mark (bar, point). */
+  onClick?: (dataIndex: number) => void;
 }
 
 /** ECharts in a div: sets the house style, follows the container's size, and disposes on unmount. */
-export function EChart({ option, height = 260, label, loading, className, style }: EChartProps) {
+export function EChart({ option, height = 260, label, loading, className, style, onClick }: EChartProps) {
   const ref = useRef<HTMLDivElement>(null);
   const chart = useRef<echarts.ECharts | null>(null);
+  const clickRef = useRef(onClick);
+  useEffect(() => {
+    clickRef.current = onClick;
+  }, [onClick]);
 
   useEffect(() => {
     const el = ref.current;
     if (!el) return;
     const instance = echarts.init(el);
     chart.current = instance;
+    instance.on("click", (e) => {
+      if (typeof e.dataIndex === "number") clickRef.current?.(e.dataIndex);
+    });
     const observer = new ResizeObserver(() => instance.resize());
     observer.observe(el);
     return () => {
@@ -77,5 +86,5 @@ export function EChart({ option, height = 260, label, loading, className, style 
     else chart.current?.hideLoading();
   }, [loading]);
 
-  return <div ref={ref} role="img" aria-label={label} className={className} style={{ height, width: "100%", ...style }} />;
+  return <div ref={ref} role="img" aria-label={label} className={className} style={{ height, width: "100%", cursor: onClick ? "pointer" : undefined, ...style }} />;
 }

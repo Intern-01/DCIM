@@ -268,3 +268,25 @@ Rule for phase 6+: UI text is labels, values, tables and short validation messag
   - **rack elevation print**: print-to-PDF of Data Hall 1 → 23 pages, one rack each, no app frame (`elevation-print-preview.png`);
   - **backup**: `backup-db.ps1` wrote `backups/dcim-dcim-20261222-011253.dump` (100 kB). **Restore into `dcim_test` not run yet:** the run was stopped by the permission check because it drops and re-creates a database; it needs the developer's approval.
 - **Test data left in the dev database:** none from this phase (device #73 deleted). Phase 9 and 10 data is still there.
+
+## 2026-12-22 · Phase 13 — Dashboards
+
+- **13.1 API** (`/api/dashboard/overview|inventory|space|power|environment|alarms`, each `?locationId` = that location and everything below; none = all): UPS tiles (mode, load, battery, runtime, output, alarm, rating), generator tiles (status, mode, fuel, output, starter battery, run hours, alarm, rating), cooling units (status, supply, return, alarm), floor PDUs (kW, A, V, kWh, rating); per rack U used / reserved / free / largest block, budget vs measured vs limit kW, hottest inlet; per room U totals, temperature / humidity now and as a trend (average of the room's sensors, new grouped QuestDB query); item counts by class, status, room, make and class × status; device counts by protocol and comm status; active alarm counts (no alarms are raised until phase 14). Live values come from the poller cache, falling back to the stored last value.
+- **13.2 Pages** `/dashboard/overview|inventory|space|power|environment|alarms` for the top-bar location. Overview opens with the UPS and generator boxes (gauges for load, battery, fuel), then value tiles (racks, space used, IT load measured / budget, devices online, active alarms), rooms, cooling units and the five hottest racks. Charts: gauges, bars, donuts, lines. Clicking a rack bar (hottest racks, U per rack, budget vs measured kW, inlet per rack) opens the rack pop-up from the floor map. Power and Environment have the trend range (1 h – 30 d). Alarm widgets show "No alarms yet".
+- **13.3 NOC mode** `/dashboard/noc`: no app frame; Overview → Power → Environment → Space → Alarms every 30 s with a countdown bar; Pause / Resume (Space), arrows step, Full screen (browser), Exit (Escape); data refreshes every 15 s.
+- **Landing page:** `/` and the DCIM logo now open Dashboard › Overview.
+- **Decisions not in the plan:**
+  - The location filter is the top-bar location picker, as on every other page; no second picker on the dashboard.
+  - The trend range applies to the UPS load trend (Power) and room trends (Environment); it is kept for the browser session so it carries between the two tabs.
+  - Battery and fuel use fixed low-is-bad levels (≤ 20 % critical, ≤ 50 % warning); load, inlet and space use the Settings › System thresholds.
+  - The rack pop-up is reused as is (lazy); the dashboard passes it the rack figures it already has.
+  - NOC mode leaves out Inventory (no live values).
+  - The shared chart component got an `onClick(dataIndex)` prop.
+- **Found and fixed while checking:** the gauge needle ran over the value → filled arc coloured by level, no needle; the generator output wrapped and the device boxes left an empty fourth column → boxes fill the row; the trend charts' unit label ran into the legend → legend moved right; Space used showed "0.0 %" for a location with no racks → "—"; "1 rooms" → singular; U axis ran to 50 for 42U racks; changing tab dropped the trend range.
+- **Checks (Done when):** `dotnet test` **120/120** (2 new on the seed data: overview leads with UPS-1, UPS-2 and GEN-1 with rating and trend point, space totals add up per rack and room, no alarms; inventory, power and environment totals add up, B05 is the one power warning, room trends per room, bad hours 400 and unknown location 404). `pnpm typecheck`, `pnpm lint`, `pnpm build` clean (main bundle 479 kB; dashboard pages 30 kB lazy); `pnpm test` **56/56** (5 new: helpers, rack pop-up object, landing page and overview content, location and range in the requests, NOC keys and frame). In the browser against the live API and simulator, captures in `docs/screenshots/phase13/`:
+  - **every dashboard page renders with simulator data:** Overview, Inventory (279 items), Space (250 / 966 U), Power (UPS 75.5 kW of 400 kW, rack 72 kW measured vs 49.9 kW budget), Environment (Data Hall 1 and UPS Room trends over 24 h, A04 28 °C critical), Alarms ("No alarms yet");
+  - top-bar location UPS Room → only UPS-1 / UPS-2, 5 items, 5 devices;
+  - clicking the A04 bar opens the A04 rack pop-up with its 3D view;
+  - **NOC mode** (`noc-overview.png`, `noc-environment.png`): no app frame, moved from Overview to Power after 30 s, Space paused, → stepped to Environment, Escape returned to the dashboard;
+  - **Dashboard is the landing page.**
+- **Test data left:** none.

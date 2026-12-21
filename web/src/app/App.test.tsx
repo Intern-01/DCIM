@@ -43,9 +43,10 @@ function renderAt(path: string) {
   return render(<App router={createMemoryRouter(routes, { initialEntries: [path] })} />);
 }
 
-test("the landing page is the floor map", async () => {
+test("the landing page is the dashboard (phase 13)", async () => {
   renderAt("/");
-  expect(await screen.findByRole("heading", { level: 1, name: "Floor map" })).toBeTruthy();
+  expect(await screen.findByRole("heading", { level: 1, name: "Dashboard" }, { timeout: 5000 })).toBeTruthy();
+  expect(await screen.findByRole("navigation", { name: "Dashboard sections" })).toBeTruthy();
   expect(screen.getByRole("link", { name: "DCIM" })).toBeTruthy();
 });
 

@@ -7,7 +7,7 @@ import { VisualizationPage } from "@/modules/visualization/pages/VisualizationPa
 
 import { AppLayout } from "./layout/AppLayout";
 import { SectionPage } from "./pages/SectionPage";
-import { DASHBOARD_TABS, EVENTS_TABS, REPORTS_TABS, SETTINGS_TABS } from "./pages/sections";
+import { EVENTS_TABS, REPORTS_TABS, SETTINGS_TABS } from "./pages/sections";
 
 /** A screen loaded on first visit, so the settings screens stay out of the first download. */
 function page<K extends string>(load: () => Promise<Record<K, ComponentType>>, name: K) {
@@ -15,17 +15,18 @@ function page<K extends string>(load: () => Promise<Record<K, ComponentType>>, n
 }
 
 /**
- * Route table (plan §5). Visualization is the landing page until the dashboards exist (phase 13).
+ * Route table (plan §5). Dashboard › Overview is the landing page; NOC mode runs outside the app frame.
  * A tab whose screens are not built yet shows its page frame only.
  */
 export const routes: RouteObject[] = [
+  { path: "dashboard/noc", lazy: page(() => import("@/modules/dashboard/pages/NocPage"), "NocPage") },
   {
     element: <AppLayout />,
     children: [
-      { index: true, element: <Navigate to="/visualization" replace /> },
+      { index: true, element: <Navigate to="/dashboard/overview" replace /> },
 
       { path: "dashboard", element: <Navigate to="/dashboard/overview" replace /> },
-      { path: "dashboard/:page", element: <SectionPage title="Dashboard" tabs={DASHBOARD_TABS} /> },
+      { path: "dashboard/:page", lazy: page(() => import("@/modules/dashboard/pages/DashboardPage"), "DashboardPage") },
 
       { path: "visualization", element: <VisualizationPage /> },
 
