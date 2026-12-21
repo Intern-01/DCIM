@@ -5,6 +5,7 @@ using Dcim.Api.Common.Files;
 using Dcim.Api.Common.Paging;
 using Dcim.Api.Database;
 using Dcim.Api.Database.Entities;
+using Dcim.Api.Modules.FloorPlans;
 using Dcim.Api.Modules.Racks;
 using FluentValidation;
 using Microsoft.EntityFrameworkCore;
@@ -13,7 +14,7 @@ using Microsoft.EntityFrameworkCore.Storage;
 namespace Dcim.Api.Modules.Assets;
 
 public sealed class ItemService(
-    DcimDbContext db, RackRules rackRules, CustomFieldRules customFields, IFileStorage files,
+    DcimDbContext db, RackRules rackRules, FloorPlanRules floorRules, CustomFieldRules customFields, IFileStorage files,
     IValidator<ItemWriteDto> validator, IValidator<RackPositionDto> positionValidator,
     IValidator<CloneDto> cloneValidator, IValidator<BulkPatchDto> bulkValidator)
 {
@@ -136,6 +137,13 @@ public sealed class ItemService(
         var item = await db.Items.FirstOrDefaultAsync(i => i.Id == id, ct) ?? throw ApiException.NotFound("Item", id);
         if (dto.ItemClass != item.ItemClass) throw ApiException.Conflict("The class of an item cannot be changed. Create a new item instead.");
         var (model, locationId, placement, customJson) = await ValidateAsync(dto, item, ct);
+        if (item.GridCol is { } col && item.GridRow is { } row && placement is null && !ItemRules.IsOffFloor(dto.Status)
+            && locationId == item.LocationId && model.Id != item.ModelId)
+        {
+            // a different model can have a bigger footprint: it must still fit where the item stands
+            var plan = await floorRules.PlanAsync(locationId, ct);
+            await floorRules.CheckAsync(plan, item.Id, item.Name, item.ItemClass, model, col, row, item.RotationDeg, ct);
+        }
 
         await using var tx = await OwnTransactionAsync(ct);
         if (item.ItemClass == ItemClasses.Cabinet)
@@ -203,7 +211,7 @@ public sealed class ItemService(
             var model = await db.Models.AsNoTracking().FirstOrDefaultAsync(m => m.Id == item.ModelId, ct)
                         ?? throw ApiException.Conflict($"{item.Name} has no model, so it cannot be placed in a rack.");
             var p = await rackRules.CheckAsync(id, model, dto.CabinetId.Value, dto.UPosition, dto.Face, dto.Rails, dto.ZeroUSide, ct);
-            item.CabinetId = p.CabinetId; item.LocationId = p.LocationId; item.UPosition = p.UPosition;
+            item.CabinetId = p.CabinetId; item.LocationId = p.LocationId; item.UPosition = p.UPosition; item.GridCol = null; item.GridRow = null;
             item.Face = p.Face; item.Rails = p.Rails; item.ZeroUSide = p.ZeroUSide;
         }
         await db.SaveChangesAsync(ct);
@@ -300,7 +308,7 @@ public sealed class ItemService(
             if (c.Status is not null)
             {
                 i.Status = c.Status;
-                if (ItemRules.IsOffFloor(c.Status)) Unmount(i);
+                if (ItemRules.IsOffFloor(c.Status)) { Unmount(i); i.GridCol = null; i.GridRow = null; }
             }
             if (c.Owner is not null) i.Owner = Clean(c.Owner);
             if (c.Department is not null) i.Department = Clean(c.Department);
@@ -372,6 +380,8 @@ public sealed class ItemService(
 
     private static void Apply(Item i, ItemWriteDto d, long locationId, RackRules.Placement? p, string customJson)
     {
+        // leaving the floor: into a rack, into storage/archive, or to another room
+        if (p is not null || ItemRules.IsOffFloor(d.Status) || (i.Id != 0 && i.LocationId != locationId)) { i.GridCol = null; i.GridRow = null; }
         i.Name = d.Name.Trim(); i.Alias = Clean(d.Alias); i.ItemClass = d.ItemClass; i.ModelId = d.ModelId; i.LocationId = locationId;
         i.SensorPosition = d.SensorPosition; i.SerialNo = Clean(d.SerialNo); i.AssetTag = Clean(d.AssetTag); i.Function = Clean(d.Function);
         i.Owner = Clean(d.Owner); i.Department = Clean(d.Department); i.Customer = Clean(d.Customer); i.Hostname = Clean(d.Hostname);

@@ -67,6 +67,10 @@ public sealed class RackRules(DcimDbContext db)
                 return new Placement(cabinetId, cabinet.LocationId, u, face, rails, null);
             }
 
+            case "none" when model.ItemClass == ItemClasses.Sensor:
+                if (u is not null) throw ApiException.Invalid("uPosition", "Sensors have no U position; set the sensor position (front top/middle/bottom, rear …) instead.");
+                return new Placement(cabinetId, cabinet.LocationId, null, null, null, null);
+
             default:
                 throw ApiException.Invalid("cabinetId", $"{model.Name} is {model.Mounting.Replace('_', '-')} and cannot be placed in a cabinet.");
         }

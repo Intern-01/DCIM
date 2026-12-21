@@ -62,6 +62,9 @@ services.AddScoped<Dcim.Api.Modules.Assets.CustomFieldRules>();
 services.AddScoped<Dcim.Api.Modules.Assets.ItemService>();
 services.AddScoped<Dcim.Api.Modules.Assets.AttachmentService>();
 services.AddScoped<Dcim.Api.Modules.Assets.ImportExportService>();
+services.AddScoped<Dcim.Api.Modules.FloorPlans.FloorPlanRules>();
+services.AddScoped<Dcim.Api.Modules.FloorPlans.FloorPlanService>();
+services.AddScoped<Dcim.Api.Modules.FloorPlans.SceneService>();
 
 // ---- Files ----
 services.AddSingleton<IFileStorage, DiskFileStorage>();

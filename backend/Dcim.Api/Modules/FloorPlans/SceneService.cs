@@ -1,0 +1,193 @@
+using Dcim.Api.Database;
+using Dcim.Api.Database.Entities;
+using Dcim.Api.Modules.Racks;
+using Microsoft.EntityFrameworkCore;
+
+namespace Dcim.Api.Modules.FloorPlans;
+
+/// <summary>
+/// Everything the 2D/3D floor views draw for one room (plan step 3.4): the grid, the background, every placed object with
+/// footprint, height, status, alarm and device state; rack capacity and power; sensors with their latest values;
+/// key live values of UPS, generators, CRACs and floor PDUs.
+/// </summary>
+public sealed class SceneService(DcimDbContext db, FloorPlanRules rules, RackService racks)
+{
+    private static readonly Dictionary<string, string[]> KeyRoles = new()
+    {
+        [ItemClasses.Ups] = ["ups_mode", "ups_load_pct", "ups_battery_pct", "ups_runtime_min", "ups_output_kw", "ups_alarm"],
+        [ItemClasses.Generator] = ["gen_status", "gen_mode", "gen_fuel_pct", "gen_output_kw", "gen_battery_v", "gen_alarm"],
+        [ItemClasses.Crac] = ["crac_status", "crac_supply_temp", "crac_return_temp", "humidity", "crac_alarm"],
+        [ItemClasses.FloorPdu] = ["pdu_kw", "pdu_inlet_a", "pdu_voltage", "pdu_kwh"],
+    };
+
+    /// <summary>Height of a rack sensor above the floor, as a share of the rack height.</summary>
+    private static double SensorHeightShare(string? position) => position switch
+    {
+        "front_top" or "rear_top" => 0.85,
+        "front_bottom" or "rear_bottom" => 0.15,
+        _ => 0.5,
+    };
+
+    public async Task<SceneDto> GetAsync(long roomId, CancellationToken ct)
+    {
+        var plan = await rules.PlanAsync(roomId, ct);
+        var room = await db.Locations.AsNoTracking().FirstAsync(l => l.Id == roomId, ct);
+        var cols = FloorPlanGeometry.GridCount(plan.LengthM, plan.TileSizeM);
+        var rows = FloorPlanGeometry.GridCount(plan.WidthM, plan.TileSizeM);
+        var (cl, rl) = FloorPlanGeometry.Labels(cols, rows, plan.OriginCorner);
+
+        // placed objects, plus everything inside placed racks (for sensors, PDUs, alarms)
+        var placed = await db.Items.AsNoTracking()
+            .Where(i => i.LocationId == roomId && i.CabinetId == null && i.GridCol != null && i.GridRow != null).ToListAsync(ct);
+        var rackIds = placed.Where(i => i.ItemClass == ItemClasses.Cabinet).Select(i => i.Id).ToList();
+        var contents = await db.Items.AsNoTracking().Where(i => i.CabinetId != null && rackIds.Contains(i.CabinetId.Value)).ToListAsync(ct);
+        var allIds = placed.Select(i => i.Id).Concat(contents.Select(i => i.Id)).ToList();
+
+        var modelIds = placed.Concat(contents).Where(i => i.ModelId != null).Select(i => i.ModelId!.Value).Distinct().ToList();
+        var models = await db.Models.AsNoTracking().Where(m => modelIds.Contains(m.Id)).ToDictionaryAsync(m => m.Id, ct);
+        var makeIds = models.Values.Select(m => m.MakeId).Distinct().ToList();
+        var makes = await db.Makes.AsNoTracking().Where(k => makeIds.Contains(k.Id)).ToDictionaryAsync(k => k.Id, k => k.Name, ct);
+        var cabinets = await (from c in db.CabinetDetails.AsNoTracking()
+                              join r0 in db.Rows on c.RowId equals r0.Id into rj
+                              from r in rj.DefaultIfEmpty()
+                              where rackIds.Contains(c.ItemId)
+                              select new { c.ItemId, c.TotalU, RowName = r.Name, AisleType = r.AisleType }).ToDictionaryAsync(c => c.ItemId, ct);
+
+        var points = await db.Points.AsNoTracking().Where(p => allIds.Contains(p.ItemId) && p.Enabled).ToListAsync(ct);
+        var pointsByItem = points.ToLookup(p => p.ItemId);
+        var comm = (await db.DeviceConnections.AsNoTracking().Where(d => allIds.Contains(d.ItemId) && d.Enabled)
+                .Select(d => new { d.ItemId, d.CommStatus }).ToListAsync(ct))
+            .GroupBy(d => d.ItemId)
+            .ToDictionary(g => g.Key, g => g.Any(d => d.CommStatus == "offline") ? "offline" : g.Any(d => d.CommStatus == "unknown") ? "unknown" : "online");
+        var alarms = await ActiveAlarmsAsync(allIds, ct);
+
+        var objects = new List<SceneObjectDto>();
+        foreach (var i in placed.OrderBy(i => i.ItemClass).ThenBy(i => i.Name))
+        {
+            var model = i.ModelId is { } mid ? models.GetValueOrDefault(mid) : null;
+            var (fc, fr) = FloorPlanGeometry.Footprint(i.ItemClass, model, plan.TileSizeM, i.RotationDeg);
+            var (w, d) = FloorPlanGeometry.SizeMm(i.ItemClass, model);
+            cabinets.TryGetValue(i.Id, out var cab);
+            var height = FloorPlanGeometry.HeightMm(i.ItemClass, model, cab?.TotalU);
+            var rect = new TileRect(i.GridCol!.Value, i.GridRow!.Value, fc, fr);
+            var inside = contents.Where(c => c.CabinetId == i.Id).ToList();
+            var family = inside.Select(c => c.Id).Append(i.Id).ToList();
+
+            var obj = new SceneObjectDto
+            {
+                Id = i.Id, Name = i.Name, ItemClass = i.ItemClass, Status = i.Status, ModelName = model?.Name,
+                MakeName = model is null ? null : makes.GetValueOrDefault(model.MakeId), Customer = i.Customer,
+                GridCol = rect.Col, GridRow = rect.Row, RotationDeg = i.RotationDeg, FootprintCols = fc, FootprintRows = fr,
+                WidthMm = w, DepthMm = d, HeightMm = height, Tiles = FloorPlanGeometry.RangeLabel(rect, cols, rows, plan.OriginCorner),
+                CommStatus = Worst(family.Select(id => comm.GetValueOrDefault(id))),
+                Alarm = Combine(family.Select(id => alarms.GetValueOrDefault(id))),
+            };
+
+            if (i.ItemClass == ItemClasses.Cabinet)
+            {
+                var s = await racks.SummaryAsync(i.Id, ct);
+                var pduKw = inside.SelectMany(c => pointsByItem[c.Id]).Where(p => p.Role == "pdu_kw" && p.LastValue is not null).ToList();
+                var inlet = inside.Where(c => c.ItemClass == ItemClasses.Sensor && (c.SensorPosition ?? "front_mid").StartsWith("front"))
+                    .SelectMany(c => pointsByItem[c.Id]).Where(p => p.Role == "temperature" && p.LastValue is not null).Select(p => p.LastValue!.Value).ToList();
+                obj = obj with
+                {
+                    Rack = new SceneRackDto(s.TotalU, s.UsedU, s.UsedPct, Math.Round(s.BudgetedW / 1000, 2),
+                        pduKw.Count == 0 ? null : Math.Round(pduKw.Sum(p => p.LastValue!.Value), 2), s.PowerLimitKw, s.BudgetPct,
+                        inlet.Count == 0 ? null : Math.Round(inlet.Max(), 1), cab?.RowName, cab?.AisleType, s.ItemCount,
+                        inside.Count(c => c.ItemClass == ItemClasses.Sensor)),
+                };
+                // sensors in the rack become their own scene objects, positioned on the rack's front or rear face
+                foreach (var sensor in inside.Where(c => c.ItemClass == ItemClasses.Sensor))
+                {
+                    var (x, y) = FaceCentre(rect, i.RotationDeg, (sensor.SensorPosition ?? "front_mid").StartsWith("rear"));
+                    objects.Add(SensorObject(sensor, models, makes, pointsByItem, comm, alarms, i.Id, i.Name,
+                        x, y, Math.Round(height / 1000 * SensorHeightShare(sensor.SensorPosition), 2), null));
+                }
+            }
+            else if (i.ItemClass == ItemClasses.Sensor)
+            {
+                objects.Add(SensorObject(i, models, makes, pointsByItem, comm, alarms, null, null, rect.Col + 0.5, rect.Row + 0.5, 1.5, rect)
+                    with { Tiles = obj.Tiles });
+                continue;
+            }
+            else if (KeyRoles.TryGetValue(i.ItemClass, out var roles))
+            {
+                obj = obj with
+                {
+                    Values = pointsByItem[i.Id].Where(p => roles.Contains(p.Role)).OrderBy(p => Array.IndexOf(roles, p.Role))
+                        .Select(Live).ToList(),
+                };
+            }
+            objects.Add(obj);
+        }
+
+        var unplaced = await db.Items.CountAsync(i => i.LocationId == roomId && i.CabinetId == null && i.GridCol == null
+            && FloorPlanGeometry.PlaceableClasses.Contains(i.ItemClass) && i.Status != ItemStatuses.Storage && i.Status != ItemStatuses.Archived, ct);
+
+        return new SceneDto(roomId, room.Name, room.SpaceType,
+            new SceneGridDto(cols, rows, plan.TileSizeM, plan.LengthM, plan.WidthM, plan.OriginCorner, cl, rl),
+            FloorPlanService.Background(plan), objects, unplaced, DateTime.UtcNow);
+    }
+
+    private static SceneObjectDto SensorObject(Item s, Dictionary<long, ItemModel> models, Dictionary<long, string> makes, ILookup<long, Point> points,
+        Dictionary<long, string> comm, Dictionary<long, AlarmStateDto> alarms, long? cabinetId, string? cabinetName, double x, double y, double heightM, TileRect? rect)
+    {
+        var model = s.ModelId is { } mid ? models.GetValueOrDefault(mid) : null;
+        var temp = points[s.Id].FirstOrDefault(p => p.Role == "temperature");
+        var hum = points[s.Id].FirstOrDefault(p => p.Role == "humidity");
+        return new SceneObjectDto
+        {
+            Id = s.Id, Name = s.Name, ItemClass = s.ItemClass, Status = s.Status, ModelName = model?.Name,
+            MakeName = model is null ? null : makes.GetValueOrDefault(model.MakeId),
+            GridCol = rect?.Col, GridRow = rect?.Row, RotationDeg = s.RotationDeg, FootprintCols = 0, FootprintRows = 0,
+            CommStatus = comm.GetValueOrDefault(s.Id) ?? "none", Alarm = alarms.GetValueOrDefault(s.Id) ?? new AlarmStateDto("none", 0),
+            Sensor = new SceneSensorDto(cabinetId, cabinetName, s.SensorPosition ?? (cabinetId is null ? "room" : "front_mid"),
+                Math.Round(x, 3), Math.Round(y, 3), heightM, temp?.LastValue, hum?.LastValue, temp?.LastTs ?? hum?.LastTs),
+            Values = points[s.Id].Select(Live).ToList(),
+        };
+    }
+
+    /// <summary>Centre of the rack's front (or rear) edge in tile coordinates. Rotation 0 = front faces higher rows.</summary>
+    private static (double X, double Y) FaceCentre(TileRect r, int rotation, bool rear)
+    {
+        var facing = (rotation + (rear ? 180 : 0)) % 360;
+        double cx = r.Col + r.Cols / 2.0, cy = r.Row + r.Rows / 2.0;
+        return facing switch
+        {
+            0 => (cx, r.Bottom),
+            90 => (r.Col, cy),
+            180 => (cx, r.Row),
+            _ => (r.Right, cy),
+        };
+    }
+
+    private async Task<Dictionary<long, AlarmStateDto>> ActiveAlarmsAsync(List<long> itemIds, CancellationToken ct)
+    {
+        var byPoint = from a in db.Alarms.AsNoTracking()
+                      join p in db.Points on a.PointId equals p.Id
+                      where a.State == "active" && itemIds.Contains(p.ItemId)
+                      select new { p.ItemId, a.Severity };
+        var byDevice = from a in db.Alarms.AsNoTracking()
+                       join d in db.DeviceConnections on a.DeviceConnectionId equals d.Id
+                       where a.State == "active" && a.PointId == null && itemIds.Contains(d.ItemId)
+                       select new { d.ItemId, a.Severity };
+        var list = (await byPoint.ToListAsync(ct)).Concat(await byDevice.ToListAsync(ct));
+        return list.GroupBy(a => a.ItemId).ToDictionary(g => g.Key,
+            g => new AlarmStateDto(g.Any(a => a.Severity == "critical") ? "critical" : "warning", g.Count()));
+    }
+
+    private static AlarmStateDto Combine(IEnumerable<AlarmStateDto?> states)
+    {
+        var list = states.Where(s => s is not null && s.Count > 0).ToList();
+        if (list.Count == 0) return new AlarmStateDto("none", 0);
+        return new AlarmStateDto(list.Any(s => s!.State == "critical") ? "critical" : "warning", list.Sum(s => s!.Count));
+    }
+
+    private static string Worst(IEnumerable<string?> states)
+    {
+        var s = states.Where(x => x is not null).ToList();
+        return s.Count == 0 ? "none" : s.Contains("offline") ? "offline" : s.Contains("unknown") ? "unknown" : "online";
+    }
+
+    private static LiveValueDto Live(Point p) => new(p.Id, p.Role, p.Name, p.LastValue, p.LastText, p.Unit, p.LastTs, p.Quality);
+}
