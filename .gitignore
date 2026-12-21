@@ -1,0 +1,29 @@
+# .NET
+bin/
+obj/
+*.user
+*.suo
+.vs/
+TestResults/
+
+# Node / web
+node_modules/
+dist/
+*.tsbuildinfo
+.vite/
+
+# Runtime files (uploads, keys, backups)
+backend/Dcim.Api/storage/
+backups/
+
+# Secrets and local env (web/.env.development is committed: it has no secrets)
+.env
+.env.*
+!.env.example
+!web/.env.development
+
+# OS / editors
+.DS_Store
+Thumbs.db
+.idea/
+*.log

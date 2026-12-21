@@ -1,0 +1,5 @@
+<Solution>
+  <Project Path="Dcim.Api/Dcim.Api.csproj" />
+  <Project Path="Dcim.Api.Tests/Dcim.Api.Tests.csproj" />
+  <Project Path="Dcim.DeviceSimulator/Dcim.DeviceSimulator.csproj" />
+</Solution>

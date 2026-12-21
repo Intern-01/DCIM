@@ -1,0 +1,79 @@
+# DCIM development infrastructure: PostgreSQL + QuestDB.
+#
+#   docker compose -f docker/compose.dcim-infra.yml up -d
+#   docker compose -f docker/compose.dcim-infra.yml down        # keeps data
+#   docker compose -f docker/compose.dcim-infra.yml down -v     # wipes data
+#
+# Ports, container names, volumes and network are all DCIM-specific so this stack
+# never clashes with NexVision on the same PC. Ports bind to 127.0.0.1 only.
+name: dcim
+
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "20m"
+    max-file: "5"
+
+services:
+  postgres:
+    image: "postgres:18-alpine"
+    container_name: dcim-postgres
+    restart: unless-stopped
+    logging: *default-logging
+    networks: [dcim-dev]
+    ports:
+      - "127.0.0.1:5442:5432"
+    shm_size: 256mb
+    environment:
+      POSTGRES_USER: dcim
+      POSTGRES_PASSWORD: dcim-dev
+      POSTGRES_DB: dcim
+    volumes:
+      - postgres-data:/var/lib/postgresql
+      - ./postgres-init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U dcim -d dcim"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 15s
+    stop_grace_period: 30s
+
+  questdb:
+    image: "questdb/questdb:9.4.3"
+    container_name: dcim-questdb
+    restart: unless-stopped
+    logging: *default-logging
+    networks: [dcim-dev]
+    ports:
+      - "127.0.0.1:8822:8812"   # PG wire (reads)
+      - "127.0.0.1:9010:9000"   # HTTP: ILP writes + web console
+    environment:
+      QDB_PG_USER: admin
+      QDB_PG_PASSWORD: quest
+      QDB_HTTP_USER: admin
+      QDB_HTTP_PASSWORD: quest
+      # Tables are created by the API on start-up; a malformed write must fail, not invent a table.
+      QDB_LINE_AUTO_CREATE_NEW_TABLES: "false"
+      QDB_LINE_AUTO_CREATE_NEW_COLUMNS: "false"
+      QDB_LINE_LOG_MESSAGE_ON_ERROR: "true"
+      QDB_LOG_W_STDOUT_LEVEL: "ERROR"
+    volumes:
+      - questdb-data:/var/lib/questdb
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "--silent", "--user", "admin:quest", "http://localhost:9003"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+    stop_grace_period: 30s
+
+volumes:
+  postgres-data:
+    name: dcim-dev-postgres-data
+  questdb-data:
+    name: dcim-dev-questdb-data
+
+networks:
+  dcim-dev:
+    name: dcim-dev

@@ -1,0 +1,6 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+  <PropertyGroup>
+    <RootNamespace>Dcim.Api</RootNamespace>
+  </PropertyGroup>
+  <!-- Packages are added in phase 1 (EF Core, Npgsql, OpenAPI/Scalar, QuestDB client). -->
+</Project>

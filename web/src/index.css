@@ -1,0 +1,19 @@
+@import "tailwindcss";
+
+/* Theme tokens from the mockup (navy top bar, blue accent, status colours, temperature scale). */
+@theme {
+  --font-sans: Inter, system-ui, "Segoe UI", sans-serif;
+  --color-nav: #0f172a;
+  --color-accent: #2563eb;
+  --color-page: #f1f5f9;
+  --color-line: #cbd5e1;
+  --color-panel-head: #eef2f7;
+  --color-ok: #22c55e;
+  --color-warn: #f59e0b;
+  --color-crit: #ef4444;
+  --color-temp-cold: #3b82f6;
+  --color-temp-hot: #ef4444;
+}
+
+html, body, #root { height: 100%; }
+body { background: var(--color-page); color: #0f172a; font-family: var(--font-sans); }

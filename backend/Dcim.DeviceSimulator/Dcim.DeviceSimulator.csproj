@@ -1,0 +1,7 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <RootNamespace>Dcim.DeviceSimulator</RootNamespace>
+  </PropertyGroup>
+  <!-- Phase 4 adds the Modbus TCP, SNMP and BACnet/IP fake devices. -->
+</Project>
