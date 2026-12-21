@@ -30,6 +30,6 @@ export const SETTINGS_TABS: ReadonlyArray<SubTab> = [
   { label: "Custom fields", to: "/settings/custom-fields" },
   { label: "Alarm rules", to: "/settings/alarm-rules" },
   { label: "Notifications", to: "/settings/notifications" },
-  { label: "Data retention", to: "/settings/retention" },
+  { label: "System", to: "/settings/system" },
   { label: "Audit log", to: "/settings/audit" },
 ];

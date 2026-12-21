@@ -171,3 +171,32 @@ Rule for phase 6+: UI text is labels, values, tables and short validation messag
   - `p8-4-ups-room.png` — UPS-1 Online / 23 % / 100 % / 55 min, UPS-2, FPDU-1 39.5 kW, FPDU-2;
   - `p8-5-generator-yard.png` — GEN-1 Stopped / Auto / Fuel 82 % / 0 kW; click → live point table (status, mode, fuel, output, starter battery, alarm).
   - Also exercised: all six view presets, camera pad, 360° spin, Row filter, hover tooltip (`A06 … Power Actual 2.18 of 6.0 kW`), sensor trend (DH1-TH-1, 1 m buckets), 2D ↔ 3D, Edit layout from 3D → 2D editor → Cancel → 3D, and the same live values on the 2D icons of both grey-space rooms.
+
+## 2026-12-21 · Phase 9 — Settings screens
+
+- **API added (plan §API, Admin):** `GET/POST /api/picklists`, `PUT/DELETE /api/picklists/{id}`; `GET/POST /api/custom-fields`, `GET/PUT/DELETE /api/custom-fields/{id}`; `GET /api/required-fields`, `GET/PUT /api/required-fields/{itemClass}`; `GET/PUT /api/settings`; `GET /api/settings/display`; `GET /api/audit`, `GET /api/audit/facets`; `DELETE /api/models/{id}/image`. Code in `backend/Dcim.Api/Modules/Admin/`.
+- **9.1 Locations** (`/settings/locations`): tree table (site › building › floor › room, collapsible) with level, code, space type and item count; buttons Site / next child level / Delete; form for level, parent, code, name, status, space type, can-contain-assets, time zone, size and capacity, address (site and building); Rows box for rooms (add, rename, aisle containment, delete); links to the room's floor plan and floor map.
+- **9.2 Models** (`/settings/models`, `/settings/models/{id}`): list with Class, Make and search filters, paged by the server; editor with make (new make inline), class, mounting, RU / total U, dimensions, weight, power, PSU count, company standard; front and rear image upload and removal; monitoring-point and power-port templates as editable tables (server errors shown on the cell).
+- **9.3 Custom fields** (`/settings/custom-fields`): custom field list and dialog (type, options, item classes, required, unique, order); pick-lists (customer, department, function, vendor: add, rename, move, delete); required fields as a field × class tick matrix (only changed classes are saved).
+- **9.3 Notifications** (`/settings/notifications`): Email (SMTP) and SMS gateway settings with an On / Off badge. Password and API key are write-only: the box shows `Stored`, **Clear** removes it.
+- **9.3 System** (`/settings/system`): raw-reading retention (days), server facts, status thresholds table (rack inlet temperature, rack power, rack U used: warning / critical).
+- **9.3 Audit log** (`/settings/audit`): newest first, paged by the server; filters Table, Record, User, Action, From, To, search; record ids link to the location, model or asset.
+- **Settings rules (server):** known keys only (`SettingCatalog`); a value sent as empty goes back to its default; warning must be below critical; email on needs host and From address; SMS on needs the gateway URL. `smtp_password` and `sms_api_key` are encrypted with Data Protection (`Dcim.Settings.v1`), never returned (`isSet` only) and written to the audit log as `***`.
+- **Custom field rules (server):** label unique; list types need options; a field already used on items keeps its type (text ↔ long text allowed) and its used options; unique only for text and number; a tick box cannot be required.
+- **Decisions not in the plan:**
+  - The **Data retention** tab is now **System** and also holds the status thresholds and server facts (the plan lists thresholds as settings but names no screen). `/settings/retention` redirects.
+  - `GET /api/settings/display` (Viewer) returns only the colour limits, so the floor map does not need the admin-only settings list. The floor map now starts from these limits; values typed in the Display panel are kept per browser and **System limits** goes back.
+  - Notifications holds gateway settings only. Recipients and test-send come with alarms (phase 14). **Users** and **Alarm rules** tabs stay empty (phases 15 and 14).
+  - Pick-list values are suggestions: renaming or deleting one does not change items that already use it.
+  - Deleting a custom field strips its value from every item in one SQL statement; those item changes are not written to the audit log (the field's own delete is).
+  - Settings pages load on demand; the main bundle stays at 472 kB.
+- **Found and fixed while checking:** validation errors were shown twice (under the field and again beside Save) → the line beside Save now shows only errors that have no field on the form; "Zero u" → "Zero U"; an image upload would have reset unsaved edits in the model form → the form is keyed by model id only.
+- **Checks (Done when):** `dotnet test --solution backend/Dcim.slnx` **108/108** (7 new in `AdminTests`); `pnpm typecheck`, `pnpm lint`, `pnpm build` clean; `pnpm test` **34/34** (6 new in `settings.test.tsx`). In the browser against the live API — full-size captures in `docs/screenshots/phase9/`:
+  - every settings page loads the seeded data (7 locations, 16 models, 4 pick-lists, the settings catalogue, the audit trail);
+  - **new room**: Battery Room (BAT, grey space, 8 × 6 m) created under L1 with row B1 → appears in the top-bar location picker, the Floor plans room picker and the Visualization room picker;
+  - **new model**: make Rittal + model TS IT 47U (cabinet, 47 U) created, front image uploaded, 1 monitoring point and 2 power ports saved → appears in the models list and in the **Edit layout › Rack › Model** picker next to APC NetShelter SX 42U;
+  - an empty point row is refused with the two cells marked; warning 28 / critical 27 is refused with "Warning must be below critical."; email on without host is refused under both fields;
+  - threshold 25 → 24 on System showed on the floor map legend (`Warning ≥ 24 °C`, no browser override stored); set back to 25;
+  - email settings saved with a password → API returns `isSet: true` and no value, audit row shows `***`; then cleared again (email off, no host, no password);
+  - audit filter Table = locations + Action = Create → the 10 field rows of the new room.
+- **Test data left in the dev database** (`scripts/reset-db.ps1` restores the seed): location Battery Room (id 7) with row B1; make Rittal and model TS IT 47U (id 17) with a drawn test image; custom field Service tier (Gold / Silver / Bronze; server, storage); customer pick-list value Treasury. Settings are back at their defaults.

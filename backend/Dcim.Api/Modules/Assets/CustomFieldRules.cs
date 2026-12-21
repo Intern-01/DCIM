@@ -53,6 +53,10 @@ public sealed class CustomFieldRules(DcimDbContext db)
         return result.ToJsonString();
     }
 
+    /// <summary>Options as stored: trimmed, no blanks, no repeats.</summary>
+    public static string[] Clean(IEnumerable<string>? options) =>
+        (options ?? []).Select(o => o?.Trim() ?? "").Where(o => o.Length > 0).Distinct().ToArray();
+
     private static bool IsEmpty(JsonElement v) =>
         v.ValueKind is JsonValueKind.Null or JsonValueKind.Undefined
         || (v.ValueKind == JsonValueKind.String && string.IsNullOrWhiteSpace(v.GetString()))

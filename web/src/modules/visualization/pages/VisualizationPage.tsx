@@ -17,7 +17,8 @@ import { useStoredState } from "@/shared/useStoredState";
 import { deleteItem, getModels, getScene, getUnplaced, movePlacement, placeItem, removePlacement, sceneKey, unplacedKey } from "../api";
 import type { PlacementWrite, SceneObject, UnplacedItem } from "../api";
 import type { ColourMode, ModeThresholds } from "../colours";
-import { DisplayPanel, INITIAL_THRESHOLDS } from "../components/DisplayPanel";
+import { DisplayPanel } from "../components/DisplayPanel";
+import { useSystemThresholds } from "../useSystemThresholds";
 import { EditPalette } from "../components/EditPalette";
 import { FloorMap2D } from "../components/FloorMap2D";
 import type { Ghost, Tile } from "../components/FloorMap2D";
@@ -80,7 +81,10 @@ export function VisualizationPage() {
   const roomId = room?.id ?? 0;
 
   const [mode, setMode] = useStoredState<ColourMode>("viz.mode", "temperature");
-  const [thresholds, setThresholds] = useStoredState<ModeThresholds>("viz.thresholds", INITIAL_THRESHOLDS);
+  // Limits come from Settings › System until this browser changes them on the Display panel.
+  const systemThresholds = useSystemThresholds();
+  const [ownThresholds, setThresholds] = useStoredState<ModeThresholds | null>("viz.thresholds", null);
+  const thresholds = ownThresholds ?? systemThresholds;
   const [heatmap, setHeatmap] = useStoredState<HeatmapKind>("viz.heatmap", "off");
   const [showSensors, setShowSensors] = useStoredState("viz.sensors", true);
   const [showBackground, setShowBackground] = useStoredState("viz.background", true);
@@ -470,6 +474,7 @@ export function VisualizationPage() {
             onMode={setMode}
             thresholds={thresholds}
             onThresholds={setThresholds}
+            onResetThresholds={ownThresholds ? () => setThresholds(null) : undefined}
             heatmap={heatmap}
             onHeatmap={setHeatmap}
             showSensors={showSensors}

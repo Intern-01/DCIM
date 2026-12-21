@@ -1,3 +1,4 @@
+import type { ComponentType } from "react";
 import { Navigate } from "react-router";
 import type { RouteObject } from "react-router";
 
@@ -7,6 +8,11 @@ import { VisualizationPage } from "@/modules/visualization/pages/VisualizationPa
 import { AppLayout } from "./layout/AppLayout";
 import { SectionPage } from "./pages/SectionPage";
 import { DASHBOARD_TABS, EVENTS_TABS, REPORTS_TABS, SETTINGS_TABS } from "./pages/sections";
+
+/** A screen loaded on first visit, so the settings screens stay out of the first download. */
+function page<K extends string>(load: () => Promise<Record<K, ComponentType>>, name: K) {
+  return async () => ({ Component: (await load())[name] });
+}
 
 /**
  * Route table (plan §5). Visualization is the landing page until the dashboards exist (phase 13).
@@ -36,7 +42,16 @@ export const routes: RouteObject[] = [
       { path: "reports/:page", element: <SectionPage title="Reports" tabs={REPORTS_TABS} /> },
 
       { path: "settings", element: <Navigate to="/settings/locations" replace /> },
+      { path: "settings/locations", lazy: page(() => import("@/modules/settings/pages/LocationsPage"), "LocationsPage") },
       { path: "settings/floor-plans", element: <FloorPlanSetupPage /> },
+      { path: "settings/models", lazy: page(() => import("@/modules/settings/pages/ModelsPage"), "ModelsPage") },
+      { path: "settings/models/:id", lazy: page(() => import("@/modules/settings/pages/ModelEditPage"), "ModelEditPage") },
+      { path: "settings/custom-fields", lazy: page(() => import("@/modules/settings/pages/CustomFieldsPage"), "CustomFieldsPage") },
+      { path: "settings/notifications", lazy: page(() => import("@/modules/settings/pages/NotificationsPage"), "NotificationsPage") },
+      { path: "settings/system", lazy: page(() => import("@/modules/settings/pages/SystemPage"), "SystemPage") },
+      { path: "settings/retention", element: <Navigate to="/settings/system" replace /> },
+      { path: "settings/audit", lazy: page(() => import("@/modules/settings/pages/AuditPage"), "AuditPage") },
+      // Users (phase 15) and alarm rules (phase 14) still show the page frame only.
       { path: "settings/:page", element: <SectionPage title="Settings" tabs={SETTINGS_TABS} /> },
 
       // Development only: every shared component on one page.

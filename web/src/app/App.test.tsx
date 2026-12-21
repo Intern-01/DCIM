@@ -70,7 +70,11 @@ test("sub-tabs switch the settings section", async () => {
   const tabs = await screen.findByRole("navigation", { name: "Settings sections" });
   expect(within(tabs).getByRole("link", { name: "Locations" }).className).toContain("active");
   fireEvent.click(within(tabs).getByRole("link", { name: "Audit log" }));
-  expect(within(tabs).getByRole("link", { name: "Audit log" }).className).toContain("active");
+  // each settings screen draws its own tab strip, so look it up again
+  expect(await screen.findByRole("heading", { level: 2, name: "Audit log" })).toBeTruthy();
+  const strip = screen.getByRole("navigation", { name: "Settings sections" });
+  expect(within(strip).getByRole("link", { name: "Audit log" }).className).toContain("active");
+  expect(within(strip).getByRole("link", { name: "Locations" }).className).not.toContain("active");
 });
 
 test("the room picker lists rooms from the location tree and the status bar counts devices", async () => {

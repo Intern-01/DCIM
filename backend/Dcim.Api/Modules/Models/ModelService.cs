@@ -97,6 +97,17 @@ public sealed class ModelService(
         return await GetAsync(id, ct);
     }
 
+    public async Task<ModelDto> RemoveImageAsync(long id, string face, CancellationToken ct)
+    {
+        if (face is not ("front" or "rear")) throw ApiException.Invalid("face", "Face must be front or rear.");
+        var model = await db.Models.FirstOrDefaultAsync(m => m.Id == id, ct) ?? throw ApiException.NotFound("Model", id);
+        var old = face == "front" ? model.FrontImagePath : model.RearImagePath;
+        if (face == "front") model.FrontImagePath = null; else model.RearImagePath = null;
+        await db.SaveChangesAsync(ct);
+        if (old is not null) files.Delete(old);
+        return await GetAsync(id, ct);
+    }
+
     public async Task<(Stream Stream, string ContentType)> GetImageAsync(long id, string face, CancellationToken ct)
     {
         var model = await db.Models.AsNoTracking().FirstOrDefaultAsync(m => m.Id == id, ct) ?? throw ApiException.NotFound("Model", id);

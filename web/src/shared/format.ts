@@ -37,7 +37,7 @@ export function utcOffsetLabel(date = new Date()): string {
 }
 
 /** "rack_pdu" → "Rack PDU", "powered_off" → "Powered off". */
-const WORDS: Record<string, string> = { pdu: "PDU", ups: "UPS", crac: "CRAC" };
+const WORDS: Record<string, string> = { pdu: "PDU", ups: "UPS", crac: "CRAC", u: "U" };
 export function humanize(code: string | null | undefined): string {
   if (!code) return EMPTY;
   const words = code.split("_").map((w) => WORDS[w] ?? w);

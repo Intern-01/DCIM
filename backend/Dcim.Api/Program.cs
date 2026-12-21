@@ -54,6 +54,8 @@ services.AddDbContext<DcimDbContext>((sp, o) => o
     .AddInterceptors(sp.GetRequiredService<AuditInterceptor>()));
 
 // ---- Modules ----
+services.AddScoped<Dcim.Api.Modules.Admin.AdminService>();
+services.AddScoped<Dcim.Api.Modules.Admin.SettingsService>();
 services.AddScoped<Dcim.Api.Modules.Locations.LocationService>();
 services.AddScoped<Dcim.Api.Modules.Models.ModelService>();
 services.AddScoped<Dcim.Api.Modules.Racks.RackRules>();

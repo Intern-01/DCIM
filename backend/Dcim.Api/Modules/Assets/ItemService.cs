@@ -372,7 +372,7 @@ public sealed class ItemService(
         var required = await db.RequiredFields.AsNoTracking().Where(r => r.ItemClass == dto.ItemClass).Select(r => r.FieldName).ToListAsync(ct);
         var missing = required.Where(f => ItemRules.RequirableFields.TryGetValue(f, out var get) && IsBlank(get(dto))).ToList();
         if (missing.Count > 0)
-            throw ApiException.Invalid(missing.ToDictionary(f => ToCamel(f), f => new[] { $"{Label(f)} is required for {dto.ItemClass} items." }));
+            throw ApiException.Invalid(missing.ToDictionary(f => ToCamel(f), f => new[] { $"{ItemRules.FieldLabel(f)} is required for {dto.ItemClass} items." }));
 
         var customJson = await customFields.ValidateAsync(dto.ItemClass, dto.CustomFields, current?.Id, ct);
         return (model, locationId, placement, customJson);
@@ -406,5 +406,4 @@ public sealed class ItemService(
     private static string? Clean(string? s) => string.IsNullOrWhiteSpace(s) ? null : s.Trim();
     private static bool IsBlank(object? v) => v is null || v is string s && string.IsNullOrWhiteSpace(s);
     private static string ToCamel(string snake) => string.Concat(snake.Split('_').Select((p, n) => n == 0 ? p : char.ToUpperInvariant(p[0]) + p[1..]));
-    private static string Label(string snake) => char.ToUpperInvariant(snake[0]) + snake[1..].Replace('_', ' ');
 }

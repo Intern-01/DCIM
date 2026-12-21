@@ -76,4 +76,14 @@ public static class ItemRules
         ["install_date"] = d => d.InstallDate, ["warranty_expiry"] = d => d.WarrantyExpiry, ["vendor"] = d => d.Vendor,
         ["cabinet_id"] = d => d.CabinetId, ["u_position"] = d => d.UPosition,
     };
+
+    private static readonly Dictionary<string, string> FieldLabels = new()
+    {
+        ["serial_no"] = "Serial number", ["mgmt_ip"] = "Management IP", ["budgeted_w"] = "Budgeted power (W)",
+        ["po_no"] = "PO number", ["cabinet_id"] = "Cabinet", ["u_position"] = "U position",
+    };
+
+    /// <summary>"serial_no" → "Serial number", "asset_tag" → "Asset tag".</summary>
+    public static string FieldLabel(string field) =>
+        FieldLabels.GetValueOrDefault(field) ?? char.ToUpperInvariant(field[0]) + field[1..].Replace('_', ' ');
 }

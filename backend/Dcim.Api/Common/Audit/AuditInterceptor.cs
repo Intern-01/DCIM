@@ -90,6 +90,11 @@ public sealed class AuditInterceptor(ICurrentUser currentUser, TimeProvider cloc
             };
             if (action is null) continue;
 
+            // A secret setting (SMTP password, SMS key): the log shows that it changed, not the stored text.
+            var secretSetting = entry.Entity is Setting { Key: var settingKey } && Modules.Admin.SettingCatalog.LooksSecret(settingKey);
+            string? Shown(string property, object? value) =>
+                secretSetting && property == nameof(Setting.Value) && value is not null ? "***" : Show(property, value);
+
             var fields = new List<(string Field, string? Old, string? New)>();
             foreach (var p in entry.Properties)
             {
@@ -97,13 +102,13 @@ public sealed class AuditInterceptor(ICurrentUser currentUser, TimeProvider cloc
                 switch (entry.State)
                 {
                     case EntityState.Added when p.CurrentValue is not null:
-                        fields.Add((p.Metadata.GetColumnName(), null, Show(p.Metadata.Name, p.CurrentValue)));
+                        fields.Add((p.Metadata.GetColumnName(), null, Shown(p.Metadata.Name, p.CurrentValue)));
                         break;
                     case EntityState.Modified when p.IsModified && !Equals(p.OriginalValue, p.CurrentValue):
-                        fields.Add((p.Metadata.GetColumnName(), Show(p.Metadata.Name, p.OriginalValue), Show(p.Metadata.Name, p.CurrentValue)));
+                        fields.Add((p.Metadata.GetColumnName(), Shown(p.Metadata.Name, p.OriginalValue), Shown(p.Metadata.Name, p.CurrentValue)));
                         break;
                     case EntityState.Deleted when p.OriginalValue is not null:
-                        fields.Add((p.Metadata.GetColumnName(), Show(p.Metadata.Name, p.OriginalValue), null));
+                        fields.Add((p.Metadata.GetColumnName(), Shown(p.Metadata.Name, p.OriginalValue), null));
                         break;
                 }
             }

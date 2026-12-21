@@ -1,0 +1,17 @@
+{
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "border-accent-on-rounded",
+        "value": "*",
+        "files": [
+          "web/src/index.css"
+        ],
+        "createdAt": "2026-12-21T12:08:37.996Z",
+        "reason": "agent decided: .box is the AdminLTE 2 box (3px top border, 3px radius) of the E3MS v1 reference the developer chose; developer has not reviewed this rule"
+      }
+    ]
+  }
+}

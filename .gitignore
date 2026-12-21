@@ -27,3 +27,6 @@ backups/
 Thumbs.db
 .idea/
 *.log
+
+# Design-check hook cache
+.impeccable/hook.cache.json

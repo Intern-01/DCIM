@@ -1,6 +1,7 @@
 import { DEFAULT_THRESHOLDS, LEVEL_COLOR } from "@/shared/thresholds";
 import type { Thresholds } from "@/shared/thresholds";
 import { Box } from "@/shared/ui/Box";
+import { Button } from "@/shared/ui/Button";
 import { Checkbox, Select, TextInput } from "@/shared/ui/Field";
 import { Legend, TemperatureScale, ThresholdLegend } from "@/shared/ui/ThresholdLegend";
 
@@ -23,6 +24,8 @@ interface DisplayPanelProps {
   onMode: (mode: ColourMode) => void;
   thresholds: ModeThresholds;
   onThresholds: (t: ModeThresholds) => void;
+  /** Back to the limits from Settings › System; absent while those are already in use. */
+  onResetThresholds?: () => void;
   heatmap: HeatmapKind;
   onHeatmap: (h: HeatmapKind) => void;
   showSensors: boolean;
@@ -39,7 +42,7 @@ interface DisplayPanelProps {
 
 /** Left panel of the floor map: colour mode with its thresholds and legend, heatmap and layers, and the per-rack table. */
 export function DisplayPanel({
-  mode, onMode, thresholds, onThresholds, heatmap, onHeatmap, showSensors, onShowSensors, hasBackground, showBackground, onShowBackground,
+  mode, onMode, thresholds, onThresholds, onResetThresholds, heatmap, onHeatmap, showSensors, onShowSensors, hasBackground, showBackground, onShowBackground,
   racks, equipment = [], selectedId, onSelect,
 }: DisplayPanelProps) {
   const info = COLOUR_MODES.find((m) => m.value === mode)!;
@@ -83,6 +86,16 @@ export function DisplayPanel({
                 <TextInput id="viz-crit" type="number" step="any" className="w-[74px]" value={current.crit} onChange={(e) => setLimit("crit", e.target.value)} />
                 {info.unit}
               </div>
+              {onResetThresholds ? (
+                <>
+                  <span />
+                  <div>
+                    <Button size="sm" onClick={onResetThresholds}>
+                      System limits
+                    </Button>
+                  </div>
+                </>
+              ) : null}
             </>
           ) : null}
           <label htmlFor="viz-heat" className="control-label">

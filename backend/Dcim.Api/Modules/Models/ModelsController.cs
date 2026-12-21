@@ -55,6 +55,10 @@ public class ModelsController(ModelService service) : ControllerBase
     public Task<ModelDto> UploadImage(long id, [FromQuery] string face, IFormFile file, CancellationToken ct) =>
         service.SetImageAsync(id, face, file, ct);
 
+    [HttpDelete("models/{id:long}/image")]
+    [Authorize(Policy = Policies.Admin)]
+    public Task<ModelDto> DeleteImage(long id, [FromQuery] string face, CancellationToken ct) => service.RemoveImageAsync(id, face, ct);
+
     [HttpGet("models/{id:long}/image")]
     public async Task<IActionResult> Image(long id, [FromQuery] string face = "front", CancellationToken ct = default)
     {
