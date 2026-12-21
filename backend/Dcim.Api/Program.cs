@@ -79,6 +79,11 @@ services.AddHostedService(sp => sp.GetRequiredService<Dcim.Api.Modules.Telemetry
 services.AddSingleton<Dcim.Api.Modules.Collection.PollingService>();
 services.AddHostedService(sp => sp.GetRequiredService<Dcim.Api.Modules.Collection.PollingService>());
 services.AddScoped<Dcim.Api.Modules.Collection.DeviceService>();
+services.AddScoped<Dcim.Api.Modules.Telemetry.DerivedValues>();
+services.AddSingleton<Dcim.Api.Modules.Telemetry.QuestDbReader>();
+services.AddScoped<Dcim.Api.Modules.Telemetry.TelemetryService>();
+services.AddSingleton<Dcim.Api.Modules.Telemetry.RetentionService>();
+services.AddHostedService(sp => sp.GetRequiredService<Dcim.Api.Modules.Telemetry.RetentionService>());
 
 // ---- Files ----
 services.AddSingleton<IFileStorage, DiskFileStorage>();

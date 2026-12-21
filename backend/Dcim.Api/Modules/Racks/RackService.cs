@@ -7,7 +7,7 @@ using Microsoft.EntityFrameworkCore;
 
 namespace Dcim.Api.Modules.Racks;
 
-public sealed class RackService(DcimDbContext db, TimeProvider clock)
+public sealed class RackService(DcimDbContext db, TimeProvider clock, Dcim.Api.Modules.Telemetry.DerivedValues derived)
 {
     /// <summary>Volts used to turn budgeted watts into amps until measured values exist.</summary>
     public const double NominalVoltage = 230;
@@ -19,7 +19,8 @@ public sealed class RackService(DcimDbContext db, TimeProvider clock)
         var (cabinet, details, rowName) = await LoadCabinetAsync(cabinetId, ct);
         var contents = await ContentsAsync(cabinetId, ct);
         var reservations = await ReservationsAsync(cabinetId, ct);
-        var summary = Summarize(cabinet, details, contents, reservations);
+        var live = (await derived.RacksAsync([cabinetId], ct)).GetValueOrDefault(cabinetId);
+        var summary = Summarize(cabinet, details, contents, reservations, live);
         var index = await LocationIndex.LoadAsync(db, ct);
 
         return new ElevationDto(cabinet.Id, cabinet.Name, index.Path(cabinet.LocationId), rowName, summary.TotalU,
@@ -29,10 +30,14 @@ public sealed class RackService(DcimDbContext db, TimeProvider clock)
             reservations, summary);
     }
 
-    public async Task<RackSummaryDto> SummaryAsync(long cabinetId, CancellationToken ct)
+    public Task<RackSummaryDto> SummaryAsync(long cabinetId, CancellationToken ct) => SummaryAsync(cabinetId, null, ct);
+
+    /// <summary>Rack summary; pass <paramref name="live"/> when the caller already computed it for many racks.</summary>
+    public async Task<RackSummaryDto> SummaryAsync(long cabinetId, Dcim.Api.Modules.Telemetry.RackLive? live, CancellationToken ct)
     {
         var (cabinet, details, _) = await LoadCabinetAsync(cabinetId, ct);
-        return Summarize(cabinet, details, await ContentsAsync(cabinetId, ct), await ReservationsAsync(cabinetId, ct));
+        live ??= (await derived.RacksAsync([cabinetId], ct)).GetValueOrDefault(cabinetId);
+        return Summarize(cabinet, details, await ContentsAsync(cabinetId, ct), await ReservationsAsync(cabinetId, ct), live);
     }
 
     public async Task<List<ReservationDto>> ReservationsAsync(long cabinetId, CancellationToken ct)
@@ -102,7 +107,8 @@ public sealed class RackService(DcimDbContext db, TimeProvider clock)
              m.RuHeight == null || m.RuHeight < 1 ? 1 : m.RuHeight.Value, i.Face, i.Rails, i.ZeroUSide,
              i.BudgetedW ?? m.TypicalW ?? m.NameplateW, m.WeightKg)).ToListAsync(ct);
 
-    private RackSummaryDto Summarize(Item cabinet, CabinetDetail? details, List<ElevationItemDto> contents, List<ReservationDto> reservations)
+    private static RackSummaryDto Summarize(Item cabinet, CabinetDetail? details, List<ElevationItemDto> contents, List<ReservationDto> reservations,
+        Dcim.Api.Modules.Telemetry.RackLive? live)
     {
         var totalU = details?.TotalU ?? RackRules.DefaultTotalU;
         var used = new bool[totalU + 1];
@@ -130,10 +136,14 @@ public sealed class RackService(DcimDbContext db, TimeProvider clock)
         return new RackSummaryDto(
             cabinet.Id, cabinet.Name, totalU, usedU, totalU - usedU, reservedU, largest, Math.Round(100.0 * usedU / totalU, 1),
             contents.Count, devices,
-            Math.Round(budgetedW, 1), limitKw, limitKw is > 0 ? Math.Round(budgetedW / (limitKw.Value * 10), 1) : null, null,
+            Math.Round(budgetedW, 1), limitKw, limitKw is > 0 ? Math.Round(budgetedW / (limitKw.Value * 10), 1) : null, live?.MeasuredKw,
             Math.Round(weight, 1), details?.MaxWeightKg,
-            ampsCapacity, Math.Round(budgetedW / NominalVoltage, 1), null,
-            limitKw is null ? null : Math.Round(limitKw.Value * 1000 * BtuPerWatt), Math.Round(budgetedW * BtuPerWatt), null);
+            ampsCapacity, Math.Round(budgetedW / NominalVoltage, 1), live?.MeasuredAmps,
+            limitKw is null ? null : Math.Round(limitKw.Value * 1000 * BtuPerWatt), Math.Round(budgetedW * BtuPerWatt),
+            live?.MeasuredKw is { } kw ? Math.Round(kw * 1000 * BtuPerWatt) : null)
+        {
+            MaxInletC = live?.MaxInletC,
+        };
     }
 }
 

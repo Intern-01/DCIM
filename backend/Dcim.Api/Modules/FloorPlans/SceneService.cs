@@ -10,7 +10,7 @@ namespace Dcim.Api.Modules.FloorPlans;
 /// footprint, height, status, alarm and device state; rack capacity and power; sensors with their latest values;
 /// key live values of UPS, generators, CRACs and floor PDUs.
 /// </summary>
-public sealed class SceneService(DcimDbContext db, FloorPlanRules rules, RackService racks)
+public sealed class SceneService(DcimDbContext db, FloorPlanRules rules, RackService racks, Dcim.Api.Modules.Telemetry.DerivedValues derived)
 {
     private static readonly Dictionary<string, string[]> KeyRoles = new()
     {
@@ -60,6 +60,8 @@ public sealed class SceneService(DcimDbContext db, FloorPlanRules rules, RackSer
             .GroupBy(d => d.ItemId)
             .ToDictionary(g => g.Key, g => g.Any(d => d.CommStatus == "offline") ? "offline" : g.Any(d => d.CommStatus == "unknown") ? "unknown" : "online");
         var alarms = await ActiveAlarmsAsync(allIds, ct);
+        var live = await derived.RacksAsync(rackIds, ct);
+        var environment = (await derived.RoomsAsync([roomId], ct)).GetValueOrDefault(roomId);
 
         var objects = new List<SceneObjectDto>();
         foreach (var i in placed.OrderBy(i => i.ItemClass).ThenBy(i => i.Name))
@@ -85,16 +87,15 @@ public sealed class SceneService(DcimDbContext db, FloorPlanRules rules, RackSer
 
             if (i.ItemClass == ItemClasses.Cabinet)
             {
-                var s = await racks.SummaryAsync(i.Id, ct);
-                var pduKw = inside.SelectMany(c => pointsByItem[c.Id]).Where(p => p.Role == "pdu_kw" && p.LastValue is not null).ToList();
-                var inlet = inside.Where(c => c.ItemClass == ItemClasses.Sensor && (c.SensorPosition ?? "front_mid").StartsWith("front"))
-                    .SelectMany(c => pointsByItem[c.Id]).Where(p => p.Role == "temperature" && p.LastValue is not null).Select(p => p.LastValue!.Value).ToList();
+                var s = await racks.SummaryAsync(i.Id, live.GetValueOrDefault(i.Id), ct);
                 obj = obj with
                 {
                     Rack = new SceneRackDto(s.TotalU, s.UsedU, s.UsedPct, Math.Round(s.BudgetedW / 1000, 2),
-                        pduKw.Count == 0 ? null : Math.Round(pduKw.Sum(p => p.LastValue!.Value), 2), s.PowerLimitKw, s.BudgetPct,
-                        inlet.Count == 0 ? null : Math.Round(inlet.Max(), 1), cab?.RowName, cab?.AisleType, s.ItemCount,
-                        inside.Count(c => c.ItemClass == ItemClasses.Sensor)),
+                        s.MeasuredKw, s.PowerLimitKw, s.BudgetPct, s.MaxInletC, cab?.RowName, cab?.AisleType, s.ItemCount,
+                        inside.Count(c => c.ItemClass == ItemClasses.Sensor))
+                    {
+                        MeasuredPct = s.MeasuredKw is { } kw && s.PowerLimitKw is > 0 ? Math.Round(kw / s.PowerLimitKw.Value * 100, 1) : null,
+                    },
                 };
                 // sensors in the rack become their own scene objects, positioned on the rack's front or rear face
                 foreach (var sensor in inside.Where(c => c.ItemClass == ItemClasses.Sensor))
@@ -126,7 +127,11 @@ public sealed class SceneService(DcimDbContext db, FloorPlanRules rules, RackSer
 
         return new SceneDto(roomId, room.Name, room.SpaceType,
             new SceneGridDto(cols, rows, plan.TileSizeM, plan.LengthM, plan.WidthM, plan.OriginCorner, cl, rl),
-            FloorPlanService.Background(plan), objects, unplaced, DateTime.UtcNow);
+            FloorPlanService.Background(plan), objects, unplaced, DateTime.UtcNow)
+        {
+            Environment = environment is null ? null : new SceneEnvironmentDto(environment.AvgTempC, environment.MaxTempC,
+                environment.AvgHumidityPct, environment.MaxHumidityPct, environment.SensorCount),
+        };
     }
 
     private static SceneObjectDto SensorObject(Item s, Dictionary<long, ItemModel> models, Dictionary<long, string> makes, ILookup<long, Point> points,

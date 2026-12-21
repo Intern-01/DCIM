@@ -68,7 +68,14 @@ public record LiveValueDto(long PointId, string Role, string Name, double? Value
 public record AlarmStateDto(string State, int Count);   // none | warning | critical
 
 public record SceneRackDto(int TotalU, int UsedU, double UsedPct, double BudgetedKw, double? MeasuredKw, double? PowerLimitKw,
-    double? BudgetPct, double? MaxInletTempC, string? RowName, string? AisleType, int ItemCount, int SensorCount);
+    double? BudgetPct, double? MaxInletTempC, string? RowName, string? AisleType, int ItemCount, int SensorCount)
+{
+    /// <summary>Measured kW as % of the power limit.</summary>
+    public double? MeasuredPct { get; init; }
+}
+
+/// <summary>Room average / maximum of every sensor in the room.</summary>
+public record SceneEnvironmentDto(double? AvgTempC, double? MaxTempC, double? AvgHumidityPct, double? MaxHumidityPct, int SensorCount);
 
 public record SceneSensorDto(long? CabinetId, string? CabinetName, string? SensorPosition, double X, double Y, double HeightM,
     double? TemperatureC, double? HumidityPct, DateTime? Ts);
@@ -100,4 +107,7 @@ public record SceneObjectDto
 }
 
 public record SceneDto(long RoomId, string RoomName, string SpaceType, SceneGridDto Grid, BackgroundDto? Background,
-    List<SceneObjectDto> Objects, int UnplacedCount, DateTime GeneratedAt);
+    List<SceneObjectDto> Objects, int UnplacedCount, DateTime GeneratedAt)
+{
+    public SceneEnvironmentDto? Environment { get; init; }
+}

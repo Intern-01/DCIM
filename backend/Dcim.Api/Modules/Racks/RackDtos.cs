@@ -15,7 +15,11 @@ public record RackSummaryDto(
     double BudgetedW, double? PowerLimitKw, double? BudgetPct, double? MeasuredKw,
     double WeightKg, double? MaxWeightKg,
     double? AmpsCapacity, double BudgetedAmps, double? MeasuredAmps,
-    double? BtuCapacity, double BudgetedBtu, double? MeasuredBtu);
+    double? BtuCapacity, double BudgetedBtu, double? MeasuredBtu)
+{
+    /// <summary>Hottest front inlet sensor in the rack (°C), from live values.</summary>
+    public double? MaxInletC { get; init; }
+}
 
 public record ElevationDto(
     long CabinetId, string Name, string LocationPath, string? RowName, int TotalU,
