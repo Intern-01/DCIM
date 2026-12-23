@@ -1,7 +1,19 @@
-import { mdiAccountCircle, mdiBellRing, mdiMenuDown } from "@mdi/js";
+import {
+  mdiAccountCircleOutline,
+  mdiBellRing,
+  mdiCalendarBlankOutline,
+  mdiChartBar,
+  mdiChevronDown,
+  mdiCogOutline,
+  mdiCubeOutline,
+  mdiFileDocumentOutline,
+  mdiFlashOutline,
+  mdiPulse,
+  mdiViewGridOutline,
+} from "@mdi/js";
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
-import { Link, NavLink, useNavigate } from "react-router";
+import { Link, NavLink, useLocation, useNavigate } from "react-router";
 
 import { roleLabel } from "@/modules/auth/api";
 import { ChangePasswordForm } from "@/modules/auth/pages/LoginPage";
@@ -14,17 +26,18 @@ import { apiBaseUrl } from "@/shared/api/config";
 import { Icon } from "@/shared/ui/Icon";
 
 import { flattenLocations, useLocationScope, useLocationTree } from "./locations";
+import { Brand } from "./Brand";
 import { QuickSearch } from "./QuickSearch";
 
 export const NAV_TABS = [
-  { to: "/dashboard", label: "Dashboard" },
-  { to: "/visualization", label: "Visualization" },
-  { to: "/assets", label: "Assets" },
-  { to: "/power", label: "Power" },
-  { to: "/monitoring", label: "Monitoring" },
-  { to: "/events", label: "Events" },
-  { to: "/reports", label: "Reports" },
-  { to: "/settings", label: "Settings" },
+  { to: "/visualization", label: "Visualization", icon: mdiChartBar },
+  { to: "/dashboard", label: "Dashboard", icon: mdiViewGridOutline },
+  { to: "/assets", label: "Assets", icon: mdiCubeOutline },
+  { to: "/power", label: "Power", icon: mdiFlashOutline },
+  { to: "/monitoring", label: "Monitoring", icon: mdiPulse },
+  { to: "/events", label: "Events", icon: mdiCalendarBlankOutline },
+  { to: "/reports", label: "Reports", icon: mdiFileDocumentOutline },
+  { to: "/settings", label: "Settings", icon: mdiCogOutline },
 ] as const;
 
 function LocationPicker() {
@@ -94,9 +107,9 @@ function UserMenu() {
   return (
     <div className="relative" ref={ref}>
       <button type="button" className="topbar-user" aria-haspopup="true" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
-        <Icon path={mdiAccountCircle} size={24} />
+        <Icon path={mdiAccountCircleOutline} size={22} />
         {user?.username ?? "—"}
-        <Icon path={mdiMenuDown} size={18} />
+        <Icon path={mdiChevronDown} size={18} />
       </button>
       {open && user ? (
         <div className="dropdown-menu right-0 min-w-[220px]">
@@ -148,28 +161,37 @@ function UserMenu() {
   );
 }
 
-/** Dark bar at the top: wordmark, the tabs (Settings for administrators), location picker, quick search, alarms, user menu. */
+/** Two dark rows at the top: brand, location picker, quick search, alarms and user menu; then the tabs (Settings for administrators). */
 export function TopBar() {
   const session = useSession();
+  // Assets has its own tree of locations
+  const picker = !/^\/assets(\/|$)/.test(useLocation().pathname);
   const tabs = NAV_TABS.filter((t) => t.to !== "/settings" || hasRole(session, "admin"));
   return (
-    <header className="topbar">
-      <Link to="/" className="topbar-logo">
-        DCIM
-      </Link>
+    <header className="topbar-wrap">
+      <div className="topbar">
+        <Brand
+          wrap={(logo) => (
+            <Link to="/" className="topbar-logo">
+              {logo}
+            </Link>
+          )}
+        />
+        <div className="topbar-tools">
+          {picker ? <LocationPicker /> : null}
+          <QuickSearch />
+          <AlarmCount />
+          <UserMenu />
+        </div>
+      </div>
       <nav className="topnav" aria-label="Main">
         {tabs.map((tab) => (
           <NavLink key={tab.to} to={tab.to} className={({ isActive }) => (isActive ? "active" : undefined)}>
+            <Icon path={tab.icon} size={18} />
             {tab.label}
           </NavLink>
         ))}
       </nav>
-      <div className="topbar-tools">
-        <LocationPicker />
-        <QuickSearch />
-        <AlarmCount />
-        <UserMenu />
-      </div>
     </header>
   );
 }

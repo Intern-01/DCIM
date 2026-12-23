@@ -1,4 +1,6 @@
-import { mdiPlus } from "@mdi/js";
+import { mdiDragVertical, mdiPlus } from "@mdi/js";
+import type { PointerEvent } from "react";
+import clsx from "clsx";
 
 import { classLabel } from "@/shared/itemClasses";
 import { Box } from "@/shared/ui/Box";
@@ -23,12 +25,17 @@ interface EditPaletteProps {
   unplaced: ReadonlyArray<UnplacedItem>;
   loading: boolean;
   disabled: boolean;
+  /** The Floor vent tool is on. */
+  ventsActive: boolean;
+  onVents: () => void;
   onPickClass: (itemClass: string) => void;
   onPickItem: (item: UnplacedItem) => void;
+  /** A press on a line of the list, which may become a drag onto the map. */
+  onGrabItem: (item: UnplacedItem, e: PointerEvent) => void;
 }
 
 /** Left panel in edit mode: palette of new objects and the assets of this room that are not on the plan yet. */
-export function EditPalette({ activeClass, activeItemId, unplaced, loading, disabled, onPickClass, onPickItem }: EditPaletteProps) {
+export function EditPalette({ activeClass, activeItemId, unplaced, loading, disabled, ventsActive, onVents, onPickClass, onPickItem, onGrabItem }: EditPaletteProps) {
   return (
     <div className="flex min-h-0 w-[250px] flex-none flex-col gap-[15px]">
       <Box title="Add">
@@ -47,6 +54,17 @@ export function EditPalette({ activeClass, activeItemId, unplaced, loading, disa
               {p.label}
             </button>
           ))}
+          <button
+            type="button"
+            className="btn-tile !w-auto"
+            aria-pressed={ventsActive}
+            style={ventsActive ? { borderColor: "var(--color-primary)", background: "var(--color-primary-tint)" } : undefined}
+            disabled={disabled}
+            onClick={onVents}
+          >
+            <Icon path={mdiPlus} size={20} />
+            Floor vent
+          </button>
         </div>
       </Box>
 
@@ -68,9 +86,18 @@ export function EditPalette({ activeClass, activeItemId, unplaced, loading, disa
               </tr>
             ) : (
               unplaced.map((u) => (
-                <tr key={u.id} className={u.id === activeItemId ? "selected" : undefined}>
+                <tr
+                  key={u.id}
+                  className={clsx("drag-row", u.id === activeItemId && "selected")}
+                  onPointerDown={(e) => {
+                    if (!disabled && !(e.target as Element).closest("button")) onGrabItem(u, e);
+                  }}
+                >
                   <td>
-                    <strong>{u.name}</strong>
+                    <span className="inline-flex items-center gap-1">
+                      <Icon path={mdiDragVertical} size={16} className="-ml-1 text-muted" />
+                      <strong>{u.name}</strong>
+                    </span>
                   </td>
                   <td>{classLabel(u.itemClass)}</td>
                   <td className="num">

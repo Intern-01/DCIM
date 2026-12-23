@@ -304,7 +304,7 @@ public sealed class PowerService(DcimDbContext db, IValidator<PowerLinkWriteDto>
         if (!PowerGraph.IsSource(source.ItemClass))
             throw ApiException.Invalid("sourceItemId", $"{source.Name} cannot feed other items: the source must be a generator, UPS, floor PDU or rack PDU.");
         if (load.ItemClass is ItemClasses.Cabinet or ItemClasses.Generator)
-            throw ApiException.Invalid("loadItemId", $"{load.Name} is a {(load.ItemClass == ItemClasses.Cabinet ? "cabinet" : "generator")} and cannot be fed.");
+            throw ApiException.Invalid("loadItemId", $"{load.Name} is a {(load.ItemClass == ItemClasses.Cabinet ? "rack" : "generator")} and cannot be fed.");
 
         if (dto.SourcePortId is { } sp)
         {

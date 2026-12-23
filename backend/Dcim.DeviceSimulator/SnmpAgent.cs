@@ -8,8 +8,9 @@ namespace Dcim.DeviceSimulator;
 
 /// <summary>
 /// SNMP v1/v2c agent answering GET for the demo enterprise tree 1.3.6.1.4.1.55555 (any community).
-/// .1.n.1 temp ×10, .1.n.2 humidity ×10 (Integer32) · .2.n.1–4 rack PDU kW ×100, A ×100, V ×10 (Gauge32), kWh ×10 (Counter32)
-/// · .3.n.1–4 floor PDU, same layout.
+/// .1.n.1 temp ×10, .1.n.2 humidity ×10 (Integer32; n = rack 1–20, 100 + rack for its foot, 200 + rack for its top, 21–26 rooms;
+/// racks 21–200: 1000 + rack, 2000 + rack, 3000 + rack; rear of any rack: 4000 + rack) · .2.n.1–4 rack PDU kW ×100, A ×100, V ×10 (Gauge32), kWh ×10 (Counter32)
+/// · .3.n.1–4 floor PDU, same layout · .4.n.1–4 server: inlet °C ×10, CPU °C ×10 (Integer32), W (Gauge32), alarm (n = 100 × rack + number in the rack).
 /// </summary>
 public sealed class SnmpAgent(World world, IPAddress bind, int port)
 {
@@ -33,13 +34,35 @@ public sealed class SnmpAgent(World world, IPAddress bind, int port)
         {
             (1, 1) when n is >= 1 and <= 20 => new Integer32((int)Math.Round(world.RackInletC(n) * 10)),
             (1, 2) when n is >= 1 and <= 20 => new Integer32((int)Math.Round(world.RackHumidity(n) * 10)),
-            (1, 1) when n is >= 21 and <= 25 => new Integer32((int)Math.Round(world.RoomC(n) * 10)),
-            (1, 2) when n is >= 21 and <= 25 => new Integer32((int)Math.Round(world.RoomHumidity(n) * 10)),
-            (2, _) when n is >= 1 and <= 40 => RackPdu((n + 1) / 2, n % 2 == 1 ? 'A' : 'B', column),
-            (3, _) when n is 1 or 2 => FloorPdu(n, column),
+            (1, 1) when n is >= 101 and <= 120 => new Integer32((int)Math.Round(world.RackInletBottomC(n - 100) * 10)),
+            (1, 2) when n is >= 101 and <= 120 => new Integer32((int)Math.Round(world.RackBottomHumidity(n - 100) * 10)),
+            (1, 1) when n is >= 201 and <= 220 => new Integer32((int)Math.Round(world.RackInletTopC(n - 200) * 10)),
+            (1, 2) when n is >= 201 and <= 220 => new Integer32((int)Math.Round(world.RackTopHumidity(n - 200) * 10)),
+            (1, 1) when n is > 1020 and <= 1000 + World.Racks => new Integer32((int)Math.Round(world.RackInletC(n - 1000) * 10)),
+            (1, 2) when n is > 1020 and <= 1000 + World.Racks => new Integer32((int)Math.Round(world.RackHumidity(n - 1000) * 10)),
+            (1, 1) when n is > 2020 and <= 2000 + World.Racks => new Integer32((int)Math.Round(world.RackInletBottomC(n - 2000) * 10)),
+            (1, 2) when n is > 2020 and <= 2000 + World.Racks => new Integer32((int)Math.Round(world.RackBottomHumidity(n - 2000) * 10)),
+            (1, 1) when n is > 3020 and <= 3000 + World.Racks => new Integer32((int)Math.Round(world.RackInletTopC(n - 3000) * 10)),
+            (1, 2) when n is > 3020 and <= 3000 + World.Racks => new Integer32((int)Math.Round(world.RackTopHumidity(n - 3000) * 10)),
+            (1, 1) when n is > 4000 and <= 4000 + World.Racks => new Integer32((int)Math.Round(world.RackOutletC(n - 4000) * 10)),
+            (1, 2) when n is > 4000 and <= 4000 + World.Racks => new Integer32((int)Math.Round(world.RackOutletHumidity(n - 4000) * 10)),
+            (1, 1) when n is >= 21 and <= 26 => new Integer32((int)Math.Round(world.RoomC(n) * 10)),
+            (1, 2) when n is >= 21 and <= 26 => new Integer32((int)Math.Round(world.RoomHumidity(n) * 10)),
+            (2, _) when n is >= 1 and <= 2 * World.Racks => RackPdu((n + 1) / 2, n % 2 == 1 ? 'A' : 'B', column),
+            (3, _) when n is >= 1 and <= World.FloorPdus => FloorPdu(n, column),
+            (4, _) when n / 100 is >= 1 and <= World.Racks && n % 100 is >= 1 and <= World.ServersPerRack => Server(n / 100, n % 100, column),
             _ => null,
         };
     }
+
+    private ISnmpData? Server(int r, int k, int column) => column switch
+    {
+        1 => new Integer32((int)Math.Round(world.ServerInletC(r, k) * 10)),
+        2 => new Integer32((int)Math.Round(world.ServerCpuC(r, k) * 10)),
+        3 => new Gauge32((uint)Math.Round(world.ServerW(r, k))),
+        4 => new Integer32(world.ServerAlarm(r, k)),
+        _ => null,
+    };
 
     private ISnmpData? RackPdu(int r, char feed, int column) => column switch
     {

@@ -116,7 +116,7 @@ export function AssetReportPage() {
                 <th>Make</th>
                 <th>Model</th>
                 <th>Location</th>
-                <th>Cabinet</th>
+                <th>Rack</th>
                 <th className="num">U</th>
                 <th>Serial</th>
               </tr>

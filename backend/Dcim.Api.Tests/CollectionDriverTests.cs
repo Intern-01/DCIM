@@ -39,6 +39,36 @@ public class SimulatorWorldTests
     }
 
     [Fact]
+    public void Rack_fronts_run_cooler_at_the_foot_and_warmer_at_the_top_without_tripping_the_27C_limit()
+    {
+        var clock = new FixedClock(Hour);
+        var world = new World(clock);
+        var agent = new SnmpAgent(world, System.Net.IPAddress.Loopback, 0);
+        for (var minute = 0; minute < 24 * 60; minute += 37)
+        {
+            clock.Now = Hour.AddMinutes(minute);
+            foreach (var r in new[] { 2, 6, 9, 13, 16, 20 })   // the racks the seed measures at three heights
+            {
+                Assert.InRange(world.RackInletC(r) - world.RackInletBottomC(r), 1.3, 1.7);
+                Assert.InRange(world.RackInletTopC(r) - world.RackInletC(r), 1.8, 2.2);
+                Assert.True(world.RackInletTopC(r) < 26.8, $"rack {r} top at {world.RackInletTopC(r):F1} °C");
+                Assert.Equal((int)Math.Round(world.RackInletBottomC(r) * 10), ((Lextm.SharpSnmpLib.Integer32)agent.Value($"{SnmpAgent.Root}.1.{100 + r}.1")!).ToInt32());
+                Assert.Equal((int)Math.Round(world.RackInletTopC(r) * 10), ((Lextm.SharpSnmpLib.Integer32)agent.Value($"{SnmpAgent.Root}.1.{200 + r}.1")!).ToInt32());
+                Assert.True(world.RackTopHumidity(r) < world.RackHumidity(r) && world.RackHumidity(r) < world.RackBottomHumidity(r));
+            }
+            for (var r = 1; r <= World.Racks; r++)              // the back of a rack is hot, but under the 40 °C limit and over 20 % humidity
+            {
+                if (r is 4 or 17) continue;                      // the two hot spots run over it, as they do in front
+                Assert.InRange(world.RackOutletC(r), 29, 39.5);
+                Assert.InRange(world.RackOutletHumidity(r), 21, 40);
+            }
+            for (var u = 1; u <= World.Upses; u++) Assert.InRange(world.UpsBatteryC(u), 24, 29.5);   // under the 30 °C limit, also after an outage
+            for (var r = 22; r <= World.Racks; r += 5) Assert.True(world.RackInletTopC(r) < 26.8, $"rack {r} top at {world.RackInletTopC(r):F1} °C");
+        }
+        Assert.Null(agent.Value($"{SnmpAgent.Root}.1.121.1"));
+    }
+
+    [Fact]
     public void Hot_spots_A04_and_B07_run_above_27C_and_the_rest_stay_below()
     {
         var clock = new FixedClock(Hour);
@@ -60,9 +90,46 @@ public class SimulatorWorldTests
     {
         var world = new World(new FixedClock(Hour));
         double a = 0, b = 0;
-        for (var r = 1; r <= World.Racks; r++) { a += world.RackPduKw(r, 'A'); if (r != 15) b += world.RackPduKw(r, 'B'); }
+        for (var r = 1; r <= 40; r++) { a += world.RackPduKw(r, 'A'); if (r != 15) b += world.RackPduKw(r, 'B'); }
         Assert.Equal(a + world.RackPduKw(15, 'B'), world.FloorPduKw(1), 6);
         Assert.Equal(b, world.FloorPduKw(2), 6);
+    }
+
+    [Fact]
+    public void Every_device_of_the_200_rack_floor_answers_and_the_UPS_stay_well_below_their_limit()
+    {
+        var world = new World(new FixedClock(Hour));
+        var agent = new SnmpAgent(world, System.Net.IPAddress.Loopback, 0);
+        double all = 0, racks = 0;
+        for (var r = 1; r <= World.Racks; r++) racks += world.RackPduKw(r, 'A') + world.RackPduKw(r, 'B');
+        for (var n = 1; n <= World.FloorPdus; n++) all += world.FloorPduKw(n);
+        Assert.Equal(racks, all, 6);
+        for (var u = 1; u <= World.Upses; u++) Assert.InRange(world.UpsLoadPct(u), 25, 75);
+        foreach (var r in new[] { 21, 200 })
+            foreach (var n in new[] { 1000 + r, 2000 + r, 3000 + r, 4000 + r }) Assert.NotNull(agent.Value($"{SnmpAgent.Root}.1.{n}.1"));
+        Assert.Null(agent.Value($"{SnmpAgent.Root}.1.27.1"));
+        Assert.NotNull(agent.Value($"{SnmpAgent.Root}.2.400.1"));
+        Assert.NotNull(agent.Value($"{SnmpAgent.Root}.3.10.1"));
+        Assert.Null(agent.Value($"{SnmpAgent.Root}.1.1201.1"));
+        Assert.Null(agent.Value($"{SnmpAgent.Root}.3.11.1"));
+        // servers: n = 100 × rack + number
+        for (var r = 1; r <= World.Racks; r++)
+            for (var k = 1; k <= 10; k++)
+            {
+                Assert.InRange(world.ServerW(r, k), 60, 950);
+                Assert.InRange(world.ServerCpuC(r, k), 38, 84);        // under the 85 °C limit, also in the hot racks
+                Assert.InRange(world.ServerInletC(r, k), 20, 34);
+            }
+        // the seven servers of A04 draw about nine tenths of what its PDUs measure
+        var a04 = world.RackPduKw(4, 'A') + world.RackPduKw(4, 'B');
+        Assert.InRange(Enumerable.Range(1, 7).Sum(k => world.ServerW(4, k)) / 1000 / a04, 0.8, 1.0);
+        Assert.Equal((uint)Math.Round(world.ServerW(46, 1)), ((Lextm.SharpSnmpLib.Gauge32)agent.Value($"{SnmpAgent.Root}.4.4601.3")!).ToUInt32());
+        Assert.Null(agent.Value($"{SnmpAgent.Root}.4.4600.1"));
+        Assert.Null(agent.Value($"{SnmpAgent.Root}.4.20101.1"));
+        var modbus = new ModbusServer(world, System.Net.IPAddress.Loopback, 0);
+        foreach (var unit in new byte[] { 5, 6, 7, 13, 22 }) Assert.NotNull(modbus.Registers(unit));
+        Assert.Equal((ushort)Math.Round(world.UpsBatteryC(3) * 10), modbus.Registers(5)![10]);
+        Assert.Null(modbus.Registers(23));
     }
 
     [Fact]
@@ -97,7 +164,7 @@ public class CollectionDriverTests(SimulatorFixture sim) : IClassFixture<Simulat
         Assert.All(r.Values, x => Assert.Null(x.Error));
         Assert.Equal(1, r[1].Raw);
         Assert.InRange(r[8].Raw!.Value, 4990, 5010);              // Hz × 100
-        Assert.InRange(r[9].Raw!.Value / 10, 20, 80);              // kW
+        Assert.InRange(r[9].Raw!.Value / 10, 60, 110);             // kW: floor PDUs 1 and 5, 80 racks
 
         var gen = ups with { ModbusUnitId = 3 };
         var hours = await driver.ReadAsync(gen, [P(5, "40005", "uint32")], Ct);
@@ -143,7 +210,7 @@ public class CollectionDriverTests(SimulatorFixture sim) : IClassFixture<Simulat
     {
         var driver = new SnmpDriver();
         var v1 = new DeviceTarget("snmp", "127.0.0.1", sim.Snmp.Port, 2000, 0, SnmpVersion: "v1", Community: "private");
-        var r = await driver.ReadAsync(v1, [P(1, "1.3.6.1.4.1.55555.3.1.1", "gauge"), P(2, "1.3.6.1.4.1.55555.3.7.1", "gauge")], Ct);
+        var r = await driver.ReadAsync(v1, [P(1, "1.3.6.1.4.1.55555.3.1.1", "gauge"), P(2, "1.3.6.1.4.1.55555.3.11.1", "gauge")], Ct);
         Assert.InRange(r.Single(x => x.PointId == 1).Raw!.Value / 100, 15, 80);
         Assert.NotNull(r.Single(x => x.PointId == 2).Error);
 

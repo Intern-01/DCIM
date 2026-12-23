@@ -149,7 +149,7 @@ public class TelemetryTests(DcimApiFactory factory, SimulatorFixture sim) : ICla
         await Wire(pduA, ("pdu_kw", "1.3.6.1.4.1.55555.2.7.1", "gauge", 0.01), ("pdu_inlet_a", "1.3.6.1.4.1.55555.2.7.2", "gauge", 0.01));
         await Wire(pduB, ("pdu_kw", "1.3.6.1.4.1.55555.2.8.1", "gauge", 0.01), ("pdu_inlet_a", "1.3.6.1.4.1.55555.2.8.2", "gauge", 0.01));
         await Wire(front, ("temperature", "1.3.6.1.4.1.55555.1.4.1", "int32", 0.1));        // A04: hot spot
-        await Wire(rear, ("temperature", "1.3.6.1.4.1.55555.1.1.1", "int32", 0.1));         // rear: not an inlet
+        await Wire(rear, ("temperature", "1.3.6.1.4.1.55555.1.4004.1", "int32", 0.1));      // rear: hot exhaust air, neither an inlet nor the room
         await Wire(roomSensor, ("temperature", "1.3.6.1.4.1.55555.1.21.1", "int32", 0.1), ("humidity", "1.3.6.1.4.1.55555.1.21.2", "int32", 0.1));
 
         var latest = await api.Get($"/api/telemetry/latest?locationId={room}");
@@ -157,11 +157,11 @@ public class TelemetryTests(DcimApiFactory factory, SimulatorFixture sim) : ICla
         var rack = latest["racks"]!.AsArray().Single()!;
         var kw = rack["measuredKw"]!.GetValue<double>();
         Assert.InRange(kw, 0.2, 10);
-        Assert.True(rack["maxInletC"]!.GetValue<double>() > 27);
+        Assert.InRange(rack["maxInletC"]!.GetValue<double>(), 27, 31);
         Assert.Equal(Math.Round(kw / 8 * 100, 1), rack["measuredPct"]!.GetValue<double>());
         var env = latest["rooms"]!.AsArray().Single()!;
         Assert.Equal(3, env["sensorCount"]!.GetValue<int>());
-        Assert.True(env["maxTempC"]!.GetValue<double>() > 27);
+        Assert.InRange(env["maxTempC"]!.GetValue<double>(), 27, 31);
         Assert.InRange(env["avgHumidityPct"]!.GetValue<double>(), 35, 60);
 
         var summary = await api.Get($"/api/racks/{cab}/summary");

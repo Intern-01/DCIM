@@ -26,7 +26,7 @@ public record FloorPlanDto(
     long RoomId, string RoomName, string RoomPath, string SpaceType, double LengthM, double WidthM, double TileSizeM, string OriginCorner,
     int Cols, int Rows, List<string> ColumnLabels, List<string> RowLabels, BackgroundDto? Background, int PlacedCount, DateTime? UpdatedAt);
 
-public record FootprintDto(int Cols, int Rows, double WidthMm, double DepthMm);
+public record FootprintDto(double Cols, double Rows, double WidthMm, double DepthMm);
 
 public record UnplacedItemDto(long Id, string Name, string ItemClass, string Status, string? MakeName, string? ModelName, long? ModelId,
     string? RowName, string? Customer, FootprintDto Footprint);
@@ -40,24 +40,37 @@ public record NewPlacedItemDto
     public string Status { get; init; } = "planned";
     public string? Customer { get; init; }
     public double? PowerLimitKw { get; init; }
+    /// <summary>Own size; empty parts follow the model.</summary>
+    public SizeDto? Size { get; init; }
 }
 
 public record PlacementWriteDto
 {
     public long? ItemId { get; init; }
     public NewPlacedItemDto? NewItem { get; init; }
-    public int GridCol { get; init; }
-    public int GridRow { get; init; }
+    /// <summary>Top-left corner in tiles; parts of a tile are allowed.</summary>
+    public double GridCol { get; init; }
+    public double GridRow { get; init; }
     public int RotationDeg { get; init; }
 }
 
-public record PlacementPatchDto(int? GridCol, int? GridRow, int? RotationDeg);
+public record PlacementPatchDto(double? GridCol, double? GridRow, int? RotationDeg);
 
 /// <summary>For PUT /items/{id}/placement: null column/row removes the item from the plan.</summary>
-public record ItemPlacementDto(int? GridCol, int? GridRow, int RotationDeg = 0);
+public record ItemPlacementDto(double? GridCol, double? GridRow, int RotationDeg = 0);
 
-public record PlacementDto(long ItemId, string Name, string ItemClass, long RoomId, int GridCol, int GridRow, int RotationDeg,
-    int FootprintCols, int FootprintRows, string Tiles, bool Created);
+public record PlacementDto(long ItemId, string Name, string ItemClass, long RoomId, double GridCol, double GridRow, int RotationDeg,
+    double FootprintCols, double FootprintRows, string Tiles, bool Created);
+
+/// <summary>One tile of the grid, counted from 0 at the top-left corner.</summary>
+public record TileDto(int Col, int Row);
+
+/// <summary>Tiles that become floor vents and tiles that stop being one. Tiles already in that state are left alone.</summary>
+public record VentsPatchDto
+{
+    public List<TileDto> Add { get; init; } = [];
+    public List<TileDto> Remove { get; init; } = [];
+}
 
 // ------------------------------------------------------------------ scene
 public record SceneGridDto(int Cols, int Rows, double TileSizeM, double LengthM, double WidthM, string OriginCorner,
@@ -89,15 +102,18 @@ public record SceneObjectDto
     public string? MakeName { get; init; }
     public string? ModelName { get; init; }
     public string? Customer { get; init; }
-    /// <summary>Top-left tile of the footprint; null for sensors mounted in racks.</summary>
-    public int? GridCol { get; init; }
-    public int? GridRow { get; init; }
+    /// <summary>Top-left corner of the footprint in tiles; null for sensors mounted in racks.</summary>
+    public double? GridCol { get; init; }
+    public double? GridRow { get; init; }
     public int RotationDeg { get; init; }
-    public int FootprintCols { get; init; }
-    public int FootprintRows { get; init; }
+    public double FootprintCols { get; init; }
+    public double FootprintRows { get; init; }
     public double WidthMm { get; init; }
     public double DepthMm { get; init; }
     public double HeightMm { get; init; }
+    /// <summary>Own size of the asset (empty parts follow the model), and the size it has without one.</summary>
+    public SizeDto Size { get; init; } = new();
+    public SizeDto ModelSize { get; init; } = new();
     public string? Tiles { get; init; }
     public string CommStatus { get; init; } = "none";   // none | unknown | online | offline
     public AlarmStateDto Alarm { get; init; } = new("none", 0);
@@ -106,8 +122,19 @@ public record SceneObjectDto
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public List<LiveValueDto>? Values { get; init; }
 }
 
+/// <summary>A part of the room with its own walls, in metres from the top-left corner of the plan.</summary>
+public record SceneAreaDto(long Id, string Name, double LeftM, double TopM, double LengthM, double WidthM, string Boundary, string? DoorSide, double? DoorAtM);
+
+/// <summary>What is mounted in one rack, as the room view draws it on the rack's front.</summary>
+public record RackFrontDto(long CabinetId, List<RackFrontItemDto> Items);
+
+public record RackFrontItemDto(long Id, string Name, string ItemClass, int RuHeight, int UPosition, string? Face, string Status);
+
 public record SceneDto(long RoomId, string RoomName, string SpaceType, SceneGridDto Grid, BackgroundDto? Background,
     List<SceneObjectDto> Objects, int UnplacedCount, DateTime GeneratedAt)
 {
     public SceneEnvironmentDto? Environment { get; init; }
+    public List<SceneAreaDto> Areas { get; init; } = [];
+    /// <summary>Floor vents: tiles that let cold air out of the raised floor.</summary>
+    public List<TileDto> Vents { get; init; } = [];
 }

@@ -1,7 +1,7 @@
 import { mdiPlus, mdiRefresh } from "@mdi/js";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import clsx from "clsx";
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router";
 
 import { Workspace } from "@/app/layout/AppLayout";
@@ -9,6 +9,7 @@ import { useCan } from "@/shared/api/session";
 import { errorMessage } from "@/shared/api/apiFetch";
 import { formatDateTime, humanize } from "@/shared/format";
 import { classLabel } from "@/shared/itemClasses";
+import { Pages } from "@/shared/table/DataTable";
 import { Box } from "@/shared/ui/Box";
 import { Button, ToolButton } from "@/shared/ui/Button";
 import { Select, TextInput } from "@/shared/ui/Field";
@@ -17,6 +18,8 @@ import { Led, StatusBadge, statusLevel } from "@/shared/ui/Status";
 
 import { COMM_STATUSES, MONITORING_KEY, PROTOCOLS, getDevices, protocolLabel } from "../api";
 import type { DeviceRow } from "../api";
+
+const PAGE_SIZE = 100;
 
 export function commCell(d: Pick<DeviceRow, "enabled" | "commStatus" | "lastError">) {
   return (
@@ -45,10 +48,12 @@ export function MonitoringPage() {
   const protocol = params.get("protocol") ?? "";
   const status = params.get("status") ?? "";
   const search = params.get("search") ?? "";
+  const [typed, setTyped] = useState(search); // the address follows a moment later, so the box keeps its own text
   const setParam = (key: string, value: string) => {
     const next = new URLSearchParams(params);
     if (value) next.set(key, value);
     else next.delete(key);
+    if (key !== "page") next.delete("page"); // another filter starts at the first page
     setParams(next, { replace: true });
   };
 
@@ -61,6 +66,8 @@ export function MonitoringPage() {
   });
   const all = useMemo(() => devices.data ?? [], [devices.data]);
   const rows = useMemo(() => filterDevices(all, search, status), [all, search, status]);
+  const pages = Math.max(1, Math.ceil(rows.length / PAGE_SIZE));
+  const page = Math.min(pages, Math.max(1, Number(params.get("page")) || 1));
   const count = (s: string) => all.filter((d) => d.enabled && d.commStatus === s).length;
   const disabled = all.filter((d) => !d.enabled).length;
 
@@ -88,7 +95,16 @@ export function MonitoringPage() {
           }
           tools={
             <div className="flex items-center gap-1">
-              <TextInput aria-label="Search devices" placeholder="Item, class, host" className="!w-[200px]" value={search} onChange={(e) => setParam("search", e.target.value)} />
+              <TextInput
+                aria-label="Search devices"
+                placeholder="Item, class, host"
+                className="!w-[200px]"
+                value={typed}
+                onChange={(e) => {
+                  setTyped(e.target.value);
+                  setParam("search", e.target.value);
+                }}
+              />
               <Select aria-label="Protocol" className="!w-[130px]" value={protocol} onChange={(e) => setParam("protocol", e.target.value)}>
                 <option value="">All protocols</option>
                 {PROTOCOLS.map((p) => (
@@ -109,7 +125,12 @@ export function MonitoringPage() {
               <ToolButton icon={mdiRefresh} label="Refresh" onClick={() => void devices.refetch()} />
             </div>
           }
-          footer={<span className="text-muted">{rows.length === all.length ? `${all.length} devices` : `${rows.length} of ${all.length} devices`}</span>}
+          footer={
+            <div className="flex items-center">
+              <span className="text-muted">{rows.length === all.length ? `${all.length} devices` : `${rows.length} of ${all.length} devices`}</span>
+              {pages > 1 ? <Pages page={page} pages={pages} onPageChange={(p) => setParam("page", p > 1 ? String(p) : "")} /> : null}
+            </div>
+          }
         >
           <table className="table table-hover" aria-label="Devices">
             <thead>
@@ -139,7 +160,7 @@ export function MonitoringPage() {
                   </td>
                 </tr>
               ) : null}
-              {rows.map((d) => (
+              {rows.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE).map((d) => (
                 <tr key={d.id} className={clsx("cursor-pointer", !d.enabled && "text-muted")} onClick={() => navigate(`/monitoring/devices/${d.id}`)}>
                   <td>
                     <Link className="link" to={`/monitoring/devices/${d.id}`} onClick={(e) => e.stopPropagation()}>

@@ -1,14 +1,18 @@
+import { mdiEyeOffOutline, mdiEyeOutline } from "@mdi/js";
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { useState } from "react";
+import { useId, useState } from "react";
 import type { CSSProperties, FormEvent } from "react";
 import { Navigate, useLocation, useNavigate } from "react-router";
 
 import { ApiError, errorMessage } from "@/shared/api/apiFetch";
+import { Brand } from "@/app/layout/Brand";
 import { appVersion } from "@/shared/api/config";
 import { setSession, useSession } from "@/shared/api/session";
-import { Box } from "@/shared/ui/Box";
 import { Button } from "@/shared/ui/Button";
 import { Field, TextInput } from "@/shared/ui/Field";
+import { Icon } from "@/shared/ui/Icon";
+
+import cover from "@/assets/login-cover.webp";
 
 import { changePassword, getLoginPage, login } from "../api";
 
@@ -20,21 +24,42 @@ function useNext(): string {
   return state?.from && !state.from.startsWith("/login") ? state.from : "/";
 }
 
-function AuthFrame({ title, banner, children }: { title: string; banner?: string | null; children: React.ReactNode }) {
+/** Sign-in and first password change: product bar on top, data hall picture on the left, the form on the right. */
+function AuthFrame({ title, subtitle, banner, children }: { title: string; subtitle?: string; banner?: string | null; children: React.ReactNode }) {
   return (
     <div className="auth-page">
-      <div className="auth-brand">DCIM</div>
-      <div className="auth-box">
-        <Box primary title={title}>
-          {children}
-        </Box>
-        {banner ? (
-          <div className="auth-banner" role="note">
-            {banner}
+      <header className="topbar">
+        <Brand wrap={(logo) => <span className="topbar-logo">{logo}</span>} />
+      </header>
+      <div className="auth-main">
+        <div className="auth-cover">
+          <img src={cover} alt="" />
+        </div>
+        <main className="auth-panel">
+          <div className="auth-form-wrap">
+            <h1 className="auth-title">{title}</h1>
+            {subtitle ? <p className="auth-sub">{subtitle}</p> : <div className="auth-sub-gap" />}
+            {children}
+            {banner ? (
+              <div className="auth-banner" role="note">
+                {banner}
+              </div>
+            ) : null}
+            <div className="auth-version">v{appVersion}</div>
           </div>
-        ) : null}
-        <div className="auth-version">v{appVersion}</div>
+        </main>
       </div>
+    </div>
+  );
+}
+
+/** Label above a full-width control (the sign-in form only; other forms keep the label column). */
+function StackedField({ label, children }: { label: string; children: (id: string) => React.ReactNode }) {
+  const id = useId();
+  return (
+    <div className="auth-field">
+      <label htmlFor={id}>{label}</label>
+      {children(id)}
     </div>
   );
 }
@@ -47,6 +72,7 @@ export function LoginPage() {
   const page = useQuery({ queryKey: ["auth", "login-page"], queryFn: ({ signal }) => getLoginPage(signal), staleTime: 300_000, meta: { silent: true } });
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const signIn = useMutation({
@@ -69,28 +95,41 @@ export function LoginPage() {
   if (session && !signIn.isPending) return <Navigate to={session.user.mustChangePassword ? "/change-password" : next} replace />;
 
   return (
-    <AuthFrame title="Sign in" banner={page.data?.banner}>
-      <form className="form-horizontal" style={LABELS} onSubmit={submit} aria-label="Sign in">
-        <Field label="User name">
-          {(id) => <TextInput id={id} autoFocus autoComplete="username" value={username} onChange={(e) => setUsername(e.target.value)} />}
-        </Field>
-        <Field label="Password">
-          {(id) => <TextInput id={id} type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} />}
-        </Field>
-        <Field label="">
-          {() => (
-            <>
-              {error ? (
-                <div className="help-error !mt-0 mb-[8px]" role="alert">
-                  {error}
-                </div>
-              ) : null}
-              <Button type="submit" variant="primary" busy={signIn.isPending} disabled={!username.trim() || !password}>
-                Sign in
-              </Button>
-            </>
+    <AuthFrame title="Sign in" subtitle="Access your RoyceDC workspace" banner={page.data?.banner}>
+      <form onSubmit={submit} aria-label="Sign in">
+        <StackedField label="User name">
+          {(id) => <TextInput id={id} autoFocus autoComplete="username" placeholder="Enter user name" value={username} onChange={(e) => setUsername(e.target.value)} />}
+        </StackedField>
+        <StackedField label="Password">
+          {(id) => (
+            <div className="auth-password">
+              <TextInput
+                id={id}
+                type={showPassword ? "text" : "password"}
+                autoComplete="current-password"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+              />
+              <button
+                type="button"
+                className="auth-eye"
+                aria-label={showPassword ? "Hide password" : "Show password"}
+                aria-pressed={showPassword}
+                onClick={() => setShowPassword((v) => !v)}
+              >
+                <Icon path={showPassword ? mdiEyeOffOutline : mdiEyeOutline} size={18} />
+              </button>
+            </div>
           )}
-        </Field>
+        </StackedField>
+        {error ? (
+          <div className="help-error auth-error" role="alert">
+            {error}
+          </div>
+        ) : null}
+        <Button type="submit" variant="primary" className="auth-submit" busy={signIn.isPending} disabled={!username.trim() || !password}>
+          Sign in
+        </Button>
       </form>
     </AuthFrame>
   );

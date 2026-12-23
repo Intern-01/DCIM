@@ -151,6 +151,7 @@ public sealed class AuditInterceptor(ICurrentUser currentUser, TimeProvider cloc
         DateTime dt => dt.ToString("O", CultureInfo.InvariantCulture),
         DateOnly d => d.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
         string[] arr => string.Join(",", arr),
+        int[] arr => string.Join(",", arr),
         IFormattable f => f.ToString(null, CultureInfo.InvariantCulture),
         _ => value.ToString(),
     };

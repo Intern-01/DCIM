@@ -402,3 +402,66 @@ Rule for phase 6+: UI text is labels, values, tables and short validation messag
   - Raise / clear and lock-out counters are not in the audit log.
 - **Backup:** telemetry history (QuestDB) is not backed up. Restore was checked: the phase 12 backup restored into `dcim_test` with the same counts as `dcim` (279 items, 250 power links, 260 points).
 - **Scope:** English only, no licensing, simple alarms only (no escalation, shelving or correlation).
+
+## After phase 15 – 200-rack demo floor (22-Dec-2026)
+
+- `DcimDemoFloor_pg.sql` (run by `reset-db.ps1` after the seed) turns Data Hall 1 into "Data Centre Floor", 33.0 × 26.4 m: 200 racks in 10 rows, 12 CRACs, 10 floor PDUs, 4 UPS, 2 generators. Data Hall 2, UPS Room and Generator Yard are moved in and removed.
+- New table `floor_areas`: walls, fences, doors and names on a floor plan, drawn in 2D and 3D; a heat map stays inside its area. There is no screen to edit areas: they are set in the database.
+- The scene and the dashboard read all racks in a fixed number of queries; the 3D view gets every rack front in one request (`rack-fronts`).
+- Simulator: all 709 demo devices answer (docs/SIMULATOR.md).
+- 3D with 200 racks on Intel UHD graphics, development build, 1600 × 900: about 8–10 s to open, 29 frames a second while turning. Most of the opening time is the graphics driver building shaders.
+
+## After phase 15 – floor vents and aisles (22-Dec-2026)
+
+- Edit layout › Floor vent: drag along an aisle to add vents, click one (or drag from one) to remove. Undo, Redo and Cancel work as for equipment.
+- Stored as `floor_plans.vent_tiles` (column, row pairs). An existing database needs: `ALTER TABLE floor_plans ADD COLUMN vent_tiles integer[] NOT NULL DEFAULT '{}';`
+- The aisle at the rack fronts is cold when it has a vent; the aisle at the rack backs is hot. Worked out in `aisles.ts` from where the racks stand, not stored. A room without vents shows neither. The colours are on the 2D map only, and off while a heat map is on.
+- Vents are part of the plan, not assets: no list, no readings, no effect on the heat map.
+- The demo floor has 200 vents in its five cold aisles.
+
+## After phase 15 – rear sensors and the heat map (23-Dec-2026)
+
+- 30 sensors `<rack>-TH-REAR` (`rear_top`), five along each of the six hot aisles of the demo floor. In `DcimDemoFloor_pg.sql`; added to the live database by the same statements.
+- The four room sensors HALL-TH-1 … 4 moved from the hot end aisles to the walkways by the walls, at the ends of the cold aisles A–B and J–K.
+- A rear sensor reads exhaust air: default alarm rules 40 / 45 °C instead of 27 / 32 °C, and its dot on the 2D map uses the same limits.
+- Rear sensors count neither for a rack's inlet temperature nor for the room's average and highest values and trends.
+- Heat map: a sensor on a rack door counts in full in front of the door and hardly at all behind the rack, and the nearest sensors decide (`idwAt`, `faces`), so cold and hot aisles do not blend. A rack itself keeps the colour of its front sensors.
+
+## After phase 15 – sensors at the UPS, generators and CRACs (23-Dec-2026)
+
+- 18 sensors `<machine>-TH` on the demo floor, one in front of each UPS (4), generator (2) and CRAC (12).
+- A sensor inside a fenced area of the floor plan counts as outdoors (`SensorPlaces.OutdoorIds`, web `isOutdoors`): default alarm rules 40 / 45 °C, no humidity rules, and it is left out of the room's average, highest value and trends.
+
+## After phase 15 – 3D view: flicker and lag (23-Dec-2026)
+
+- Flicker: the camera's depth range started 0.1 m from the lens, so from afar the graphics card could not tell apart floor layers 1–2 mm from each other. The range now follows the camera (`DepthRange`, `depthRange`), and the floor layers are drawn in a fixed order (`floorOrder.ts`). A new flat layer on the floor needs a place in `FLOOR_ORDER` and the `PAINT` settings.
+- Lag: every rack, machine part and sensor was its own drawing command. Racks of one size, machines of one make and size, and sensors are now drawn together (`Instances`, `Repeated`); rack fronts and names share a few large pictures (`sheets.ts`).
+- The alarm signs asked for 15 pictures a second all the time. They now do so only while they move, and rest in between.
+- Demo floor, Intel UHD graphics, 1600 × 900 window, development build: 3 400 → 147 drawing commands, about 60 → 15–20 ms a picture while turning, about 3 s to open.
+- The view is drawn at 1.5 times the screen size at most (was 2).
+
+## After phase 15 – connect from the asset page, temperature inside the machines (23-Dec-2026)
+
+- Assets › Monitoring: **Connect** (admin) opens the same form as Monitoring › + Device, for the asset that is open. Saving adds the readings of its model in the same step and reads them once. Both places keep working; Apply template stays for devices that exist already.
+- `POST /api/devices?applyTemplate=true&index=n` does both in one transaction. When the model's addresses hold {n} and no number is given, nothing is saved. Addresses that do not fit the protocol: the device is saved without readings, and the form says so beforehand (`GET /api/devices/template`).
+- The form starts with the protocol the model's addresses are written for.
+- A rack is not connected: its Monitoring tab shows its power, hottest inlet, and the connected devices in it (`?cabinetId=` on `/api/devices` and `/api/points`). A rack with its own unit (door contact) shows that connection too. Passive items have nothing to monitor.
+- New reading `ups_battery_temp` (UPS register 40011, warning above 30 °C). The 3D label and the asset summary show it, and `gen_engine_temp` for generators.
+- The 18 sensors `<machine>-TH` of the section above are removed: the temperature is read inside the machine. A sensor in a fenced area still counts as outdoors. Backup from before: `backups/before-connect-20261223.dump`.
+
+## After phase 15 – readings for every server (23-Dec-2026)
+
+- The simulator answers for servers: inlet °C, CPU °C, power W, alarm (`.4.n.x`, n = 100 × rack + number in the rack). The servers of a rack draw together about 90 % of what its PDUs measure (60 % beside storage), with 60–950 W a server.
+- The three server models have these readings; all 950 installed servers are connected, polled every 60 s. Planned servers are not. Limits: inlet 35 °C and CPU 85 °C warning, alarm critical.
+- Roles `server_inlet_temp`, `server_cpu_temp`, `server_power_w`, `server_alarm`: kept apart from `temperature` and `pdu_kw`, so the hottest inlet and the power of a rack still come from its sensors and PDUs only.
+- 1,689 devices: first polls start 10 ms apart instead of all within a second; the status bar asks `GET /api/devices/summary`; Monitoring shows 100 rows a page.
+- Backup from before: `backups/before-servers-20261223.dump`.
+
+## After phase 15 – name and logo (23-Dec-2026)
+
+- Name on screen: RoyceDC, with "DCIM by RoyceMedia" beside it (developer's logo, redrawn as SVG: `web/src/app/layout/Brand.tsx`; white and blue on the dark bar, original colours in `web/public/favicon.svg`).
+
+## After phase 15 – pop-ups for UPS, CRAC, generator and floor PDU (23-Dec-2026)
+
+- A click on one of these in 2D or 3D, or in the equipment list, opens a pop-up laid out like the rack's: readings and asset facts at the left, the machine in 3D in the middle. At the side: what a UPS, generator or floor PDU feeds, or the supply and return air of a CRAC over 1 h to 7 d (`EquipmentPopup.tsx`).
+- The details box beside the map is left for sensors and for Edit layout. After the pop-up of a power source closes, a small box "Fed from …" says why other racks are faded and clears it.

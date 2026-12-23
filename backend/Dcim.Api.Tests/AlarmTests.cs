@@ -4,6 +4,7 @@ using System.Text;
 using System.Text.Json.Nodes;
 using Dcim.Api.Modules.Alarms;
 using Dcim.Api.Modules.Collection;
+using Dcim.Api.Modules.Telemetry;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Dcim.Api.Tests;
@@ -26,6 +27,10 @@ public class AlarmRuleLogicTests
     {
         var temp = DefaultRules.For(new() { Id = 1, Role = "temperature" }, new() { DefaultHigh = 27, DefaultSeverity = "warning" });
         Assert.Equal([("above", 27.0, "warning"), ("above", 32.0, "critical")], temp.Select(r => (r.Condition, r.Threshold, r.Severity)));
+        var rear = DefaultRules.For(new() { Id = 1, Role = "temperature" }, new() { DefaultHigh = 27, DefaultSeverity = "warning" }, SensorPlace.RackRear);
+        Assert.Equal(2, DefaultRules.For(new() { Id = 1, Role = "temperature" }, null, SensorPlace.Outdoors).Count);
+        Assert.Empty(DefaultRules.For(new() { Id = 1, Role = "humidity" }, new() { DefaultLow = 20, DefaultHigh = 60 }, SensorPlace.Outdoors));
+        Assert.Equal([("above", 40.0, "warning"), ("above", 45.0, "critical")], rear.Select(r => (r.Condition, r.Threshold, r.Severity)));
         var mode = Assert.Single(DefaultRules.For(new() { Id = 2, Role = "ups_mode" }, null));
         Assert.Equal(("equals", 2.0, "critical", "On battery"), (mode.Condition, mode.Threshold, mode.Severity, mode.Message));
         var gen = Assert.Single(DefaultRules.For(new() { Id = 3, Role = "gen_mode" }, null));

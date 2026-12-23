@@ -2,9 +2,9 @@ import { useSystemThresholds } from "@/modules/visualization/useSystemThresholds
 import { formatNumber } from "@/shared/format";
 import { levelFor } from "@/shared/thresholds";
 import type { Level } from "@/shared/thresholds";
-import { Led } from "@/shared/ui/Status";
 
 import type { RackSummary } from "../api";
+import { FactsTable } from "./FactsTable";
 
 const pct = (value: number | null | undefined, of: number | null | undefined) => (value === null || value === undefined || !of ? null : (100 * value) / of);
 
@@ -48,19 +48,8 @@ export function summaryRows(s: RackSummary, t: ReturnType<typeof useSystemThresh
   ];
 }
 
-export function RackSummaryTable({ summary }: { summary: RackSummary }) {
-  const thresholds = useSystemThresholds();
-  return (
-    <table className="table">
-      <tbody>
-        {summaryRows(summary, thresholds).map((r) => (
-          <tr key={r.label}>
-            <th className="w-[110px] font-bold">{r.label}</th>
-            <td className="w-[18px] !px-0">{r.level ? <Led level={r.level} /> : null}</td>
-            <td>{r.value}</td>
-          </tr>
-        ))}
-      </tbody>
-    </table>
-  );
+/** Figures of a rack; `only` picks some of them, in its order. */
+export function RackSummaryTable({ summary, only }: { summary: RackSummary; only?: ReadonlyArray<string> }) {
+  const all = summaryRows(summary, useSystemThresholds());
+  return <FactsTable label="Rack summary" rows={only ? only.flatMap((label) => all.filter((r) => r.label === label)) : all} />;
 }

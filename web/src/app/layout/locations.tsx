@@ -13,6 +13,7 @@ export interface LocationNode {
   canContainAssets: boolean;
   status: string;
   itemCount: number;
+  rackCount: number;
   children: LocationNode[];
 }
 

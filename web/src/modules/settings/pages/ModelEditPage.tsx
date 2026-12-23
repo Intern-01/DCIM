@@ -11,12 +11,13 @@ import { ITEM_CLASSES, classLabel } from "@/shared/itemClasses";
 import { Box } from "@/shared/ui/Box";
 import { Button } from "@/shared/ui/Button";
 import { ConfirmDialog } from "@/shared/ui/ConfirmDialog";
-import { Checkbox, Field, Select, TextInput } from "@/shared/ui/Field";
+import { Field, Select, TextInput } from "@/shared/ui/Field";
 
 import {
   DATA_TYPES, MOUNTINGS, createMake, createModel, deleteModel, deleteModelImage, fieldError, formLine, getMakes, getModel, getPointTemplates,
   getPortTemplates, makesKey, modelKey, numberOrNull, putPointTemplates, putPortTemplates, textOrNull, updateModel, uploadModelImage,
 } from "../api";
+import { POINT_ROLES } from "@/modules/monitoring/api";
 import type { Face, Model, ModelWrite, PointTemplate, PowerPortTemplate } from "../api";
 import { RowsEditor } from "../components/RowsEditor";
 import type { RowsColumn } from "../components/RowsEditor";
@@ -24,14 +25,6 @@ import { SettingsFrame } from "../SettingsFrame";
 
 const LABEL_WIDTH = { "--label-width": "128px" } as CSSProperties;
 const text = (v: string | number | null | undefined) => (v === null || v === undefined ? "" : String(v));
-
-/** Point roles the screens know (rack inlet, UPS, generator, cooling and PDU values). Any other text is allowed. */
-export const POINT_ROLES = [
-  "temperature", "humidity", "pdu_kw", "pdu_inlet_a", "pdu_voltage", "pdu_kwh",
-  "ups_mode", "ups_load_pct", "ups_battery_pct", "ups_runtime_min", "ups_output_kw", "ups_output_v", "ups_output_a", "ups_input_v", "ups_frequency", "ups_alarm",
-  "gen_status", "gen_mode", "gen_fuel_pct", "gen_output_kw", "gen_output_v", "gen_output_a", "gen_frequency", "gen_battery_v", "gen_engine_temp", "gen_oil_pressure", "gen_run_hours", "gen_alarm",
-  "crac_status", "crac_supply_temp", "crac_return_temp", "crac_alarm", "other",
-];
 
 // ---------------------------------------------------------------- model form
 function ModelForm({ model }: { model: Model | null }) {
@@ -53,7 +46,6 @@ function ModelForm({ model }: { model: Model | null }) {
     typicalW: text(model?.typicalW),
     psuCount: text(model?.psuCount),
   });
-  const [isCompanyStandard, setStandard] = useState(model?.isCompanyStandard ?? false);
   const [newMake, setNewMake] = useState<string | null>(null);
   const [errors, setErrors] = useState<Record<string, string[]>>({});
   const [formError, setFormError] = useState<string | null>(null);
@@ -80,7 +72,7 @@ function ModelForm({ model }: { model: Model | null }) {
         makeId: Number(f.makeId) || 0, name: f.name.trim(), itemClass: f.itemClass, mounting,
         ruHeight: hasRu ? numberOrNull(f.ruHeight) : null, totalU: isCabinet ? numberOrNull(f.totalU) : null,
         heightMm: numberOrNull(f.heightMm), widthMm: numberOrNull(f.widthMm), depthMm: numberOrNull(f.depthMm), weightKg: numberOrNull(f.weightKg),
-        nameplateW: numberOrNull(f.nameplateW), typicalW: numberOrNull(f.typicalW), psuCount: numberOrNull(f.psuCount), isCompanyStandard,
+        nameplateW: numberOrNull(f.nameplateW), typicalW: numberOrNull(f.typicalW), psuCount: numberOrNull(f.psuCount),
       };
       return model ? updateModel(model.id, body) : createModel(body);
     },
@@ -216,13 +208,6 @@ function ModelForm({ model }: { model: Model | null }) {
           </Field>
           {hasRu ? number("ruHeight", "Height (RU)", mounting === "rackable") : null}
           {isCabinet ? number("totalU", "Total U") : null}
-          <Field label="Standard">
-            {() => (
-              <div className="pt-[5px]">
-                <Checkbox label="Company standard" checked={isCompanyStandard} onChange={(e) => setStandard(e.target.checked)} />
-              </div>
-            )}
-          </Field>
         </div>
         <div className="form-horizontal content-start" style={LABEL_WIDTH}>
           {number("heightMm", "Height (mm)")}
@@ -409,7 +394,7 @@ function Templates({ model }: { model: Model }) {
   return (
     <>
       <datalist id="point-roles">
-        {POINT_ROLES.map((r) => (
+        {[...POINT_ROLES, "other"].map((r) => (
           <option key={r} value={r} />
         ))}
       </datalist>

@@ -11,6 +11,33 @@
         ],
         "createdAt": "2026-12-21T12:08:37.996Z",
         "reason": "agent decided: .box is the AdminLTE 2 box (3px top border, 3px radius) of the E3MS v1 reference the developer chose; developer has not reviewed this rule"
+      },
+      {
+        "rule": "codex-grid-background",
+        "value": "*",
+        "files": [
+          "web/src/index.css"
+        ],
+        "createdAt": "2026-12-22T03:07:37.096Z",
+        "reason": "Agent: .view3d-blueprint is the backdrop of the 3D canvases only; the developer's reference rack picture (22-Dec-2026) has this blueprint grid and they asked for that look"
+      },
+      {
+        "rule": "border-accent-on-rounded",
+        "value": "*",
+        "files": [
+          "src/index.css"
+        ],
+        "createdAt": "2026-12-23T08:16:11.173Z",
+        "reason": "Agent: same file as web/src/index.css, seen from the web folder. 3px top border of .box and .stat is the AdminLTE 2 / E3MS v1 look the developer chose; on .stat it shows the status. Developer has not reviewed this rule"
+      },
+      {
+        "rule": "codex-grid-background",
+        "value": "*",
+        "files": [
+          "src/index.css"
+        ],
+        "createdAt": "2026-12-23T08:16:11.347Z",
+        "reason": "Agent: same file as web/src/index.css, seen from the web folder. .view3d-slate is the backdrop of the 3D canvases only; the developer's reference picture has this grid"
       }
     ]
   }

@@ -1,6 +1,7 @@
 using Dcim.Api.Common.Errors;
 using Dcim.Api.Database;
 using Dcim.Api.Database.Entities;
+using Dcim.Api.Modules.Collection.Drivers;
 using Dcim.Api.Modules.Telemetry;
 using FluentValidation;
 using Microsoft.EntityFrameworkCore;
@@ -13,18 +14,29 @@ public sealed class DeviceService(
     Dcim.Api.Common.Security.LocationScope scope)
 {
     // ---- devices ----
-    public async Task<List<DeviceDto>> ListAsync(long? itemId, string? protocol, string? status, CancellationToken ct)
+    public async Task<List<DeviceDto>> ListAsync(long? itemId, long? cabinetId, string? protocol, string? status, CancellationToken ct)
     {
         var q = db.DeviceConnections.AsNoTracking();
         if (itemId is not null) q = q.Where(d => d.ItemId == itemId);
+        if (cabinetId is not null) q = q.Where(d => db.Items.Any(i => i.Id == d.ItemId && i.CabinetId == cabinetId));
         if (!string.IsNullOrEmpty(protocol)) q = q.Where(d => d.Protocol == protocol);
         if (!string.IsNullOrEmpty(status)) q = q.Where(d => d.CommStatus == status);
-        if (await scope.AllowedAsync(ct) is { } allowed)
-        {
-            var visible = allowed.ToList();
-            q = q.Where(d => db.Items.Any(i => i.Id == d.ItemId && visible.Contains(i.LocationId)));
-        }
+        q = await VisibleAsync(q, ct);
         return [.. (await Project(q).ToListAsync(ct)).OrderBy(d => d.ItemName, StringComparer.OrdinalIgnoreCase).ThenBy(d => d.Id)];
+    }
+
+    public async Task<DeviceSummaryDto> SummaryAsync(CancellationToken ct)
+    {
+        var q = await VisibleAsync(db.DeviceConnections.AsNoTracking().Where(d => d.Enabled), ct);
+        return new DeviceSummaryDto(await q.CountAsync(ct), await q.CountAsync(d => d.CommStatus == "online", ct));
+    }
+
+    /// <summary>Only the devices in the locations this user may see.</summary>
+    private async Task<IQueryable<DeviceConnection>> VisibleAsync(IQueryable<DeviceConnection> q, CancellationToken ct)
+    {
+        if (await scope.AllowedAsync(ct) is not { } allowed) return q;
+        var visible = allowed.ToList();
+        return q.Where(d => db.Items.Any(i => i.Id == d.ItemId && visible.Contains(i.LocationId)));
     }
 
     public async Task<DeviceDto> GetAsync(long id, CancellationToken ct) =>
@@ -39,14 +51,34 @@ public sealed class DeviceService(
             d.ModbusUnitId, d.BacnetDeviceInstance, d.PollIntervalS, d.TimeoutMs, d.Retries, d.Enabled,
             d.CommStatus, d.LastSuccessAt, d.LastError, db.Points.Count(p => p.DeviceConnectionId == d.Id));
 
-    public async Task<DeviceDto> CreateAsync(DeviceWriteDto dto, CancellationToken ct)
+    public async Task<DeviceDto> CreateAsync(DeviceWriteDto dto, bool applyTemplate, int? index, CancellationToken ct)
     {
         await ValidateDeviceAsync(dto, ct);
+        var withReadings = false;
+        if (applyTemplate)
+        {
+            var template = await TemplateAsync(dto.ItemId, ct);
+            withReadings = template.Protocols.Contains(dto.Protocol);
+            if (withReadings && template.NeedsIndex && index is null) throw ApiException.Invalid("index", "Enter the number of this device ({n}).");
+        }
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
         var device = new DeviceConnection();
         Apply(device, dto);
         db.DeviceConnections.Add(device);
         await db.SaveChangesAsync(ct);
+        if (withReadings) await ApplyTemplateAsync(device.Id, index, ct);
+        await tx.CommitAsync(ct);
         return await GetAsync(device.Id, ct);
+    }
+
+    /// <summary>The readings of the item's model: their names, whether they need {n}, and the protocols all their addresses fit.</summary>
+    public async Task<DeviceTemplateDto> TemplateAsync(long itemId, CancellationToken ct)
+    {
+        var modelId = await db.Items.Where(i => i.Id == itemId).Select(i => i.ModelId).FirstOrDefaultAsync(ct);
+        var templates = modelId is null ? [] : await db.ModelPointTemplates.AsNoTracking().Where(t => t.ModelId == modelId).OrderBy(t => t.Id).ToListAsync(ct);
+        string[] protocols = templates.Count == 0 ? []
+            : [.. Protocols.All.Where(p => templates.All(t => reader.Driver(p).ValidateAddress(t.Address.Replace("{n}", "1"), t.DataType) is null))];
+        return new DeviceTemplateDto(protocols, templates.Any(t => t.Address.Contains("{n}")), [.. templates.Select(t => t.Name)]);
     }
 
     public async Task<DeviceDto> UpdateAsync(long id, DeviceWriteDto dto, CancellationToken ct)
@@ -165,11 +197,12 @@ public sealed class DeviceService(
     }
 
     // ---- points ----
-    public async Task<List<PointDto>> PointsAsync(long? deviceId, long? itemId, string? role, CancellationToken ct)
+    public async Task<List<PointDto>> PointsAsync(long? deviceId, long? itemId, long? cabinetId, string? role, CancellationToken ct)
     {
         var q = db.Points.AsNoTracking();
         if (deviceId is not null) q = q.Where(p => p.DeviceConnectionId == deviceId);
         if (itemId is not null) q = q.Where(p => p.ItemId == itemId);
+        if (cabinetId is not null) q = q.Where(p => db.Items.Any(i => i.Id == p.ItemId && i.CabinetId == cabinetId));
         if (!string.IsNullOrEmpty(role)) q = q.Where(p => p.Role == role);
         var list = await ProjectPoints(q).ToListAsync(ct);
         return [.. list.OrderBy(p => p.ItemName, StringComparer.OrdinalIgnoreCase).ThenBy(p => p.Id).Select(Fresh)];

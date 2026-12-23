@@ -23,6 +23,18 @@ public sealed class FloorPlanWriteValidator : AbstractValidator<FloorPlanWriteDt
     }
 }
 
+public static class SizeRules
+{
+    /// <summary>50 m: longer than any equipment, short enough to catch a value typed in the wrong unit.</summary>
+    public const double MaxMm = 50_000;
+
+    public static void Check(SizeDto? size, string prefix, Action<string, string> fail)
+    {
+        foreach (var (field, name, value) in new[] { ("widthMm", "Width", size?.WidthMm), ("depthMm", "Depth", size?.DepthMm), ("heightMm", "Height", size?.HeightMm) })
+            if (value is <= 0 or > MaxMm) fail($"{prefix}.{field}", $"{name} must be between 1 and {MaxMm:0} mm.");
+    }
+}
+
 public sealed class PlacementWriteValidator : AbstractValidator<PlacementWriteDto>
 {
     public PlacementWriteValidator()
@@ -37,6 +49,7 @@ public sealed class PlacementWriteValidator : AbstractValidator<PlacementWriteDt
             RuleFor(x => x.NewItem!.Name).NotEmpty().MaximumLength(100).OverridePropertyName("newItem.name").WithMessage("Name is required.");
             RuleFor(x => x.NewItem!.ModelId).GreaterThan(0).OverridePropertyName("newItem.modelId").WithMessage("Model is required.");
             RuleFor(x => x.NewItem!.PowerLimitKw).GreaterThan(0).When(x => x.NewItem!.PowerLimitKw is not null).OverridePropertyName("newItem.powerLimitKw");
+            RuleFor(x => x.NewItem!.Size).Custom((s, c) => SizeRules.Check(s, "newItem.size", c.AddFailure));
         });
     }
 }

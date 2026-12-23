@@ -17,8 +17,13 @@ public class Item : Entity
     public string? Rails { get; set; }                     // front | back | both
     public string? ZeroUSide { get; set; }                 // left | right
     public string? SensorPosition { get; set; }
-    public int? GridCol { get; set; }
-    public int? GridRow { get; set; }
+    /// <summary>Top-left corner on the floor plan in tiles. Not always whole: an 800 mm rack on 600 mm tiles ends between two lines.</summary>
+    public double? GridCol { get; set; }
+    public double? GridRow { get; set; }
+    /// <summary>Own size; null = the size of the model.</summary>
+    public double? WidthMm { get; set; }
+    public double? DepthMm { get; set; }
+    public double? HeightMm { get; set; }
     public int RotationDeg { get; set; }
     public string? SerialNo { get; set; }
     public string? AssetTag { get; set; }

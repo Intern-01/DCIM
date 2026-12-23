@@ -31,4 +31,9 @@ public record DeviceTestPointDto(long PointId, string Name, string Address, doub
 /// <summary>One read of every enabled point; nothing is stored.</summary>
 public record DeviceTestDto(bool Reached, string? Error, int DurationMs, IReadOnlyList<DeviceTestPointDto> Points);
 
+/// <summary>What connecting an item gives it: the readings of its model, the protocols their addresses fit, and whether they need the {n} number.</summary>
+public record DeviceTemplateDto(IReadOnlyList<string> Protocols, bool NeedsIndex, IReadOnlyList<string> Readings);
+
 public record ApplyTemplateResultDto(int Created, int Skipped, IReadOnlyList<PointDto> Points);
+
+public record DeviceSummaryDto(int Enabled, int Online);

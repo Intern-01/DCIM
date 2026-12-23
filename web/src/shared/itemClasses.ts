@@ -1,6 +1,6 @@
 /** Item classes as the API names them, with the label and the colour used for blocks in elevations and on the floor map. */
 export const ITEM_CLASSES = {
-  cabinet: { label: "Cabinet", color: "#5d6b7a" },
+  cabinet: { label: "Rack", color: "#5d6b7a" },
   server: { label: "Server", color: "#4f79a8" },
   network: { label: "Network", color: "#2f8f86" },
   storage: { label: "Storage", color: "#8767ad" },

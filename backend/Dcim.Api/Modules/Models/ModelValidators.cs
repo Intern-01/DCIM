@@ -27,7 +27,7 @@ public sealed class ModelWriteValidator : AbstractValidator<ModelWriteDto>
             .WithMessage("Rack-mounted models need a height of 1–60 U.");
         RuleFor(x => x.TotalU).InclusiveBetween(1, 60).When(x => x.TotalU is not null);
         RuleFor(x => x.Mounting).Equal("free_standing").When(x => x.ItemClass == ItemClasses.Cabinet)
-            .WithMessage("Cabinets are free-standing.");
+            .WithMessage("Racks are free-standing.");
         RuleFor(x => x.WeightKg).GreaterThanOrEqualTo(0).When(x => x.WeightKg is not null);
         RuleFor(x => x.NameplateW).GreaterThanOrEqualTo(0).When(x => x.NameplateW is not null);
         RuleFor(x => x.TypicalW).GreaterThanOrEqualTo(0).When(x => x.TypicalW is not null);

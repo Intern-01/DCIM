@@ -3,6 +3,7 @@ using System.Net.Http.Headers;
 using System.Text.Json.Nodes;
 using Dcim.Api.Database.Entities;
 using Dcim.Api.Modules.FloorPlans;
+using Microsoft.EntityFrameworkCore;
 
 namespace Dcim.Api.Tests;
 
@@ -28,9 +29,24 @@ public class FloorPlanGeometryTests
         Assert.Equal((1, 2), FloorPlanGeometry.Footprint(ItemClasses.Cabinet, rack, 0.6, 0));
         Assert.Equal((2, 1), FloorPlanGeometry.Footprint(ItemClasses.Cabinet, rack, 0.6, 90));
         Assert.Equal((1, 2), FloorPlanGeometry.Footprint(ItemClasses.Cabinet, rack, 0.6, 180));
-        Assert.Equal((3, 2), FloorPlanGeometry.Footprint(ItemClasses.Crac, null, 0.6, 0));       // default 1800 × 900
+        Assert.Equal((3, 1.5), FloorPlanGeometry.Footprint(ItemClasses.Crac, null, 0.6, 0));     // default 1800 × 900, true to scale
+        Assert.Equal((1.3333, 2), FloorPlanGeometry.Footprint(ItemClasses.Cabinet, rack, 0.6, 0, new SizeDto(WidthMm: 800)));   // own width, depth of the model
         Assert.Equal((1, 1), FloorPlanGeometry.Footprint(ItemClasses.Sensor, null, 0.6, 0));
         Assert.Equal(1966.9, FloorPlanGeometry.HeightMm(ItemClasses.Cabinet, null, 42));        // 42 × 44.45 + 100
+        Assert.Equal(1991, FloorPlanGeometry.HeightMm(ItemClasses.Cabinet, new ItemModel { HeightMm = 1991 }, 42));
+        Assert.Equal(2100, FloorPlanGeometry.HeightMm(ItemClasses.Cabinet, new ItemModel { HeightMm = 1991 }, 42, new SizeDto(HeightMm: 2100)));
+    }
+
+    [Fact]
+    public void Rectangles_that_touch_do_not_overlap_and_labels_name_every_tile_stood_on()
+    {
+        var wide = new TileRect(2, 1, 1.3333, 2);
+        Assert.False(wide.Overlaps(new TileRect(3.3333, 1, 1, 2)));
+        Assert.True(wide.Overlaps(new TileRect(3.3, 1, 1, 2)));
+        Assert.True(new TileRect(8.6667, 0, 1.3333, 2).Inside(10, 5));
+        Assert.False(new TileRect(8.7, 0, 1.3333, 2).Inside(10, 5));
+        Assert.Equal("C2–D3", FloorPlanGeometry.RangeLabel(wide, 10, 5, "top_left"));
+        Assert.Equal("E2–E3", FloorPlanGeometry.RangeLabel(new TileRect(4, 1, 1, 2), 10, 5, "top_left"));
     }
 
     [Fact]
@@ -61,10 +77,21 @@ public class FloorPlanTests(DcimApiFactory factory)
 
     private Task<HttpResponseMessage> PlaceRaw(long room, object body) => api.PostRaw($"/api/floorplans/{room}/placements", body);
 
+    /// <summary>A room from before the size was required: written straight to the database, so it has no size and no plan.</summary>
+    private async Task<long> SizelessRoomAsync()
+    {
+        var (scope, db) = factory.NewDb();
+        using var _ = scope;
+        var room = new Location { Code = TestApi.U("R"), Name = TestApi.U("Old room"), Level = "room", SpaceType = "white", CanContainAssets = true };
+        db.Locations.Add(room);
+        await db.SaveChangesAsync(TestApi.Ct);
+        return room.Id;
+    }
+
     [Fact]
     public async Task Plan_returns_grid_and_labels_and_404_until_set_up()
     {
-        var (_, room) = await api.RoomAsync();
+        var room = await SizelessRoomAsync();
         var p = await api.Problem(await api.Http.GetAsync($"/api/floorplans/{room}", TestApi.Ct), HttpStatusCode.NotFound);
         Assert.Contains("no floor plan", p["detail"]!.GetValue<string>());
 
@@ -78,6 +105,52 @@ public class FloorPlanTests(DcimApiFactory factory)
         await api.Problem(await api.PutRaw($"/api/floorplans/{room}", new { lengthM = 12, widthM = 9, tileSizeM = 0.05 }), HttpStatusCode.BadRequest);
         var (site, _) = await api.RoomAsync();
         await api.Problem(await api.PutRaw($"/api/floorplans/{site}", new { lengthM = 12, widthM = 9 }), HttpStatusCode.BadRequest);
+    }
+
+    [Fact]
+    public async Task A_room_saved_with_a_size_gets_its_floor_plan_and_the_plan_follows_the_room()
+    {
+        var (_, bare) = await api.RoomAsync();
+        var floor = (await api.Get($"/api/locations/{bare}"))["parentId"]!.GetValue<long>();
+        object Room(string name, double? lengthM, double? widthM) =>
+            new { code = name[^6..], name, level = "room", parentId = floor, spaceType = "white", canContainAssets = true, lengthM, widthM };
+
+        // made with the room: default 0.6 m tiles, numbering from the top left
+        var name = TestApi.U("Hall");
+        var room = TestApi.Id(await api.Post("/api/locations", Room(name, 12, 9)));
+        var plan = await api.Get($"/api/floorplans/{room}");
+        Assert.Equal(20, plan["cols"]!.GetValue<int>());
+        Assert.Equal(15, plan["rows"]!.GetValue<int>());
+        Assert.Equal(0.6, plan["tileSizeM"]!.GetValue<double>());
+        Assert.Equal("top_left", plan["originCorner"]!.GetValue<string>());
+
+        // a room too big for 0.6 m tiles gets bigger ones
+        var huge = await api.Get($"/api/floorplans/{TestApi.Id(await api.Post("/api/locations", Room(TestApi.U("Huge"), 500, 9)))}");
+        Assert.Equal(1.5, huge["tileSizeM"]!.GetValue<double>());
+        Assert.Equal(334, huge["cols"]!.GetValue<int>());
+
+        // an old room with no size gets its plan when it is given one
+        var old = await SizelessRoomAsync();
+        await api.Put($"/api/locations/{old}", Room(TestApi.U("Old"), 30, 9));
+        Assert.Equal(50, (await api.Get($"/api/floorplans/{old}"))["cols"]!.GetValue<int>());
+
+        // the plan follows the room's size, but not past a placed rack
+        var make = await api.MakeAsync();
+        var cab = await api.CabinetAsync(room, await api.CabinetModelAsync(make));
+        await api.Ok(await PlaceRaw(room, new { itemId = cab, gridCol = 18, gridRow = 0 }));
+        await api.Put($"/api/locations/{room}", Room(name, 15, 9));
+        Assert.Equal(25, (await api.Get($"/api/floorplans/{room}"))["cols"]!.GetValue<int>());
+        var p = await api.Problem(await api.PutRaw($"/api/locations/{room}", Room(name, 6, 9)), HttpStatusCode.Conflict);
+        Assert.Contains("outside the room", p["detail"]!.GetValue<string>());
+        Assert.Equal(15, (await api.Get($"/api/locations/{room}"))["lengthM"]!.GetValue<double>());      // the room kept its size too
+        Assert.Equal(25, (await api.Get($"/api/floorplans/{room}"))["cols"]!.GetValue<int>());
+
+        // tiles chosen on the floor plan page are kept when the room is resized
+        await api.Put($"/api/floorplans/{room}", new { lengthM = 15, widthM = 9, tileSizeM = 0.5 });
+        await api.Put($"/api/locations/{room}", Room(name, 20, 9));
+        var kept = await api.Get($"/api/floorplans/{room}");
+        Assert.Equal(0.5, kept["tileSizeM"]!.GetValue<double>());
+        Assert.Equal(40, kept["cols"]!.GetValue<int>());
     }
 
     [Fact]
@@ -125,6 +198,37 @@ public class FloorPlanTests(DcimApiFactory factory)
         var viaItem = await api.Put($"/api/items/{a}/placement", new { gridCol = 0, gridRow = 3, rotationDeg = 0 });
         Assert.Equal("A4–A5", viaItem["tiles"]!.GetValue<string>());
         Assert.Equal(HttpStatusCode.NoContent, (await api.PutRaw($"/api/items/{a}/placement", new { gridCol = (int?)null, gridRow = (int?)null })).StatusCode);
+    }
+
+    [Fact]
+    public async Task Floor_vents_are_added_and_removed_by_tile_and_logged_once_per_change()
+    {
+        var (room, _, _) = await RoomWithPlanAsync();
+        async Task<string> Patch(object body)
+        {
+            var vents = await api.Ok(await api.Http.PatchAsync($"/api/floorplans/{room}/vents", Json(body), TestApi.Ct));
+            return string.Join(" ", vents.AsArray().Select(v => $"{v!["col"]},{v["row"]}"));
+        }
+        Assert.Empty((await api.Get($"/api/floorplans/{room}/scene"))["vents"]!.AsArray());
+
+        Assert.Equal("1,2 2,2 9,4", await Patch(new { add = new[] { new { col = 9, row = 4 }, new { col = 2, row = 2 }, new { col = 1, row = 2 } } }));
+        Assert.Equal("1,2 2,2 9,4", await Patch(new { add = new[] { new { col = 2, row = 2 } } }));                                  // already one
+        Assert.Equal("1,2 3,2 9,4", await Patch(new { add = new[] { new { col = 3, row = 2 } }, remove = new[] { new { col = 2, row = 2 }, new { col = 0, row = 0 } } }));
+        Assert.Equal(3, (await api.Get($"/api/floorplans/{room}/scene"))["vents"]!.AsArray().Count);
+
+        await api.Problem(await api.Http.PatchAsync($"/api/floorplans/{room}/vents", Json(new { add = new[] { new { col = 10, row = 0 } } }), TestApi.Ct), HttpStatusCode.BadRequest);
+        await api.Problem(await api.Http.PatchAsync($"/api/floorplans/{room}/vents", Json(new { add = new[] { new { col = 0, row = -1 } } }), TestApi.Ct), HttpStatusCode.BadRequest);
+
+        var (scope, db) = factory.NewDb();
+        using var _ = scope;
+        var planId = await db.FloorPlans.Where(p => p.RoomId == room).Select(p => p.Id).SingleAsync(TestApi.Ct);
+        var log = await db.AuditLogs.Where(a => a.EntityType == "floor_plans" && a.EntityId == planId.ToString() && a.Field == "vent_tiles" && a.Action == "update")
+            .OrderBy(a => a.Id).Select(a => a.NewValue).ToListAsync(TestApi.Ct);
+        Assert.Equal(["1,2,2,2,9,4", "1,2,3,2,9,4"], log);
+
+        // a smaller room drops the vents past its new edge
+        await api.Put($"/api/floorplans/{room}", new { lengthM = 4.8, widthM = 3, tileSizeM = 0.6 });
+        Assert.Equal("1,2 3,2", await Patch(new { }));
     }
 
     [Fact]
@@ -263,6 +367,73 @@ public class FloorPlanTests(DcimApiFactory factory)
         Assert.Equal(2.5, sensor["sensor"]!["x"]!.GetValue<double>());   // rotated 180°: the front is the top edge (row 1)
         Assert.Equal(1, sensor["sensor"]!["y"]!.GetValue<double>());
         Assert.Equal("R1", sensor["sensor"]!["cabinetName"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public async Task A_rack_with_its_own_size_stands_side_by_side_at_true_scale()
+    {
+        var (room, _, rackModel) = await RoomWithPlanAsync();
+        var a = await api.CabinetAsync(room, rackModel, name: "R1");
+        var b = await api.CabinetAsync(room, rackModel, name: "R2");
+        await api.Ok(await PlaceRaw(room, new { itemId = a, gridCol = 2, gridRow = 1 }));
+
+        // 800 mm wide on 600 mm tiles
+        var sized = await api.Put($"/api/floorplans/{room}/placements/{a}/size", new { widthMm = 800 });
+        Assert.Equal(1.3333, sized["footprintCols"]!.GetValue<double>());
+        Assert.Equal("C2–D3", sized["tiles"]!.GetValue<string>());
+        await api.Problem(await PlaceRaw(room, new { itemId = b, gridCol = 3, gridRow = 1 }), HttpStatusCode.Conflict);
+        await api.Ok(await PlaceRaw(room, new { itemId = b, gridCol = 3.3333, gridRow = 1 }));   // side against side
+
+        // no room for more: refused, and nothing changes
+        var p = await api.Problem(await api.PutRaw($"/api/floorplans/{room}/placements/{a}/size", new { widthMm = 1000 }), HttpStatusCode.Conflict);
+        Assert.Contains("overlaps R2", p["detail"]!.GetValue<string>());
+        await api.Problem(await api.PutRaw($"/api/floorplans/{room}/placements/{a}/size", new { widthMm = 0 }), HttpStatusCode.BadRequest);
+
+        var rack = (await api.Get($"/api/floorplans/{room}/scene"))["objects"]!.AsArray().Single(o => TestApi.Id(o!) == a)!;
+        Assert.Equal(800, rack["widthMm"]!.GetValue<double>());
+        Assert.Equal(1200, rack["depthMm"]!.GetValue<double>());
+        Assert.Equal(800, rack["size"]!["widthMm"]!.GetValue<double>());
+        Assert.Null(rack["size"]!["depthMm"]);
+        Assert.Equal(600, rack["modelSize"]!["widthMm"]!.GetValue<double>());
+
+        // the same size on the Assets page, and refused there for the same reason
+        var item = await api.Get($"/api/items/{a}");
+        Assert.Equal(800, item["widthMm"]!.GetValue<double>());
+        object Body(double? w) => new { name = "R1", itemClass = "cabinet", modelId = rackModel, locationId = room, status = item["status"]!.GetValue<string>(), size = new { widthMm = w } };
+        await api.Problem(await api.PutRaw($"/api/items/{a}", Body(1000)), HttpStatusCode.Conflict);
+        var back = await api.Put($"/api/items/{a}", Body(null));
+        Assert.Equal(600, back["widthMm"]!.GetValue<double>());                                   // emptied: the model's again
+        Assert.Equal(2, back["gridCol"]!.GetValue<double>());                                     // and it did not move
+    }
+
+    [Fact]
+    public async Task A_model_cannot_grow_onto_the_neighbour_of_a_placed_asset()
+    {
+        var (room, make, rackModel) = await RoomWithPlanAsync();
+        var a = await api.CabinetAsync(room, rackModel, name: "R1");
+        var b = await api.CabinetAsync(room, rackModel, name: "R2");
+        await api.Ok(await PlaceRaw(room, new { itemId = a, gridCol = 0, gridRow = 0 }));
+        await api.Ok(await PlaceRaw(room, new { itemId = b, gridCol = 1, gridRow = 0 }));
+        object Model(double w, double d) => new { makeId = make, name = TestApi.U("Rack"), itemClass = "cabinet", mounting = "free_standing", widthMm = w, depthMm = d };
+
+        var p = await api.Problem(await api.PutRaw($"/api/models/{rackModel}", Model(800, 1200)), HttpStatusCode.Conflict);
+        Assert.Contains("would overlap", p["detail"]!.GetValue<string>());
+        await api.Problem(await api.PutRaw($"/api/models/{rackModel}", Model(600, 3100)), HttpStatusCode.Conflict);   // the room is 3 m deep
+        await api.Put($"/api/models/{rackModel}", Model(600, 1000));
+    }
+
+    [Fact]
+    public async Task A_new_asset_is_placed_with_its_own_size_and_an_unplaced_one_keeps_it()
+    {
+        var (room, _, rackModel) = await RoomWithPlanAsync();
+        var made = await api.Problem(await PlaceRaw(room, new { newItem = new { name = "W1", modelId = rackModel, size = new { widthMm = 800, depthMm = 1000 } }, gridCol = 1.5, gridRow = 0 }), HttpStatusCode.Created);
+        Assert.Equal(1.3333, made["footprintCols"]!.GetValue<double>());
+        Assert.Equal(1.6667, made["footprintRows"]!.GetValue<double>());
+        Assert.Equal(HttpStatusCode.NoContent, (await api.Http.DeleteAsync($"/api/floorplans/{room}/placements/{made["itemId"]!.GetValue<long>()}", TestApi.Ct)).StatusCode);
+        var unplaced = (await api.Get($"/api/floorplans/{room}/unplaced")).AsArray();
+        Assert.Equal(800, unplaced[0]!["footprint"]!["widthMm"]!.GetValue<double>());
+        var p = await api.Problem(await PlaceRaw(room, new { newItem = new { name = "W2", modelId = rackModel, size = new { heightMm = -1 } }, gridCol = 5, gridRow = 0 }), HttpStatusCode.BadRequest);
+        Assert.NotNull(p["errors"]!["newItem.size.heightMm"]);
     }
 
     private async Task<JsonNode> Upload(long room, byte[] bytes, string name) =>

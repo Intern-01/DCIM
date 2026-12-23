@@ -5,6 +5,7 @@
   Uses psql inside the dcim-postgres container, so nothing needs installing on the PC.
   Schema:    backend/Dcim.Api/Database/DcimDb_pg.sql    (phase 1)
   Demo data: backend/Dcim.Api/Database/DcimSeed_pg.sql  (phase 3, loaded into dcim only)
+             backend/Dcim.Api/Database/DcimDemoFloor_pg.sql  (one floor with 200 racks, after the seed)
   A file that does not exist yet is skipped with a note.
 #>
 [CmdletBinding()]
@@ -16,6 +17,7 @@ $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
 $schema = Join-Path $root "backend/Dcim.Api/Database/DcimDb_pg.sql"
 $seed = Join-Path $root "backend/Dcim.Api/Database/DcimSeed_pg.sql"
+$floor = Join-Path $root "backend/Dcim.Api/Database/DcimDemoFloor_pg.sql"
 
 function Invoke-Psql([string]$Database, [string]$Sql) {
   $Sql | docker exec -i $Container psql -v ON_ERROR_STOP=1 -q -U dcim -d $Database | Out-Null
@@ -41,5 +43,5 @@ CREATE DATABASE $db OWNER dcim;
 "@
   Import-SqlFile $db $schema
 }
-if (-not $NoSeed) { Import-SqlFile "dcim" $seed }
+if (-not $NoSeed) { Import-SqlFile "dcim" $seed; Import-SqlFile "dcim" $floor }
 Write-Host "Done." -ForegroundColor Green

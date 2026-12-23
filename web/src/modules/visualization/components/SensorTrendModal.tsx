@@ -1,4 +1,3 @@
-import { useQuery } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
 
 import { AXIS, CHART_COLORS, EChart } from "@/shared/charts/EChart";
@@ -9,29 +8,9 @@ import type { Thresholds } from "@/shared/thresholds";
 import { ButtonGroup } from "@/shared/ui/Button";
 import { Modal } from "@/shared/ui/Modal";
 
-import { getTrend } from "../api";
-import type { SceneObject, TrendSeries } from "../api";
-
-const RANGES = [
-  { value: "1h", label: "1 h", hours: 1 },
-  { value: "6h", label: "6 h", hours: 6 },
-  { value: "24h", label: "24 h", hours: 24 },
-  { value: "7d", label: "7 d", hours: 168 },
-] as const;
-type Range = (typeof RANGES)[number]["value"];
-
-function stats(series: TrendSeries) {
-  const avg = series.values.flatMap((v) => (v.avg === null ? [] : [v.avg]));
-  const min = series.values.flatMap((v) => (v.min === null ? [] : [v.min]));
-  const max = series.values.flatMap((v) => (v.max === null ? [] : [v.max]));
-  return {
-    last: avg.at(-1) ?? null,
-    min: min.length ? Math.min(...min) : null,
-    avg: avg.length ? avg.reduce((a, b) => a + b, 0) / avg.length : null,
-    max: max.length ? Math.max(...max) : null,
-    count: avg.length,
-  };
-}
+import type { SceneObject } from "../api";
+import { RANGES, trendStats, useTrend } from "../trend";
+import type { Range } from "../trend";
 
 interface SensorTrendModalProps {
   sensor: SceneObject;
@@ -43,20 +22,9 @@ interface SensorTrendModalProps {
 /** Trend of a sensor's temperature and humidity. */
 export function SensorTrendModal({ sensor, limits, onClose }: SensorTrendModalProps) {
   const [range, setRange] = useState<Range>("1h");
-  const hours = RANGES.find((r) => r.value === range)!.hours;
   const pointIds = useMemo(() => (sensor.values ?? []).filter((v) => v.role === "temperature" || v.role === "humidity").map((v) => v.pointId), [sensor.values]);
 
-  const { data, isFetching, error } = useQuery({
-    queryKey: ["trend", pointIds, range],
-    queryFn: ({ signal }) => {
-      const to = new Date();
-      return getTrend(pointIds, new Date(to.getTime() - hours * 3_600_000), to, signal);
-    },
-    enabled: pointIds.length > 0,
-    refetchInterval: 30_000,
-    placeholderData: (previous) => previous,
-    meta: { silent: true },
-  });
+  const { data, isFetching, error } = useTrend(pointIds, range);
 
   const option = useMemo(() => {
     const series = data?.series ?? [];
@@ -121,7 +89,7 @@ export function SensorTrendModal({ sensor, limits, onClose }: SensorTrendModalPr
         </thead>
         <tbody>
           {(data?.series ?? []).map((s) => {
-            const x = stats(s);
+            const x = trendStats(s);
             const digits = s.unit === "%" ? 0 : 1;
             return (
               <tr key={s.pointId}>

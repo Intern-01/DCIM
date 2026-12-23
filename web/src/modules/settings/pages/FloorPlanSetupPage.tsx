@@ -1,7 +1,7 @@
 import { mdiDeleteOutline, mdiUpload } from "@mdi/js";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMemo, useRef, useState } from "react";
-import { Link, useSearchParams } from "react-router";
+import { useSearchParams } from "react-router";
 import { toast } from "sonner";
 
 import { Workspace } from "@/app/layout/AppLayout";
@@ -23,6 +23,8 @@ import { INITIAL_THRESHOLDS } from "@/modules/visualization/components/DisplayPa
 import { FloorMap2D } from "@/modules/visualization/components/FloorMap2D";
 import { gridCount, gridLabels } from "@/modules/visualization/geometry";
 
+import { getLocation, locationKey } from "../api";
+
 const ORIGINS = [
   { value: "top_left", label: "Top left" },
   { value: "top_right", label: "Top right" },
@@ -38,11 +40,16 @@ interface PixelPoints {
   y2: number;
 }
 
-function SetupForm({ room, plan, scene }: { room: FlatLocation; plan: FloorPlan | null; scene: Scene | null }) {
+/** Starting size of the form: the saved plan, else the room's length and width from Settings › Locations, else 12 × 9 m. */
+export function planDefaults(plan: Pick<FloorPlan, "lengthM" | "widthM"> | null, room: { lengthM: number | null; widthM: number | null } | null) {
+  return { lengthM: plan?.lengthM ?? room?.lengthM ?? 12, widthM: plan?.widthM ?? room?.widthM ?? 9 };
+}
+
+function SetupForm({ room, plan, scene, size }: { room: FlatLocation; plan: FloorPlan | null; scene: Scene | null; size: { lengthM: number; widthM: number } }) {
   const queryClient = useQueryClient();
   const roomId = room.id;
-  const [lengthM, setLengthM] = useState(String(plan?.lengthM ?? 12));
-  const [widthM, setWidthM] = useState(String(plan?.widthM ?? 9));
+  const [lengthM, setLengthM] = useState(String(size.lengthM));
+  const [widthM, setWidthM] = useState(String(size.widthM));
   const [tileSizeM, setTileSizeM] = useState(String(plan?.tileSizeM ?? 0.6));
   const [originCorner, setOriginCorner] = useState(plan?.originCorner ?? "top_left");
   const [opacity, setOpacity] = useState(plan?.background?.opacity ?? 0.5);
@@ -180,9 +187,6 @@ function SetupForm({ room, plan, scene }: { room: FlatLocation; plan: FloorPlan 
               <Button variant="primary" busy={save.isPending} disabled={busy || !valid} onClick={() => save.mutate()}>
                 Save
               </Button>
-              <Link className="btn" to={`/visualization?room=${roomId}`}>
-                Open floor map
-              </Link>
               {formError ? (
                 <span className="help-error !mt-0" role="alert">
                   {formError}
@@ -344,6 +348,8 @@ export function FloorPlanSetupPage() {
     meta: { silent: true },
   });
   const plan = planQuery.data ?? null;
+  // The room's own size (Settings › Locations) is the starting size of a new floor plan.
+  const locationQuery = useQuery({ queryKey: locationKey(roomId), queryFn: ({ signal }) => getLocation(roomId, signal), enabled: roomId > 0, meta: { silent: true } });
   const sceneQuery = useQuery({ queryKey: sceneKey(roomId), queryFn: ({ signal }) => getScene(roomId, signal), enabled: roomId > 0 && plan !== null, meta: { silent: true } });
 
   return (
@@ -360,8 +366,14 @@ export function FloorPlanSetupPage() {
       </PageHeader>
       <Workspace className="flex flex-col !overflow-hidden">
         <SubTabs tabs={SETTINGS_TABS} label="Settings sections" />
-        {room && planQuery.isSuccess ? (
-          <SetupForm key={`${roomId}:${plan?.updatedAt ?? "new"}`} room={room} plan={plan} scene={sceneQuery.data ?? null} />
+        {room && planQuery.isSuccess && (plan !== null || !locationQuery.isPending) ? (
+          <SetupForm
+            key={`${roomId}:${plan?.updatedAt ?? "new"}`}
+            room={room}
+            plan={plan}
+            scene={sceneQuery.data ?? null}
+            size={planDefaults(plan, locationQuery.data ?? null)}
+          />
         ) : (
           <div className="text-muted p-6 text-center">{planQuery.isError ? errorMessage(planQuery.error) : rooms.length === 0 && tree ? "No rooms" : "Loading…"}</div>
         )}

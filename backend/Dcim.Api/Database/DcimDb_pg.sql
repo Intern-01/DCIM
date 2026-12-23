@@ -99,7 +99,6 @@ CREATE TABLE models (
   total_u              integer,
   front_image_path     text,
   rear_image_path      text,
-  is_company_standard  boolean NOT NULL DEFAULT false,
   created_at           timestamptz NOT NULL DEFAULT now(),
   updated_at           timestamptz,
   UNIQUE (make_id, name)
@@ -149,8 +148,11 @@ CREATE TABLE items (
   rails            text CHECK (rails IS NULL OR rails IN ('front','back','both')),
   zero_u_side      text CHECK (zero_u_side IS NULL OR zero_u_side IN ('left','right')),
   sensor_position  text CHECK (sensor_position IS NULL OR sensor_position IN ('front_top','front_mid','front_bottom','rear_top','rear_mid','rear_bottom','room')),
-  grid_col         integer CHECK (grid_col IS NULL OR grid_col >= 0),
-  grid_row         integer CHECK (grid_row IS NULL OR grid_row >= 0),
+  grid_col         double precision CHECK (grid_col IS NULL OR grid_col >= 0),   -- top-left corner in tiles; not always a whole tile
+  grid_row         double precision CHECK (grid_row IS NULL OR grid_row >= 0),
+  width_mm         double precision CHECK (width_mm IS NULL OR width_mm > 0),    -- own size; null = the model's
+  depth_mm         double precision CHECK (depth_mm IS NULL OR depth_mm > 0),
+  height_mm        double precision CHECK (height_mm IS NULL OR height_mm > 0),
   rotation_deg     integer NOT NULL DEFAULT 0 CHECK (rotation_deg IN (0,90,180,270)),
   serial_no        text,
   asset_tag        text,
@@ -314,9 +316,28 @@ CREATE TABLE floor_plans (
   calib_distance_m     double precision,
   background_opacity   double precision NOT NULL DEFAULT 0.5 CHECK (background_opacity BETWEEN 0 AND 1),
   show_background      boolean NOT NULL DEFAULT true,
+  vent_tiles           integer[] NOT NULL DEFAULT '{}',   -- floor vents as column, row pairs from the top-left corner
   created_at           timestamptz NOT NULL DEFAULT now(),
   updated_at           timestamptz
 );
+
+-- Parts of a room on its floor plan (a hall, a UPS room, a yard), in metres from the top-left corner. The 2D and 3D views draw their
+-- name and walls, and a heat map does not cross them.
+CREATE TABLE floor_areas (
+  id             bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  floor_plan_id  bigint NOT NULL REFERENCES floor_plans(id) ON DELETE CASCADE,
+  name           text NOT NULL,
+  left_m         double precision NOT NULL CHECK (left_m >= 0),
+  top_m          double precision NOT NULL CHECK (top_m >= 0),
+  length_m       double precision NOT NULL CHECK (length_m > 0),
+  width_m        double precision NOT NULL CHECK (width_m > 0),
+  boundary       text NOT NULL DEFAULT 'wall' CHECK (boundary IN ('wall','fence','none')),
+  door_side      text CHECK (door_side IS NULL OR door_side IN ('top','bottom','left','right')),
+  door_at_m      double precision,
+  created_at     timestamptz NOT NULL DEFAULT now(),
+  updated_at     timestamptz
+);
+CREATE INDEX ix_floor_areas_plan ON floor_areas(floor_plan_id);
 
 -- ---------- Data collection ----------
 CREATE TABLE device_connections (

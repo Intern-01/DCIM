@@ -19,6 +19,12 @@ public class ItemsController(ItemService service, AttachmentService attachments,
         [FromQuery] int page = 1, [FromQuery] int pageSize = 50, [FromQuery] string? sort = null, CancellationToken ct = default) =>
         service.ListAsync(new ItemFilter(search, itemClass, status, locationId, cabinetId), new PageRequest(page, pageSize, sort), ct);
 
+    /// <summary>The same filters without paging: every match (at most 5,000) with its row and cabinet, ordered by location.</summary>
+    [HttpGet("items/by-location")]
+    public Task<PlacedItemsDto> ByLocation([FromQuery] string? search, [FromQuery(Name = "class")] string? itemClass,
+        [FromQuery] string? status, [FromQuery] long? locationId, CancellationToken ct = default) =>
+        service.PlacedAsync(new ItemFilter(search, itemClass, status, locationId, null), ct);
+
     [HttpGet("items/{id:long}")]
     public Task<ItemDto> Get(long id, CancellationToken ct) => service.GetAsync(id, ct);
 

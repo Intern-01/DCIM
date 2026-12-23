@@ -13,7 +13,7 @@ interface PageHeaderProps {
   children?: ReactNode;
 }
 
-/** White bar under the navigation: upper-case page title, breadcrumb, page controls at the right. */
+/** White bar under the navigation: page title, breadcrumb from Home, page controls at the right. */
 export function PageHeader({ title, breadcrumb, children }: PageHeaderProps) {
   return (
     <header className="content-header">
@@ -21,6 +21,9 @@ export function PageHeader({ title, breadcrumb, children }: PageHeaderProps) {
       {breadcrumb?.length ? (
         <nav aria-label="Breadcrumb">
           <ol className="breadcrumb">
+            <li>
+              <Link to="/">Home</Link>
+            </li>
             {breadcrumb.map((c) => (
               <li key={c.label}>{c.to ? <Link to={c.to}>{c.label}</Link> : c.label}</li>
             ))}

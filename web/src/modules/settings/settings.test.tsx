@@ -5,10 +5,11 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { App } from "@/app/App";
 import { routes } from "@/app/routes";
 import { ApiError } from "@/shared/api/apiFetch";
+import { levelName } from "@/shared/locationLevels";
 
 import { formLine } from "./api";
 import { recordLink } from "./pages/AuditPage";
-import { childLevels, treeRows } from "./pages/LocationsPage";
+import { childLevels, treeRows, timeZoneGroups, addChoices } from "./pages/LocationsPage";
 import { rowErrors } from "./pages/ModelEditPage";
 
 const node = (id: number, name: string, level: string, children: unknown[] = [], canContainAssets = false) => ({
@@ -46,6 +47,7 @@ beforeEach(() => {
       if (url === "/api/locations/tree") return json(tree());
       if (url === "/api/locations" && method === "POST") {
         if (!body.code) return json({ title: "Validation failed", status: 400, detail: "Code is required.", errors: { code: ["Code is required."] } }, 400);
+        if (body.level === "room" && body.lengthM === null) return json({ title: "Validation failed", status: 400, detail: "Length is required.", errors: { lengthM: ["Length is required."] } }, 400);
         const created = node(50, body.name, body.level, [], body.canContainAssets);
         rooms = [...rooms, created];
         return json(detail({ ...created, code: body.code }, body.parentId), 201);
@@ -128,9 +130,14 @@ test("locations: a room added under a floor is saved and appears in the tree", a
 
   fireEvent.change(screen.getByLabelText("Code"), { target: { value: "BAT" } });
   fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  // a room needs its size
+  expect((await screen.findAllByText("Length is required.")).length).toBeGreaterThan(0);
+  fireEvent.change(screen.getByLabelText("Length (m)"), { target: { value: "8" } });
+  fireEvent.change(screen.getByLabelText("Width (m)"), { target: { value: "6" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
   expect(await within(table).findByText("Battery Room")).toBeTruthy();
   const post = calls.filter((c) => c.method === "POST" && c.url === "/api/locations").at(-1);
-  expect(post?.body).toMatchObject({ code: "BAT", name: "Battery Room", level: "room", parentId: 3, spaceType: "white", canContainAssets: true, timezone: "Asia/Singapore" });
+  expect(post?.body).toMatchObject({ code: "BAT", name: "Battery Room", level: "room", parentId: 3, spaceType: "white", canContainAssets: true, timezone: "Asia/Singapore", lengthM: 8, widthM: 6 });
   // the new room is selected and shows its rows box
   expect(await screen.findByRole("heading", { level: 2, name: "Rows" })).toBeTruthy();
 });
@@ -145,7 +152,7 @@ test("custom fields page lists fields and saves only the item classes whose requ
   const save = screen.getAllByRole("button", { name: "Save" }).at(-1) as HTMLButtonElement;
   expect(save.disabled).toBe(true);
 
-  fireEvent.click(screen.getByLabelText("Asset tag required for Cabinet"));
+  fireEvent.click(screen.getByLabelText("Asset tag required for Rack"));
   fireEvent.click(serialServer);
   fireEvent.click(serialServer); // back to the saved state: server is no longer a change
   expect(save.disabled).toBe(false);
@@ -161,4 +168,44 @@ test("form line leaves out errors already shown under a field", () => {
   expect(formLine(error({ smtp_host: ["Needed while email is on."] }), ["smtp_host", "smtp_from"])).toBeNull();
   expect(formLine(error({ Name: ["Taken."], parentId: ["A room cannot hold a room."] }), ["name"])).toBe("A room cannot hold a room.");
   expect(formLine(new ApiError(409, "Location has 3 items.", null), ["name"])).toBe("Location has 3 items.");
+});
+
+test("locations: the time zone dropdown groups zones by region and always offers UTC and the saved zone", () => {
+  const groups = timeZoneGroups("Mars/Olympus");
+  const all = groups.flatMap((g) => g.zones);
+  expect(all).toContain("UTC");
+  expect(all).toContain("Asia/Singapore");
+  expect(groups.find((g) => g.region === "Mars")?.zones).toEqual(["Mars/Olympus"]);
+  expect(groups.find((g) => g.region === "Asia")?.zones).toContain("Asia/Kuala_Lumpur");
+  expect(groups.at(-1)?.region).toBe("Other");
+  expect(new Set(all).size).toBe(all.length);
+});
+
+test("locations: no child button for a room, the room has no floor plan links, and Add row asks for a name", async () => {
+  renderAt("/settings/locations?id=4");
+  expect(await screen.findByRole("heading", { level: 2, name: "Data Hall 1" })).toBeTruthy();
+  // in a room the only thing to add is another room
+  expect(screen.getByRole("button", { name: "Room" })).toBeTruthy();
+  for (const name of ["Facility", "Site", "Building", "Floor", "Child"]) expect(screen.queryByRole("button", { name })).toBeNull();
+  expect(within(screen.getByRole("list", { name: "Level icons" })).getAllByRole("listitem").map((li) => li.textContent)).toEqual(["Facility", "Building", "Floor", "Room"]);
+  expect(screen.queryByRole("link", { name: "Floor plan" })).toBeNull();
+  expect(screen.queryByRole("link", { name: "Floor map" })).toBeNull();
+  expect((screen.getByLabelText("Time zone") as HTMLSelectElement).tagName).toBe("SELECT");
+  expect((screen.getByLabelText("Time zone") as HTMLSelectElement).value).toBe("Asia/Singapore");
+
+  const posts = () => calls.filter((c) => c.method === "POST" && c.url.includes("/rows")).length;
+  const before = posts();
+  fireEvent.click(await screen.findByRole("button", { name: "Add row" }));
+  expect(screen.getByLabelText("New row").getAttribute("aria-invalid")).toBe("true");
+  expect(posts()).toBe(before);
+});
+
+test("locations: the add buttons offer the selected level and the one below it, and a site is called a facility", () => {
+  const at = (id: number, level: string, ancestors: number[], canContainAssets = false) => ({ id, level, ancestors, canContainAssets });
+  expect(addChoices(null)).toEqual([{ parentId: null, level: "site" }]);
+  expect(addChoices(at(1, "site", []))).toEqual([{ parentId: null, level: "site" }, { parentId: 1, level: "building" }]);
+  expect(addChoices(at(2, "building", [1]))).toEqual([{ parentId: 1, level: "building" }, { parentId: 2, level: "floor" }]);
+  expect(addChoices(at(3, "floor", [1, 2]))).toEqual([{ parentId: 2, level: "floor" }, { parentId: 3, level: "room" }]);
+  expect(addChoices(at(4, "room", [1, 2, 3], true))).toEqual([{ parentId: 3, level: "room" }]);
+  expect(["site", "building", "floor", "room"].map(levelName)).toEqual(["Facility", "Building", "Floor", "Room"]);
 });

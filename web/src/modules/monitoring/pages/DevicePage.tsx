@@ -7,55 +7,47 @@ import {
   mdiPlus,
   mdiTableArrowDown,
 } from "@mdi/js";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery } from "@tanstack/react-query";
 import clsx from "clsx";
-import { Suspense, lazy, useDeferredValue, useState } from "react";
-import type { CSSProperties, ReactNode } from "react";
+import { Suspense, lazy, useState } from "react";
+import type { CSSProperties } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import { toast } from "sonner";
 
 import { Workspace } from "@/app/layout/AppLayout";
-import { getItem, getItems } from "@/modules/assets/api";
-import { fieldError, formLine, numberOrNull } from "@/modules/settings/api";
+import { numberOrNull } from "@/modules/settings/api";
 import { useCan } from "@/shared/api/session";
-import { ApiError, errorMessage } from "@/shared/api/apiFetch";
+import { errorMessage } from "@/shared/api/apiFetch";
 import {
   formatDateTime,
   formatNumber,
-  formatValue,
   humanize,
 } from "@/shared/format";
 import { classLabel } from "@/shared/itemClasses";
 import { Box } from "@/shared/ui/Box";
 import { Button, ToolButton } from "@/shared/ui/Button";
 import { ConfirmDialog } from "@/shared/ui/ConfirmDialog";
-import { Checkbox, Field, Select, TextInput } from "@/shared/ui/Field";
+import { Field, TextInput } from "@/shared/ui/Field";
 import { Modal } from "@/shared/ui/Modal";
 import { PageHeader } from "@/shared/ui/PageHeader";
 import { StatusBadge } from "@/shared/ui/Status";
 
 import {
-  AUTH_PROTOCOLS,
-  DEFAULT_PORT,
-  MONITORING_KEY,
-  PRIV_PROTOCOLS,
-  PROTOCOLS,
-  SNMP_VERSIONS,
   applyTemplate,
-  createDevice,
   deleteDevice,
   deletePoint,
-  deviceBody,
   deviceKey,
   devicePointsKey,
   getDevice,
   getDevicePoints,
+  pointValue,
   protocolLabel,
   testDevice,
   toDeviceWrite,
-  updateDevice,
 } from "../api";
-import type { DeviceRow, DeviceTest, DeviceWrite, PointRow } from "../api";
+import type { DeviceRow, DeviceTest, PointRow } from "../api";
+import { ConnectionForm } from "../components/ConnectionForm";
+import { NEW_DEVICE, useConnection, useDeviceRefresh } from "../components/useConnection";
 import { PointDialog } from "../components/PointDialog";
 import { commCell } from "./MonitoringPage";
 
@@ -64,95 +56,7 @@ const PointTrendModal = lazy(async () => ({
     .PointTrendModal,
 }));
 
-const SHOWN = [
-  "itemId",
-  "protocol",
-  "host",
-  "port",
-  "snmpVersion",
-  "community",
-  "v3User",
-  "v3AuthProto",
-  "v3AuthSecret",
-  "v3PrivProto",
-  "v3PrivSecret",
-  "modbusUnitId",
-  "bacnetDeviceInstance",
-  "pollIntervalS",
-  "timeoutMs",
-  "retries",
-  "enabled",
-];
 const LABELS = { "--label-width": "130px" } as CSSProperties;
-
-export const NEW_DEVICE: DeviceWrite = {
-  itemId: 0,
-  protocol: "snmp",
-  host: "",
-  port: 161,
-  snmpVersion: "v2c",
-  community: null,
-  v3User: null,
-  v3AuthProto: null,
-  v3AuthSecret: null,
-  v3PrivProto: null,
-  v3PrivSecret: null,
-  modbusUnitId: 1,
-  bacnetDeviceInstance: null,
-  pollIntervalS: 30,
-  timeoutMs: 3000,
-  retries: 1,
-  enabled: true,
-};
-
-function pointValue(p: {
-  lastValue: number | null;
-  lastText: string | null;
-  unit: string | null;
-}) {
-  if (p.lastText) return p.lastText;
-  return formatValue(
-    p.lastValue,
-    p.unit,
-    p.unit === "%" || p.unit === "W" ? 0 : 2,
-  );
-}
-
-/** Text box for a stored secret: blank keeps it, the button clears it. */
-function SecretInput({
-  id,
-  value,
-  stored,
-  onChange,
-}: {
-  id: string;
-  value: string | null;
-  stored: boolean;
-  onChange: (v: string | null) => void;
-}) {
-  const cleared = value === "";
-  return (
-    <div className="flex items-center gap-2">
-      <TextInput
-        id={id}
-        type="password"
-        autoComplete="new-password"
-        className="!w-[220px]"
-        placeholder={stored && !cleared ? "*** stored" : ""}
-        value={value ?? ""}
-        onChange={(e) =>
-          onChange(e.target.value === "" ? null : e.target.value)
-        }
-      />
-      {stored && value === null ? (
-        <Button size="sm" onClick={() => onChange("")}>
-          Clear
-        </Button>
-      ) : null}
-      {cleared ? <span className="text-muted">cleared on save</span> : null}
-    </div>
-  );
-}
 
 /** Device connection page: connection settings (SNMP / Modbus / BACnet), status, points with live values, test read, template, trends. */
 export function DevicePage() {
@@ -162,7 +66,6 @@ export function DevicePage() {
   const id = isNew ? null : Number(idParam);
   const [params] = useSearchParams();
   const navigate = useNavigate();
-  const queryClient = useQueryClient();
 
   const device = useQuery({
     queryKey: deviceKey(id ?? 0),
@@ -178,12 +81,9 @@ export function DevicePage() {
     meta: { silent: true },
   });
 
-  const presetItem = Number(params.get("itemId")) || 0;
-  const [draft, setDraft] = useState<DeviceWrite | null>(
-    isNew ? { ...NEW_DEVICE, itemId: presetItem } : null,
-  );
-  const [errors, setErrors] = useState<Record<string, string[]>>({});
-  const [formError, setFormError] = useState<string | null>(null);
+  const connection = useConnection(id, isNew ? { ...NEW_DEVICE, itemId: Number(params.get("itemId")) || 0 } : null, (saved) => {
+    if (isNew) navigate(`/monitoring/devices/${saved.id}`, { replace: true });
+  });
   const [test, setTest] = useState<DeviceTest | null>(null);
   const [pointDialog, setPointDialog] = useState<PointRow | "new" | null>(null);
   const [removing, setRemoving] = useState<PointRow | null>(null);
@@ -192,37 +92,8 @@ export function DevicePage() {
   const [trend, setTrend] = useState<PointRow | null>(null);
 
   const d = device.data;
-  const editing = draft !== null;
-  const form: DeviceWrite | null = draft ?? (d ? toDeviceWrite(d) : null);
-  const set = <K extends keyof DeviceWrite>(k: K, v: DeviceWrite[K]) =>
-    setDraft((x) => (x ? { ...x, [k]: v } : x));
-  const err = (k: string) => fieldError(errors, k);
-
-  const invalidate = () => {
-    void queryClient.invalidateQueries({ queryKey: MONITORING_KEY });
-    void queryClient.invalidateQueries({ queryKey: ["devices"] });
-    void queryClient.invalidateQueries({ queryKey: ["points"] });
-  };
-
-  const save = useMutation({
-    mutationFn: () => {
-      const body = deviceBody(draft!);
-      return id === null ? createDevice(body) : updateDevice(id, body);
-    },
-    onSuccess: (saved) => {
-      toast.success(`${saved.itemName} ${protocolLabel(saved.protocol)} saved`);
-      queryClient.setQueryData(deviceKey(saved.id), saved);
-      invalidate();
-      setDraft(null);
-      setErrors({});
-      setFormError(null);
-      if (isNew) navigate(`/monitoring/devices/${saved.id}`, { replace: true });
-    },
-    onError: (error) => {
-      setErrors(error instanceof ApiError ? error.fieldErrors : {});
-      setFormError(formLine(error, SHOWN));
-    },
-  });
+  const editing = connection.draft !== null;
+  const invalidate = useDeviceRefresh();
 
   const runTest = useMutation({
     mutationFn: () => testDevice(id!),
@@ -288,17 +159,15 @@ export function DevicePage() {
       >
         {editing ? (
           <>
-            {formError ? (
+            {connection.formError ? (
               <span className="help-error !mt-0" role="alert">
-                {formError}
+                {connection.formError}
               </span>
             ) : null}
             <Button
               onClick={() => {
                 if (isNew) navigate("/monitoring");
-                setDraft(null);
-                setErrors({});
-                setFormError(null);
+                connection.cancel();
               }}
             >
               Cancel
@@ -306,9 +175,9 @@ export function DevicePage() {
             <Button
               variant="primary"
               icon={mdiContentSave}
-              busy={save.isPending}
-              disabled={!draft?.itemId}
-              onClick={() => save.mutate()}
+              busy={connection.save.isPending}
+              disabled={!connection.draft?.itemId}
+              onClick={() => connection.save.mutate()}
             >
               Save
             </Button>
@@ -318,7 +187,7 @@ export function DevicePage() {
             <Button
               variant="primary"
               icon={mdiPencil}
-              onClick={() => setDraft(toDeviceWrite(d))}
+              onClick={() => connection.start(toDeviceWrite(d))}
             >
               Edit
             </Button>
@@ -345,18 +214,7 @@ export function DevicePage() {
               }
               flush
             >
-              {form ? (
-                <ConnectionForm
-                  form={form}
-                  device={d ?? null}
-                  editing={editing}
-                  isNew={isNew}
-                  set={set}
-                  err={err}
-                />
-              ) : (
-                <div className="table-empty">Loading…</div>
-              )}
+              {isNew || d ? <ConnectionForm connection={connection} device={d ?? null} /> : <div className="table-empty">Loading…</div>}
             </Box>
 
             {id !== null ? (
@@ -684,367 +542,6 @@ export function DevicePage() {
         ) : null}
       </ConfirmDialog>
     </>
-  );
-}
-
-interface ConnectionFormProps {
-  form: DeviceWrite;
-  device: DeviceRow | null;
-  editing: boolean;
-  isNew: boolean;
-  set: <K extends keyof DeviceWrite>(k: K, v: DeviceWrite[K]) => void;
-  err: (k: string) => string | undefined;
-}
-
-function Column({ children }: { children: ReactNode }) {
-  return (
-    <div
-      className="form-horizontal min-w-0 flex-1 content-start self-start"
-      style={LABELS}
-    >
-      {children}
-    </div>
-  );
-}
-
-/** Connection settings in two columns; view mode is the same form read as text. */
-function ConnectionForm({
-  form,
-  device,
-  editing,
-  isNew,
-  set,
-  err,
-}: ConnectionFormProps) {
-  const snmp = form.protocol === "snmp";
-  const v3 = snmp && form.snmpVersion === "v3";
-  const num = (text: string) => numberOrNull(text);
-  return (
-    <fieldset
-      disabled={!editing}
-      className={clsx("flex gap-[30px] p-[10px]", !editing && "view")}
-    >
-      <Column>
-        <div className="form-section">Device</div>
-        <Field label="Item" required error={err("itemId")}>
-          {(id) =>
-            isNew ? (
-              <ItemPicker
-                id={id}
-                value={form.itemId}
-                onChange={(v) => set("itemId", v)}
-              />
-            ) : (
-              <TextInput
-                id={id}
-                value={device?.itemName ?? ""}
-                disabled
-                readOnly
-              />
-            )
-          }
-        </Field>
-        <Field label="Protocol" required error={err("protocol")}>
-          {(id) => (
-            <Select
-              id={id}
-              value={form.protocol}
-              onChange={(e) => {
-                const p = e.target.value;
-                set("protocol", p);
-                set("port", DEFAULT_PORT[p] ?? form.port);
-                if (p === "snmp" && !form.snmpVersion)
-                  set("snmpVersion", "v2c");
-              }}
-            >
-              {PROTOCOLS.map((p) => (
-                <option key={p} value={p}>
-                  {protocolLabel(p)}
-                </option>
-              ))}
-            </Select>
-          )}
-        </Field>
-        <Field label="Host" required error={err("host")}>
-          {(id) => (
-            <TextInput
-              id={id}
-              value={form.host}
-              maxLength={253}
-              placeholder="IP address or name"
-              onChange={(e) => set("host", e.target.value)}
-            />
-          )}
-        </Field>
-        <Field label="Port" required error={err("port")}>
-          {(id) => (
-            <TextInput
-              id={id}
-              type="number"
-              min={1}
-              max={65535}
-              className="!w-[120px]"
-              value={form.port}
-              onChange={(e) => set("port", num(e.target.value) ?? 0)}
-            />
-          )}
-        </Field>
-        <span />
-        <div>
-          <Checkbox
-            label="Enabled (polled)"
-            checked={form.enabled}
-            onChange={(e) => set("enabled", e.target.checked)}
-          />
-        </div>
-
-        <div className="form-section">Polling</div>
-        <Field label="Poll every (s)" required error={err("pollIntervalS")}>
-          {(id) => (
-            <TextInput
-              id={id}
-              type="number"
-              min={1}
-              className="!w-[120px]"
-              value={form.pollIntervalS}
-              onChange={(e) => set("pollIntervalS", num(e.target.value) ?? 0)}
-            />
-          )}
-        </Field>
-        <Field label="Timeout (ms)" required error={err("timeoutMs")}>
-          {(id) => (
-            <TextInput
-              id={id}
-              type="number"
-              min={100}
-              step={100}
-              className="!w-[120px]"
-              value={form.timeoutMs}
-              onChange={(e) => set("timeoutMs", num(e.target.value) ?? 0)}
-            />
-          )}
-        </Field>
-        <Field label="Retries" required error={err("retries")}>
-          {(id) => (
-            <TextInput
-              id={id}
-              type="number"
-              min={0}
-              max={5}
-              className="!w-[120px]"
-              value={form.retries}
-              onChange={(e) => set("retries", num(e.target.value) ?? 0)}
-            />
-          )}
-        </Field>
-      </Column>
-
-      <Column>
-        <div className="form-section">{protocolLabel(form.protocol)}</div>
-        {snmp ? (
-          <>
-            <Field label="Version" required error={err("snmpVersion")}>
-              {(id) => (
-                <Select
-                  id={id}
-                  className="!w-[120px]"
-                  value={form.snmpVersion ?? "v2c"}
-                  onChange={(e) => set("snmpVersion", e.target.value)}
-                >
-                  {SNMP_VERSIONS.map((v) => (
-                    <option key={v} value={v}>
-                      {v}
-                    </option>
-                  ))}
-                </Select>
-              )}
-            </Field>
-            {v3 ? (
-              <>
-                <Field label="User" required error={err("v3User")}>
-                  {(id) => (
-                    <TextInput
-                      id={id}
-                      className="!w-[220px]"
-                      value={form.v3User ?? ""}
-                      onChange={(e) => set("v3User", e.target.value)}
-                    />
-                  )}
-                </Field>
-                <Field label="Auth protocol" error={err("v3AuthProto")}>
-                  {(id) => (
-                    <Select
-                      id={id}
-                      className="!w-[120px]"
-                      value={form.v3AuthProto ?? ""}
-                      onChange={(e) =>
-                        set("v3AuthProto", e.target.value || null)
-                      }
-                    >
-                      <option value="">None</option>
-                      {AUTH_PROTOCOLS.map((v) => (
-                        <option key={v} value={v}>
-                          {v}
-                        </option>
-                      ))}
-                    </Select>
-                  )}
-                </Field>
-                <Field label="Auth password" error={err("v3AuthSecret")}>
-                  {(id) => (
-                    <SecretInput
-                      id={id}
-                      value={form.v3AuthSecret}
-                      stored={device?.hasV3AuthSecret ?? false}
-                      onChange={(v) => set("v3AuthSecret", v)}
-                    />
-                  )}
-                </Field>
-                <Field label="Privacy protocol" error={err("v3PrivProto")}>
-                  {(id) => (
-                    <Select
-                      id={id}
-                      className="!w-[120px]"
-                      value={form.v3PrivProto ?? ""}
-                      onChange={(e) =>
-                        set("v3PrivProto", e.target.value || null)
-                      }
-                    >
-                      <option value="">None</option>
-                      {PRIV_PROTOCOLS.map((v) => (
-                        <option key={v} value={v}>
-                          {v}
-                        </option>
-                      ))}
-                    </Select>
-                  )}
-                </Field>
-                <Field label="Privacy password" error={err("v3PrivSecret")}>
-                  {(id) => (
-                    <SecretInput
-                      id={id}
-                      value={form.v3PrivSecret}
-                      stored={device?.hasV3PrivSecret ?? false}
-                      onChange={(v) => set("v3PrivSecret", v)}
-                    />
-                  )}
-                </Field>
-              </>
-            ) : (
-              <Field label="Community" error={err("community")}>
-                {(id) => (
-                  <SecretInput
-                    id={id}
-                    value={form.community}
-                    stored={device?.hasCommunity ?? false}
-                    onChange={(v) => set("community", v)}
-                  />
-                )}
-              </Field>
-            )}
-          </>
-        ) : null}
-        {form.protocol === "modbus" ? (
-          <Field label="Unit id" required error={err("modbusUnitId")}>
-            {(id) => (
-              <TextInput
-                id={id}
-                type="number"
-                min={0}
-                max={255}
-                className="!w-[120px]"
-                value={form.modbusUnitId ?? ""}
-                onChange={(e) => set("modbusUnitId", num(e.target.value))}
-              />
-            )}
-          </Field>
-        ) : null}
-        {form.protocol === "bacnet" ? (
-          <Field
-            label="Device instance"
-            required
-            error={err("bacnetDeviceInstance")}
-          >
-            {(id) => (
-              <TextInput
-                id={id}
-                type="number"
-                min={0}
-                max={4194302}
-                className="!w-[140px]"
-                value={form.bacnetDeviceInstance ?? ""}
-                onChange={(e) =>
-                  set("bacnetDeviceInstance", num(e.target.value))
-                }
-              />
-            )}
-          </Field>
-        ) : null}
-      </Column>
-    </fieldset>
-  );
-}
-
-/** Item search + select for a new device. */
-function ItemPicker({
-  id,
-  value,
-  onChange,
-}: {
-  id: string;
-  value: number;
-  onChange: (id: number) => void;
-}) {
-  const [search, setSearch] = useState("");
-  const deferred = useDeferredValue(search.trim());
-  const query = {
-    search: deferred,
-    itemClass: "",
-    status: "",
-    locationId: null,
-    page: 1,
-    pageSize: 50,
-    sort: "name",
-  };
-  const items = useQuery({
-    queryKey: ["items", "list", query],
-    queryFn: ({ signal }) => getItems(query, signal),
-    enabled: deferred.length > 0,
-    meta: { silent: true },
-  });
-  const chosen = useQuery({
-    queryKey: ["items", "detail", value],
-    queryFn: ({ signal }) => getItem(value, signal),
-    enabled: value > 0,
-  });
-  const options = items.data?.items ?? [];
-  return (
-    <div className="flex flex-col gap-1">
-      <TextInput
-        aria-label="Find item"
-        placeholder="Name, serial, asset tag, IP"
-        value={search}
-        onChange={(e) => setSearch(e.target.value)}
-      />
-      <Select
-        id={id}
-        value={value || ""}
-        onChange={(e) => onChange(Number(e.target.value) || 0)}
-      >
-        <option value="">
-          {deferred ? `${options.length} found` : "Type to search"}
-        </option>
-        {chosen.data && !options.some((o) => o.id === value) ? (
-          <option value={chosen.data.id}>{chosen.data.name}</option>
-        ) : null}
-        {options.map((o) => (
-          <option key={o.id} value={o.id}>
-            {o.name} ({classLabel(o.itemClass)}
-            {o.cabinetName ? `, ${o.cabinetName}` : ""})
-          </option>
-        ))}
-      </Select>
-    </div>
   );
 }
 

@@ -91,6 +91,7 @@ A user with location scopes (`PUT /api/users/{id}/scopes`) sees only those locat
 | Method | Path | Role |
 |---|---|---|
 | GET | `/api/items` | viewer |
+| GET | `/api/items/by-location` | viewer |
 | GET | `/api/items/{id}` | viewer |
 | POST | `/api/items` | editor |
 | PUT | `/api/items/{id}` | editor |
@@ -128,8 +129,10 @@ A user with location scopes (`PUT /api/users/{id}/scopes`) sees only those locat
 | Method | Path | Role |
 |---|---|---|
 | GET | `/api/devices` | viewer |
+| GET | `/api/devices/summary` | viewer |
+| GET | `/api/devices/template?itemId=` | viewer |
 | GET | `/api/devices/{id}` | viewer |
-| POST | `/api/devices` | admin |
+| POST | `/api/devices` (`?applyTemplate=true&index=` adds the readings of the item's model) | admin |
 | PUT | `/api/devices/{id}` | admin |
 | DELETE | `/api/devices/{id}` | admin |
 | POST | `/api/devices/{id}/test` | admin |
@@ -158,10 +161,14 @@ A user with location scopes (`PUT /api/users/{id}/scopes`) sees only those locat
 | GET | `/api/floorplans/{roomId}` | viewer |
 | PUT | `/api/floorplans/{roomId}` | admin |
 | GET | `/api/floorplans/{roomId}/scene` | viewer |
+| GET | `/api/floorplans/{roomId}/rack-fronts` | viewer |
 | GET | `/api/floorplans/{roomId}/unplaced` | viewer |
 | POST | `/api/floorplans/{roomId}/placements` | editor |
+| PATCH | `/api/floorplans/{roomId}/placements/{itemId}` | editor |
+| PUT | `/api/floorplans/{roomId}/placements/{itemId}/size` | editor |
 | DELETE | `/api/floorplans/{roomId}/placements/{itemId}` | editor |
 | PUT | `/api/items/{id}/placement` | editor |
+| PATCH | `/api/floorplans/{roomId}/vents` (`add`, `remove`: lists of `{ col, row }`) | editor |
 | POST | `/api/floorplans/{roomId}/background` | admin |
 | GET | `/api/floorplans/{roomId}/background` | viewer |
 | DELETE | `/api/floorplans/{roomId}/background` | admin |

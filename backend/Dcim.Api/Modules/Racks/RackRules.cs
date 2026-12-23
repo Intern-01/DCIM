@@ -19,8 +19,8 @@ public sealed class RackRules(DcimDbContext db)
     public async Task<Placement> CheckAsync(long? itemId, ItemModel model, long cabinetId, int? u, string? face, string? rails, string? zeroUSide, CancellationToken ct)
     {
         var cabinet = await db.Items.AsNoTracking().FirstOrDefaultAsync(i => i.Id == cabinetId, ct)
-                      ?? throw ApiException.Invalid("cabinetId", $"Cabinet {cabinetId} does not exist.");
-        if (cabinet.ItemClass != ItemClasses.Cabinet) throw ApiException.Invalid("cabinetId", $"{cabinet.Name} is not a cabinet.");
+                      ?? throw ApiException.Invalid("cabinetId", $"Rack {cabinetId} does not exist.");
+        if (cabinet.ItemClass != ItemClasses.Cabinet) throw ApiException.Invalid("cabinetId", $"{cabinet.Name} is not a rack.");
         if (cabinet.Id == itemId) throw ApiException.Invalid("cabinetId", "An item cannot be placed inside itself.");
         var totalU = await TotalUAsync(cabinetId, ct);
 
@@ -37,7 +37,7 @@ public sealed class RackRules(DcimDbContext db)
                 var height = Math.Max(1, model.RuHeight ?? 1);
                 var top = u.Value + height - 1;
                 if (top > totalU)
-                    throw ApiException.Conflict($"{model.Name} is {height}U: at U{u} it would reach U{top}, but the cabinet has {totalU}U.");
+                    throw ApiException.Conflict($"{model.Name} is {height}U: at U{u} it would reach U{top}, but the rack has {totalU}U.");
                 face ??= "front";
                 if (rails == "both") face = "front";
                 var faces = Faces(face, rails);
@@ -72,12 +72,21 @@ public sealed class RackRules(DcimDbContext db)
                 return new Placement(cabinetId, cabinet.LocationId, null, null, null, null);
 
             default:
-                throw ApiException.Invalid("cabinetId", $"{model.Name} is {model.Mounting.Replace('_', '-')} and cannot be placed in a cabinet.");
+                throw ApiException.Invalid("cabinetId", $"{model.Name} is {model.Mounting.Replace('_', '-')} and cannot be placed in a rack.");
         }
     }
 
     public async Task<int> TotalUAsync(long cabinetId, CancellationToken ct) =>
         await db.CabinetDetails.AsNoTracking().Where(c => c.ItemId == cabinetId).Select(c => (int?)c.TotalU).FirstOrDefaultAsync(ct) ?? DefaultTotalU;
+
+    /// <summary>Which U hold an item, front or back; index 1 is U1.</summary>
+    public static bool[] UsedUnits(int totalU, IEnumerable<(int U, int Height)> items)
+    {
+        var used = new bool[totalU + 1];
+        foreach (var (first, height) in items)
+            for (var u = first; u < first + height && u <= totalU; u++) used[u] = true;
+        return used;
+    }
 
     /// <summary>Faces an item blocks: "both" rails block front and back.</summary>
     public static HashSet<string> Faces(string? face, string? rails) =>

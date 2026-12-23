@@ -1,0 +1,355 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RoyceDC – NetBox-style mock-up</title>
+<style>
+:root{--teal:#00857d;--teal-d:#006b65;--ink:#1f2a37;--muted:#667382;--line:#e1e6eb;--bg:#f6f8fb;--card:#fff;--orange:#e8890c;--red:#c93a3a;--green:#3f9b4b;--blue:#2f7fc1}
+*{box-sizing:border-box}
+body{margin:0;font:14px/1.45 "Segoe UI",system-ui,sans-serif;color:var(--ink);background:var(--bg)}
+a{color:var(--teal-d);text-decoration:none}a:hover{text-decoration:underline}
+button,input,select,textarea{font:inherit;color:inherit}
+:focus-visible{outline:2px solid var(--teal);outline-offset:1px}
+.app{display:flex;min-height:100vh}
+nav{width:232px;flex:none;background:#fff;border-right:1px solid var(--line);height:100vh;position:sticky;top:0;overflow:auto;padding-bottom:20px}
+.brand{display:block;text-align:center;padding:16px 8px 10px;font-size:24px;font-weight:700;color:var(--ink)}
+.brand small{display:block;font-size:12px;font-weight:600;color:var(--muted)}
+.brand:hover{text-decoration:none}
+.grp>button{display:flex;width:100%;align-items:center;gap:10px;border:0;background:none;padding:8px 14px;cursor:pointer;text-align:left}
+.grp>button:hover{background:#f0f4f4}
+.grp>button svg{width:16px;height:16px;flex:none}
+.grp>button .chev{margin-left:auto;width:12px;transition:transform .15s}
+.grp.open>button .chev{transform:rotate(180deg)}
+.grp .sub{display:none;padding-bottom:6px}.grp.open .sub{display:block}
+.sub h4{margin:8px 14px 2px;font-size:12px;font-weight:600;color:var(--teal-d)}
+.sub .it{display:flex;align-items:center;padding-right:8px}
+.sub .it:hover,.sub .it.on{background:#eaf3f2}
+.sub .it a{flex:1;padding:4px 14px;color:var(--ink)}.sub .it a:hover{text-decoration:none}
+.sub .it a.mini{flex:none;padding:2px 7px;visibility:hidden;color:var(--muted);font-weight:700}
+.sub .it:hover a.mini,.sub .it:focus-within a.mini{visibility:visible}
+main{flex:1;min-width:0;display:flex;flex-direction:column}
+header.top{display:flex;align-items:center;gap:12px;background:#fff;border-bottom:1px solid var(--line);padding:9px 20px}
+header.top form{flex:0 1 320px}
+header.top .sp{flex:1}
+.wrap{padding:16px 20px 40px}
+input,select,textarea{width:100%;border:1px solid #cdd5dd;border-radius:4px;background:#fff;padding:6px 9px}
+input[type=checkbox]{width:auto}
+.crumb{color:var(--muted);font-size:12px;margin-bottom:2px}
+.head{display:flex;flex-wrap:wrap;align-items:flex-start;gap:8px;margin-bottom:10px}
+.head h1{font-size:24px;font-weight:600;margin:0}
+.head .btns{margin-left:auto;display:flex;flex-wrap:wrap;gap:6px}
+.btn{display:inline-block;border:1px solid transparent;border-radius:4px;padding:6px 12px;cursor:pointer;background:var(--teal);color:#fff;line-height:1.35;white-space:nowrap}
+.btn:hover{text-decoration:none;filter:brightness(.93)}
+.btn.o{background:#b86a06}.btn.r{background:var(--red)}.btn.g{background:#2f7e3b}.btn.b{background:#296fa9}
+.btn.w{background:#fff;border-color:#cdd5dd;color:var(--ink)}
+.btn.s{padding:2px 8px;font-size:12px}
+.btn[disabled]{opacity:.5;cursor:default}
+.tabs{display:flex;flex-wrap:wrap;gap:2px;border-bottom:1px solid var(--line);margin:0 -20px 16px;padding:0 20px}
+.tabs a{padding:8px 13px;color:var(--muted);border:1px solid transparent;border-bottom:0;margin-bottom:-1px}
+.tabs a.on{background:var(--bg);border-color:var(--line);color:var(--ink);border-radius:4px 4px 0 0}
+.tabs a:hover{text-decoration:none;color:var(--ink)}
+.n{display:inline-block;background:#5c6873;color:#fff;border-radius:10px;padding:0 7px;font-size:12px;margin-left:4px}
+.n.t{background:var(--teal-d)}
+.card{background:var(--card);border:1px solid var(--line);border-radius:4px;margin-bottom:16px;overflow:hidden}
+.card>h2{font-size:15px;font-weight:600;margin:0;padding:10px 14px;border-bottom:1px solid var(--line);display:flex;align-items:center}
+.card>h2 a{margin-left:auto;font-weight:400}
+.card .pad{padding:14px}
+.cols{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:16px;align-items:start}
+table{width:100%;border-collapse:collapse}
+td,th{padding:7px 14px;text-align:left;border-bottom:1px solid var(--line);vertical-align:middle}
+tr:last-child>td{border-bottom:0}
+thead th{font-size:12px;font-weight:600;color:var(--muted);background:#fafbfc;white-space:nowrap}
+table.kv th{width:170px;font-weight:400;color:var(--muted)}
+.list{overflow-x:auto}
+.list tbody tr:hover{background:#f3f8f7}
+.tools{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px;align-items:center}
+.tools input{width:230px}
+.chip{display:inline-flex;gap:8px;align-items:center;background:#e3efee;border-radius:4px;padding:5px 10px}
+.chip a{font-weight:700}
+.badge{display:inline-block;border-radius:4px;padding:1px 8px;font-size:12px;font-weight:600;background:#5c6873;color:#fff;white-space:nowrap}
+.bar{position:relative;height:16px;background:#e8ecf0;border-radius:3px;min-width:90px;overflow:hidden}
+.bar i{position:absolute;inset:0 auto 0 0;background:#86cc9c}.bar.w i{background:#f3b65f}.bar.c i{background:#f19b9b}
+.bar span{position:absolute;inset:0;text-align:center;font-size:12px;line-height:16px;font-weight:600}
+.dash{display:grid;grid-template-columns:repeat(auto-fit,minmax(270px,1fr));gap:16px;align-items:start}
+.dash .card>h2{background:#5c6873;color:#fff;justify-content:center}
+.dash .card.or>h2{background:#b86a06}
+.dash .row{display:flex;justify-content:space-between;padding:8px 14px;border-bottom:1px solid var(--line);color:var(--ink)}
+.dash .row:last-child{border:0}
+.frow{display:grid;grid-template-columns:190px minmax(0,1fr);gap:14px;margin-bottom:12px;align-items:start}
+.frow label{padding-top:6px;text-align:right}.frow label b{color:var(--red)}
+.err{color:var(--red);font-size:12px;margin-top:3px}
+.bad{border-color:var(--red)}
+.elev{display:flex;flex-wrap:wrap;gap:16px;justify-content:center}
+.elev figure{margin:0;text-align:center}.elev figcaption{font-weight:600;margin-bottom:6px}
+.elev svg a:hover rect.dev{stroke:#0fb5a9;stroke-width:2}
+.elev svg a:hover rect.free{fill:#cfeae7}
+.elev svg a:hover{text-decoration:none}
+.elev svg text{font-family:"Segoe UI",system-ui,sans-serif}
+.trace{display:flex;flex-direction:column;align-items:center;padding:18px}
+.trace .node{width:290px;text-align:center;border-radius:4px;color:#fff;padding:8px;font-size:12px}
+.trace .node a{color:#fff;font-weight:600}
+.trace .port{width:290px;text-align:center;border:1px solid #b9c2cb;padding:4px;background:#f1f3f5;font-size:12px}
+.trace .cable{width:6px;height:44px;position:relative}
+.trace .cable span{position:absolute;left:16px;top:12px;white-space:nowrap;font-size:12px}
+.ve{background:#10151c;color:#dbe4ec;border-radius:4px;overflow:hidden}
+.ve .bar2{display:flex;flex-wrap:wrap;gap:10px;align-items:center;padding:10px 14px;background:#19212b}
+.ve select{width:auto;background:#10151c;color:#dbe4ec;border-color:#3a4654}
+.ve .foot{display:flex;flex-wrap:wrap;gap:18px;padding:8px 14px;background:#19212b;font-size:12px}
+.ve svg{display:block;width:100%;height:auto}
+.ve svg a:hover polygon,.ve svg a:hover rect{stroke:#fff}
+.ve svg a:hover{text-decoration:none}
+#toast{position:fixed;right:20px;bottom:20px;display:flex;flex-direction:column;gap:8px;z-index:9}
+#toast div{background:#1f5c2b;color:#fff;border-radius:4px;padding:10px 16px}
+#toast div.x{background:var(--red)}
+.empty{padding:22px;text-align:center;color:var(--muted)}
+pre{margin:0;padding:12px 14px;background:#f1f3f5;overflow:auto;font-size:12px}
+.menu{display:none}
+dialog{border:1px solid var(--line);border-radius:4px;padding:18px 20px;min-width:320px}dialog::backdrop{background:rgba(20,28,38,.45)}dialog p{margin:0 0 16px}dialog form{text-align:right}
+@media (max-width:900px){.cols{grid-template-columns:minmax(0,1fr)}nav{display:none;position:fixed;z-index:5}nav.show{display:block}.menu{display:inline-block}.frow{grid-template-columns:1fr;gap:3px}.frow label{text-align:left}}
+@media (prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<div class="app">
+<nav id="nav" aria-label="Main"></nav>
+<main>
+<header class="top">
+<button class="btn w menu" id="menu">Menu</button>
+<form id="gs"><input name="q" type="search" placeholder="Search…" aria-label="Search everything"></form>
+<span class="sp"></span><span class="badge">Mock-up</span><button class="btn w s" id="reset">Reset data</button>
+</header>
+<div class="wrap" id="view"></div>
+</main>
+</div>
+<div id="toast" aria-live="polite"></div>
+<dialog id="ask" aria-labelledby="askm"><p id="askm"></p><form method="dialog"><button class="btn w" value="no">Cancel</button> <button class="btn r" value="yes" id="asky"></button></form></dialog>
+<script>
+"use strict";
+const $=s=>document.querySelector(s);
+const esc=v=>String(v??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const STATUS=["Active","Planned","Staged","Offline","Decommissioning"];
+const SC={Active:"#2f7e3b",Planned:"#296fa9",Staged:"#296fa9",Offline:"#8a5a00",Decommissioning:"#8a5a00",Pending:"#296fa9",Connected:"#2f7e3b"};
+const f=(k,l,t="text",o={})=>({k,l,t,...o});
+/* Every kind of object: its fields make the list, the page, the form and the import. */
+const T={
+ region:{one:"Region",many:"Regions",fields:[f("name","Name","text",{req:1,col:1}),f("parent","Parent","ref",{ref:"region",col:1}),f("desc","Description","text",{col:1})]},
+ site:{one:"Site",many:"Sites",fields:[f("name","Name","text",{req:1,col:1}),f("status","Status","sel",{opts:STATUS,req:1,col:1}),f("region","Region","ref",{ref:"region",col:1}),f("tenant","Tenant","ref",{ref:"tenant",col:1}),f("tz","Time zone"),f("address","Physical address")]},
+ location:{one:"Location",many:"Locations",fields:[f("site","Site","ref",{ref:"site",req:1,col:1}),f("parent","Parent","ref",{ref:"location",col:1}),f("name","Name","text",{req:1,col:1}),f("status","Status","sel",{opts:STATUS,req:1,col:1}),f("desc","Description","text",{col:1})]},
+ tenant:{one:"Tenant",many:"Tenants",fields:[f("name","Name","text",{req:1,col:1}),f("desc","Description","text",{col:1})]},
+ rack:{one:"Rack",many:"Racks",tabs:["reservation"],fields:[f("location","Location","ref",{ref:"location",req:1,col:1,sec:"Rack"}),f("name","Name","text",{req:1,col:1}),f("status","Status","sel",{opts:STATUS,req:1,col:1}),f("racktype","Rack type","ref",{ref:"racktype",req:1,col:1}),f("row","Row","text",{col:1}),f("tenant","Tenant","ref",{ref:"tenant",col:1}),f("kw","Power limit (kW)","num",{sec:"Power and inventory"}),f("serial","Serial number"),f("tag","Asset tag"),f("desc","Description")]},
+ reservation:{one:"Reservation",many:"Reservations",fields:[f("rack","Rack","ref",{ref:"rack",req:1,col:1}),f("units","Units","text",{req:1,col:1,hint:"5-6"}),f("status","Status","sel",{opts:["Pending","Active"],req:1,col:1}),f("user","User","text",{req:1,col:1}),f("desc","Description","text",{req:1,col:1})]},
+ racktype:{one:"Rack type",many:"Rack types",fields:[f("make","Manufacturer","ref",{ref:"make",req:1,col:1,sec:"Rack type"}),f("name","Model","text",{req:1,col:1}),f("u","Height (U)","num",{req:1,col:1,sec:"Dimensions"}),f("w","Outer width (mm)","num",{col:1}),f("d","Outer depth (mm)","num",{col:1}),f("max","Maximum weight (kg)","num",{col:1})]},
+ device:{one:"Device",many:"Devices",tabs:[],fields:[f("name","Name","text",{req:1,col:1,sec:"Device"}),f("role","Role","ref",{ref:"role",req:1,col:1}),f("tenant","Tenant","ref",{ref:"tenant",col:1}),f("devtype","Device type","ref",{ref:"devtype",req:1,col:1,sec:"Hardware"}),f("serial","Serial number"),f("tag","Asset tag"),f("rack","Rack","ref",{ref:"rack",col:1,sec:"Location"}),f("face","Rack face","sel",{opts:["Front","Rear"]}),f("pos","Position (lowest U)","pos",{col:1}),f("status","Status","sel",{opts:STATUS,req:1,col:1,sec:"Management"}),f("ip","Management IP","text",{col:1}),f("desc","Description")]},
+ role:{one:"Device role",many:"Device roles",fields:[f("name","Name","text",{req:1,col:1}),f("color","Colour","color",{req:1,col:1})]},
+ devtype:{one:"Device type",many:"Device types",fields:[f("make","Manufacturer","ref",{ref:"make",req:1,col:1,sec:"Device type"}),f("name","Model","text",{req:1,col:1}),f("u","Height (U)","num",{req:1,col:1,sec:"Chassis"}),f("full","Full depth","sel",{opts:["Yes","No"],req:1,col:1}),f("kg","Weight (kg)","num"),f("maxw","Maximum draw (W)","num",{sec:"Power",col:1}),f("allocw","Allocated draw (W)","num",{col:1}),f("eol","End of life","date",{sec:"Life cycle",col:1})]},
+ make:{one:"Manufacturer",many:"Manufacturers",fields:[f("name","Name","text",{req:1,col:1}),f("desc","Description","text",{col:1})]},
+ cable:{one:"Cable",many:"Cables",fields:[f("name","Label","text",{req:1,col:1}),f("a","Device A","ref",{ref:"device",req:1,col:1}),f("ap","Port A","text",{req:1,col:1}),f("b","Device B","ref",{ref:"device",req:1,col:1}),f("bp","Port B","text",{req:1,col:1}),f("type","Type","sel",{opts:["Cat6A","Single-mode fibre","Multi-mode fibre","DAC"],req:1,col:1}),f("status","Status","sel",{opts:["Connected","Planned"],req:1,col:1}),f("color","Colour","color",{req:1})]},
+ panel:{one:"Power panel",many:"Power panels",fields:[f("location","Location","ref",{ref:"location",req:1,col:1}),f("name","Name","text",{req:1,col:1}),f("ups","UPS","text",{col:1}),f("gen","Generator","text",{col:1})]},
+ feed:{one:"Power feed",many:"Power feeds",fields:[f("panel","Power panel","ref",{ref:"panel",req:1,col:1}),f("rack","Rack","ref",{ref:"rack",col:1}),f("name","Name","text",{req:1,col:1}),f("status","Status","sel",{opts:STATUS,req:1,col:1}),f("type","Type","sel",{opts:["Primary","Redundant"],req:1,col:1}),f("amps","Amperage (A)","num",{col:1}),f("volts","Voltage (V)","num",{col:1})]}
+};
+const I={org:"M3 21V5l9-3v19M12 9h9v12M6 8h3M6 12h3M6 16h3M15 13h3M15 17h3",rack:"M5 2h14v20H5zM5 7h14M5 12h14M5 17h14",dev:"M3 4h18v6H3zM3 14h18v6H3zM7 7h.1M7 17h.1",con:"M7 7l10 10M5 9l4-4M15 19l4-4",pow:"M13 2L4 14h7l-1 8 9-12h-7z",eye:"M3 20V8l9-5 9 5v12M3 14h18M9 20v-6M15 20v-6",cus:"M4 7h16v13H4zM9 7V4h6v3",net:"M3 12h18M12 3c5 5 5 13 0 18M12 3c-5 5-5 13 0 18M12 3a9 9 0 100 18 9 9 0 000-18"};
+const NAV=[["Organization","org",[["Sites",["region","site","location"]],["Tenancy",["tenant"]]]],["Racks","rack",[["Racks",["rack","reservation","@elevations:Elevations"]],["Rack types",["racktype"]]]],["Devices","dev",[["Devices",["device","role"]],["Device types",["devtype","make","@catalog:Model catalogue"]]]],["Connections","con",[["Connections",["cable"]]]],["Power","pow",[["Power",["feed","panel"]]]],["Visual explorer","eye",[["Floor",["@explorer:Floor plan"]]]],["Operations","cus",[["Logging",["@changelog:Change log"]]]]];
+
+/* ---- demo data ---- */
+const CATALOG=[["Dell","PowerEdge R760",2,"Yes",28.6,1400,480,"",44],["Dell","PowerEdge R660",1,"Yes",21.5,1100,380,"",36],["HPE","ProLiant DL360 Gen11",1,"Yes",16.3,1000,350,"",30],["Cisco","Nexus 93180LC-EX",1,"Yes",7.8,650,260,"2027-10-31",33],["Cisco","Catalyst C9350-48P",1,"No",6.1,715,220,"",50],["Arista","7050SX3-48YC8",1,"Yes",9.4,500,180,"",58],["Juniper","QFX5120-48Y",1,"Yes",10.7,650,240,"",56],["Lenovo","ThinkSystem SR650 V3",2,"Yes",30,1800,520,"",40],["NetApp","AFF A250",2,"Yes",26.8,1100,420,"",12],["Supermicro","SYS-821GE-TNHR",8,"Yes",75.3,10000,6500,"",24]];
+function seed(){
+ const d={};Object.keys(T).forEach(k=>d[k]=[]);d.log=[];d.seq=1;
+ const add=(t,o)=>{o.id=d.seq++;d[t].push(o);return o.id};
+ const apac=add("region",{name:"Asia Pacific"}),sg=add("region",{name:"Singapore",parent:apac});
+ const it=add("tenant",{name:"Internal IT"}),cu=add("tenant",{name:"Customer A"});
+ const hq=add("site",{name:"HQ Data Centre",status:"Active",region:sg,tenant:it,tz:"Asia/Singapore"});
+ const l1=add("location",{name:"Main L1",site:hq,status:"Active"});
+ const hall=add("location",{name:"Data Centre Floor",site:hq,parent:l1,status:"Active"});
+ const batt=add("location",{name:"Battery Room",site:hq,parent:l1,status:"Active"});
+ const mk={};["APC","Rittal","Dell","HPE","Cisco","NetApp","Panduit","Raritan","Generic"].forEach(n=>mk[n]=add("make",{name:n}));
+ const rt=add("racktype",{make:mk.APC,name:"NetShelter SX 42U AR3300",u:42,w:600,d:1200,max:1000});add("racktype",{make:mk.Rittal,name:"TS IT 47U",u:47,w:600,d:1200,max:1500});
+ const ro={server:add("role",{name:"Server",color:"#2f6fa8"}),net:add("role",{name:"Network",color:"#16806f"}),sto:add("role",{name:"Storage",color:"#7a4fa0"}),pp:add("role",{name:"Patch panel",color:"#6b7680"}),pdu:add("role",{name:"Rack PDU",color:"#a35c00"})};
+ const dt={};[["Dell","PowerEdge R750",2,"Yes",28,1400,450,"2028-05-31"],["Dell","PowerEdge R650",1,"Yes",21,1100,350,"2028-05-31"],["HPE","ProLiant DL380 Gen11",2,"Yes",30,1600,500,""],["Cisco","Nexus 93180YC-FX",1,"Yes",9,650,250,"2027-08-31"],["Cisco","Catalyst 9300-48P",1,"No",8,715,200,""],["NetApp","AFF A400",4,"Yes",54,1800,900,""],["Panduit","Patch Panel 48-port Cat6A",1,"No",2,0,0,""],["Raritan","PX3-5190R Metered",0,"No",6,0,0,""]].forEach(r=>dt[r[1]]=add("devtype",{make:mk[r[0]],name:r[1],u:r[2],full:r[3],kg:r[4],maxw:r[5],allocw:r[6],eol:r[7]}));
+ const mix=["PowerEdge R750","PowerEdge R650","ProLiant DL380 Gen11"];
+ const pn={A:add("panel",{location:hall,name:"FPDU-1",ups:"UPS-1",gen:"GEN-1"}),B:add("panel",{location:hall,name:"FPDU-2",ups:"UPS-2",gen:"GEN-1"})};
+ "ABC".split("").forEach((row,ri)=>{for(let n=1;n<=8;n++){
+  const nm=row+String(n).padStart(2,"0"),rk=add("rack",{location:hall,name:nm,status:nm==="C08"?"Planned":"Active",racktype:rt,row,tenant:ri===2?cu:it,kw:8});
+  ["A","B"].forEach(x=>add("feed",{panel:pn[x],rack:rk,name:nm+"-"+x,status:"Active",type:x==="A"?"Primary":"Redundant",amps:32,volts:230}));
+  if(nm==="C08")continue;
+  const sw=add("device",{name:"SW-"+nm,role:ro.net,tenant:it,devtype:dt[n%2?"Nexus 93180YC-FX":"Catalyst 9300-48P"],serial:"FDO0000"+(2400+ri*10+n),rack:rk,face:"Front",pos:42,status:"Active",ip:`10.0.${ri+1}.${n}`});
+  const pp=add("device",{name:"PP-"+nm,role:ro.pp,devtype:dt["Patch Panel 48-port Cat6A"],rack:rk,face:"Front",pos:41,status:"Active"});
+  ["A","B"].forEach(x=>add("device",{name:`${nm}-PDU-${x}`,role:ro.pdu,devtype:dt["PX3-5190R Metered"],rack:rk,status:"Active"}));
+  let u=2;const count=3+(n*5+ri*3)%10;
+  if(n===8){add("device",{name:"STO-"+nm,role:ro.sto,tenant:it,devtype:dt["AFF A400"],serial:"NTAP00"+ri+n,rack:rk,face:"Front",pos:2,status:"Active"});u=7}
+  for(let s=1;s<=count;s++){const m=mix[(s+n)%3],h=m==="PowerEdge R650"?1:2;const id=add("device",{name:`SRV-${nm}-${String(s).padStart(2,"0")}`,role:ro.server,tenant:ri===2?cu:it,devtype:dt[m],serial:"SN00"+(ri+1)+String(n).padStart(2,"0")+String(s).padStart(2,"0"),rack:rk,face:"Front",pos:u,status:s===count&&n%3===0?"Planned":"Active",ip:`10.1.${ri*10+n}.${s}`});
+   add("cable",{name:`${nm}-C${s}`,a:id,ap:"eth0",b:sw,bp:"Ethernet1/"+s,type:"Cat6A",status:"Connected",color:"#2f6fa8"});u+=h}
+  add("cable",{name:nm+"-UP",a:sw,ap:"Ethernet1/48",b:pp,bp:"01",type:"Multi-mode fibre",status:"Connected",color:"#d9822b"});
+ }});
+ add("reservation",{rack:d.rack[10].id,units:"30-31",status:"Pending",user:"jtan",desc:"Backup servers, phase 2"});
+ return d;
+}
+const KEY="royce-netbox-mock-2";let db;
+try{db=JSON.parse(localStorage.getItem(KEY))}catch{}
+if(!db||!db.rack)db=seed();
+const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(db))}catch{}};
+const get=(t,id)=>db[t].find(o=>o.id===+id);
+const log=(t,o,act,ch="")=>{db.log.unshift({ts:new Date().toLocaleString("en-GB"),t,id:o.id,name:o.name||T[t].one+" "+o.id,act,ch});save()};
+const toast=(m,bad)=>{const e=document.createElement("div");e.textContent=m;if(bad)e.className="x";$("#toast").append(e);setTimeout(()=>e.remove(),3500)};
+
+const ask=(m,y)=>new Promise(ok=>{const d=$("#ask");$("#askm").textContent=m;$("#asky").textContent=y;d.returnValue="";d.onclose=()=>ok(d.returnValue==="yes");d.showModal()});
+
+/* ---- helpers ---- */
+const nm=(t,o)=>o?(o.name||(t==="reservation"?`${get("rack",o.rack)?.name??""} U${o.units}`:"#"+o.id)):"—";
+const link=(t,id)=>{const o=get(t,id);return o?`<a href="#/${t}/${o.id}">${esc(nm(t,o))}</a>`:"—"};
+const badge=s=>`<span class="badge" style="background:${SC[s]||"#5c6873"}">${esc(s)}</span>`;
+const uOf=d=>get("devtype",d.devtype)?.u??0;
+const span=d=>[+d.pos,+d.pos+uOf(d)-1];
+const inRack=id=>db.device.filter(d=>+d.rack===+id);
+const rackU=r=>get("racktype",r.racktype)?.u??42;
+const parseUnits=s=>{const m=/^(\d+)(?:\s*-\s*(\d+))?$/.exec(String(s).trim());return m?[+m[1],+(m[2]||m[1])]:null};
+function usage(r){const t=rackU(r),set=new Set;let w=0;inRack(r.id).forEach(d=>{w+=+get("devtype",d.devtype)?.allocw||0;if(d.pos&&uOf(d)){const[a,b]=span(d);for(let i=a;i<=b;i++)set.add(i)}});return{space:Math.round(set.size/t*100),power:r.kw?Math.round(w/(r.kw*10)):null,w}}
+const bar=p=>p===null?"—":`<div class="bar ${p>=95?"c":p>=75?"w":""}"><i style="width:${Math.min(p,100)}%"></i><span>${p} %</span></div>`;
+/* a device on the front of a full-depth type also takes the rear */
+function clash(rack,face,pos,dt,self){const r=get("rack",rack),ty=get("devtype",dt);if(!r||!ty||!ty.u||!pos)return null;const a=+pos,b=a+ty.u-1;if(a<1||b>rackU(r))return`Outside the rack (U1–U${rackU(r)})`;
+ const o=inRack(rack).find(d=>{if(d.id===self||!d.pos||!uOf(d))return false;const[x,y]=span(d);const both=ty.full==="Yes"||get("devtype",d.devtype)?.full==="Yes";return x<=b&&y>=a&&(both||(d.face||"Front")===(face||"Front"))});return o?`U${a}${b>a?"–U"+b:""} is taken by ${o.name}`:null}
+const val=(fd,o)=>{const v=o[fd.k];if(fd.t==="ref")return link(fd.ref,v);if(v===undefined||v===null||v==="")return"—";if(fd.k==="status")return badge(v);if(fd.t==="color")return`<span class="badge" style="background:${esc(v)}">${esc(v)}</span>`;if(fd.t==="pos")return"U"+esc(v);return esc(v)};
+const refsTo=t=>Object.entries(T).flatMap(([k,d])=>d.fields.filter(x=>x.ref===t).map(x=>[k,x.k,k===t]));
+const page=(crumb,title,btns,body,tabs="")=>`<div class="crumb">${crumb||"&nbsp;"}</div><div class="head"><h1>${title}</h1><div class="btns">${btns||""}</div></div>${tabs?`<div class="tabs">${tabs}</div>`:""}${body}`;
+const listLink=t=>`<a href="#/${t}">${T[t].many}</a>`;
+
+/* ---- pages ---- */
+function home(){
+ const row=(t)=>`<a class="row" href="#/${t}"><span>${T[t].many}</span><b>${db[t].length}</b></a>`;
+ const card=(h,rows,c="")=>`<section class="card ${c}"><h2>${h}</h2>${rows}</section>`;
+ const a4=db.rack.find(r=>r.name==="B03");
+ return page("","Home","",`<div class="dash">${card("Bookmarks",(a4?`<a class="row" href="#/rack/${a4.id}">Rack B03</a>`:"")+`<a class="row" href="#/explorer">Floor plan</a><a class="row" href="#/catalog">Model catalogue</a>`,"or")}${card("Organization",row("site")+row("location")+row("tenant"))}${card("DCIM",row("rack")+row("racktype")+row("device")+row("devtype")+row("cable"))}${card("Power",row("panel")+row("feed"))}${card("Change log",db.log.slice(0,6).map(l=>`<div class="row"><span>${esc(l.act)} ${esc(T[l.t].one.toLowerCase())} ${esc(l.name)}</span></div>`).join("")||'<div class="empty">No changes yet</div>')}</div>`);
+}
+const PER=25;
+function list(t,q){
+ const d=T[t],flt=q.get("f"),s=(q.get("q")||"").toLowerCase(),pg=+q.get("p")||1;let rows=db[t];let chip="";
+ if(flt){const[k,v]=flt.split(":"),fd=d.fields.find(x=>x.k===k);rows=rows.filter(o=>String(o[k])===v);if(fd)chip=`<span class="chip">${esc(fd.l)}: ${esc(nm(fd.ref,get(fd.ref,v)))} <a href="#/${t}" aria-label="Clear filter">×</a></span>`}
+ const cols=d.fields.filter(x=>x.col),plain=(fd,o)=>fd.t==="ref"?nm(fd.ref,get(fd.ref,o[fd.k])):String(o[fd.k]??"");
+ if(s)rows=rows.filter(o=>d.fields.some(fd=>plain(fd,o).toLowerCase().includes(s)));
+ const first=cols.find(x=>x.k==="name");const order=first?[first,...cols.filter(x=>x!==first)]:cols;
+ const extra=t==="rack"?["Devices","Space","Power"]:t==="devtype"?["Devices"]:t==="racktype"?["Racks"]:t==="make"?["Device types"]:[];
+ const ex=o=>{if(t==="rack"){const u=usage(o);return`<td><a href="#/device?f=rack:${o.id}">${inRack(o.id).length}</a></td><td>${bar(u.space)}</td><td>${bar(u.power)}</td>`}const[c,k]=t==="devtype"?["device","devtype"]:t==="racktype"?["rack","racktype"]:["devtype","make"];return extra.length?`<td><a href="#/${c}?f=${k}:${o.id}">${db[c].filter(x=>x[k]===o.id).length}</a></td>`:""};
+ const total=rows.length,shown=rows.slice((pg-1)*PER,pg*PER),url=p=>`#/${t}?${new URLSearchParams({...(flt&&{f:flt}),...(s&&{q:s}),p})}`;
+ return page("",d.many,`<a class="btn" href="#/${t}/add">+ Add</a><a class="btn b" href="#/${t}/import">Import</a><button class="btn w" data-export="${t}">Export</button>`,
+ `<div class="tools"><form data-quick="${t}" data-f="${esc(flt||"")}"><input name="q" type="search" value="${esc(s)}" placeholder="Quick search" aria-label="Quick search"></form>${chip}</div>
+ <div class="card list"><table><thead><tr><th><input type="checkbox" data-all aria-label="Select all"></th>${order.map(c=>`<th>${c.l}</th>`).join("")}${extra.map(x=>`<th>${x}</th>`).join("")}<th></th></tr></thead><tbody>${shown.map(o=>`<tr><td><input type="checkbox" data-row="${o.id}" aria-label="Select ${esc(nm(t,o))}"></td>${order.map((c,i)=>`<td>${c.k==="name"||(!first&&i===0)?`<a href="#/${t}/${o.id}">${esc(nm(t,o))}</a>`:val(c,o)}</td>`).join("")}${ex(o)}<td><a class="btn o s" href="#/${t}/${o.id}/edit">Edit</a></td></tr>`).join("")||`<tr><td class="empty" colspan="20">No ${d.many.toLowerCase()} found</td></tr>`}</tbody></table></div>
+ <div class="tools"><span>${total?`Showing ${(pg-1)*PER+1}–${Math.min(pg*PER,total)} of ${total}`:""}</span>${pg>1?`<a class="btn w s" href="${url(pg-1)}">Previous</a>`:""}${pg*PER<total?`<a class="btn w s" href="${url(pg+1)}">Next</a>`:""}<span style="flex:1"></span><button class="btn r" data-delsel="${t}" disabled>Delete selected</button></div>`);
+}
+const H=13.5,W=214;
+function elevation(r,face,mini){
+ const U=rackU(r),h=mini?9:H,w=mini?104:W,x0=mini?0:26;const rs=db.reservation.filter(v=>v.rack===r.id).map(v=>[parseUnits(v.units),v]).filter(v=>v[0]);
+ let g="";const taken=new Set,parts=[];
+ inRack(r.id).forEach(d=>{const u=uOf(d);if(!u||!d.pos)return;const ty=get("devtype",d.devtype),same=(d.face||"Front")===face;if(!same&&ty.full!=="Yes")return;const[a,b]=span(d);for(let i=a;i<=b;i++)taken.add(i);
+  const y=(U-b)*h,hh=u*h,ro=get("role",d.role);const pic=mini?"":Array.from({length:12},(_,i)=>`<rect x="${x0+w-6-(i+1)*5}" y="${y+3}" width="3.4" height="${hh-6}" fill="#fff" opacity=".16"/>`).join("");
+  parts.push(`<a href="#/device/${d.id}"><title>${esc(d.name)}\nRole: ${esc(ro?.name)}\nStatus: ${esc(d.status)}\nType: ${esc(ty.name)} (${u}U)</title><rect class="dev" x="${x0+.5}" y="${y+.5}" width="${w-1}" height="${hh-1}" fill="${esc(ro?.color||"#5c6873")}" ${d.status==="Planned"?'fill-opacity=".45" stroke="#1f2a37" stroke-dasharray="4 3"':'stroke="#15202b"'}/>${pic}${mini?"":`<text x="${x0+w/2}" y="${y+hh/2+4}" text-anchor="middle" font-size="11" font-weight="600" fill="#fff" stroke="#1f2a37" stroke-width="2.4" paint-order="stroke">${esc(d.name)}</text>`}</a>`)});
+ for(let i=1;i<=U;i++){const y=(U-i)*h;if(!mini)g+=`<text x="20" y="${y+10.5}" text-anchor="end" font-size="10" fill="#667382">${i}</text>`;if(taken.has(i))continue;const rv=rs.find(v=>i>=v[0][0]&&i<=v[0][1]);
+  g+=mini?`<rect x="${x0}" y="${y}" width="${w}" height="${h}" fill="#fff" stroke="#e8ecf0"/>`:rv?`<a href="#/reservation/${rv[1].id}"><title>Reserved: ${esc(rv[1].desc)}</title><rect class="free" x="${x0}" y="${y}" width="${w}" height="${h}" fill="#cfe0f2" stroke="#9bb8d6"/></a>`:`<a href="#/device/add?rack=${r.id}&face=${face}&pos=${i}"><title>U${i}: add device</title><rect class="free" x="${x0}" y="${y}" width="${w}" height="${h}" fill="#fff" stroke="#dfe4e9"/></a>`}
+ return`<svg width="${x0+w+2}" height="${U*h+2}" viewBox="0 -1 ${x0+w+2} ${U*h+2}" role="group" aria-label="${esc(r.name)} ${face.toLowerCase()}">${g}${parts.join("")}<rect x="${x0}" y="0" width="${w}" height="${U*h}" fill="none" stroke="#15202b" stroke-width="2"/></svg>`}
+const both=r=>`<section class="card"><h2>Elevations</h2><div class="pad elev">${["Front","Rear"].map(x=>`<figure><figcaption>${x}</figcaption>${elevation(r,x)}</figure>`).join("")}</div></section>`;
+function crumbs(t,o){if(t==="rack"){const l=get("location",o.location);return[listLink(t),link("site",l?.site),link("location",o.location)].join(" / ")}if(t==="device"){const r=get("rack",o.rack);return[listLink(t),r?link("location",r.location):"",r?link("rack",r.id):""].filter(Boolean).join(" / ")}return listLink(t)}
+function chain(d){const r=get("rack",d.rack);if(!r)return"";
+ return`<div class="cols">${["A","B"].map((x,i)=>{const pdu=db.device.find(p=>p.rack===r.id&&p.name===`${r.name}-PDU-${x}`),fe=db.feed.find(z=>z.rack===r.id&&z.name.endsWith("-"+x)),pa=fe&&get("panel",fe.panel);if(!fe)return"";
+ const node=(c,h,s)=>`<div class="node" style="background:${c}">${h}<br>${s}</div>`,cb=(c,l)=>`<div class="cable" style="background:${c}"><span>${esc(l)}</span></div>`;
+ return`<section class="card"><h2>Feed ${x}</h2><div class="trace">${node("#2f6fa8",link("device",d.id),esc(get("devtype",d.devtype)?.name))}<div class="port">PSU ${i+1}</div>${cb("#1f2a37","Power cable")}<div class="port">Outlet</div>${node("#a35c00",pdu?link("device",pdu.id):"Rack PDU","Rack "+link("rack",r.id))}${cb("#a35c00",`${fe.amps||"—"} A, ${fe.volts||"—"} V`)}${node("#5c6873",link("feed",fe.id),"Power feed")}${cb("#5c6873","")}${node("#3d4853",link("panel",pa?.id),[pa?.ups,pa?.gen].filter(Boolean).map(esc).join(" ← "))}</div></section>`}).join("")}</div>`}
+function detail(t,id,tab){
+ const o=get(t,id),d=T[t];if(!o)return missing();
+ const secs=[];d.fields.forEach(x=>{if(x.sec||!secs.length)secs.push([x.sec||d.one,[]]);secs.at(-1)[1].push(x)});
+ const kv=secs.map(([h,fs])=>`<section class="card"><h2>${h}</h2><table class="kv">${fs.map(x=>`<tr><th>${x.l}</th><td>${val(x,o)}</td></tr>`).join("")}${t==="rack"&&h==="Power and inventory"?(()=>{const u=usage(o);return`<tr><th>Space utilization</th><td>${bar(u.space)}</td></tr><tr><th>Power utilization</th><td>${bar(u.power)}</td></tr>`})():""}</table></section>`).join("");
+ const rel=refsTo(t).map(([k,key,self])=>[k,key,db[k].filter(x=>+x[key]===o.id).length,self]);
+ const relCard=rel.length?`<section class="card"><h2>Related objects</h2><table>${rel.map(([k,key,n])=>`<tr><td>${n?`<a href="#/${k}?f=${key}:${o.id}">${T[k].many}</a>`:T[k].many}</td><td style="text-align:right"><span class="n t">${n}</span></td></tr>`).join("")}</table></section>`:"";
+ const logs=db.log.filter(l=>l.t===t&&l.id===o.id);const base=`#/${t}/${o.id}`;const tb=(k,l,n)=>`<a href="${base}${k?"/"+k:""}" class="${(tab||"")===k?"on":""}" ${(tab||"")===k?'aria-current="page"':""}>${l}${n===undefined?"":`<span class="n">${n}</span>`}</a>`;
+ let tabs=tb("",d.one),body="",btn="";
+ const cabs=t==="device"?db.cable.filter(c=>c.a===o.id||c.b===o.id):[],zero=t==="rack"?inRack(o.id).filter(x=>!x.pos):[],rsv=t==="rack"?db.reservation.filter(x=>x.rack===o.id):[];
+ if(t==="rack"){tabs+=tb("nonracked","Non-racked devices",zero.length)+tb("reservations","Reservations",rsv.length);btn=`<a class="btn" href="#/device/add?rack=${o.id}">+ Add device</a><a class="btn" href="#/reservation/add?rack=${o.id}">+ Add reservation</a>`}
+ if(t==="device")tabs+=tb("cables","Interfaces",cabs.length)+(o.rack?tb("power","Power trace"):"");
+ tabs+=tb("changelog","Change log",logs.length);
+ if(tab==="changelog")body=logTable(logs);
+ else if(tab==="nonracked")body=mini("device",zero,["name","devtype","status"]);
+ else if(tab==="reservations")body=mini("reservation",rsv,["units","status","user","desc"]);
+ else if(tab==="cables")body=`<div class="card list"><table><thead><tr><th>Interface</th><th>Cable</th><th>Connected to</th><th>Port</th><th>Type</th><th>Status</th></tr></thead><tbody>${cabs.map(c=>{const A=c.a===o.id;return`<tr><td>${esc(A?c.ap:c.bp)}</td><td><i style="display:inline-block;width:20px;height:5px;background:${esc(c.color)};margin-right:8px;vertical-align:middle"></i>${link("cable",c.id)}</td><td>${link("device",A?c.b:c.a)}</td><td>${esc(A?c.bp:c.ap)}</td><td>${esc(c.type)}</td><td>${badge(c.status)}</td></tr>`}).join("")||'<tr><td class="empty" colspan="6">Nothing connected</td></tr>'}</tbody></table></div><a class="btn" href="#/cable/add?a=${o.id}">+ Connect cable</a>`;
+ else if(tab==="power")body=chain(o);
+ else{let right=relCard;if(t==="rack")right=both(o);if(t==="device"&&get("rack",o.rack))right=both(get("rack",o.rack))+relCard;body=`<div class="cols"><div>${kv}${t==="rack"?relCard:""}</div><div>${right}</div></div>`}
+ return page(crumbs(t,o),`${d.one} ${esc(nm(t,o))}`,`${btn}<button class="btn g" data-clone="${t}:${o.id}">Clone</button><a class="btn o" href="${base}/edit">Edit</a><button class="btn r" data-del="${t}:${o.id}">Delete</button>`,body,tabs)}
+const mini=(t,rows,ks)=>`<div class="card list"><table><thead><tr>${ks.map(k=>`<th>${T[t].fields.find(x=>x.k===k).l}</th>`).join("")}<th></th></tr></thead><tbody>${rows.map(o=>`<tr>${ks.map(k=>`<td>${k==="name"?link(t,o.id):val(T[t].fields.find(x=>x.k===k),o)}</td>`).join("")}<td><a class="btn o s" href="#/${t}/${o.id}/edit">Edit</a></td></tr>`).join("")||`<tr><td class="empty" colspan="9">None</td></tr>`}</tbody></table></div>`;
+const logTable=ls=>`<div class="card list"><table><thead><tr><th>Time</th><th>User</th><th>Action</th><th>Type</th><th>Object</th><th>Change</th></tr></thead><tbody>${ls.map(l=>`<tr><td>${esc(l.ts)}</td><td>you</td><td>${esc(l.act)}</td><td>${T[l.t].one}</td><td>${get(l.t,l.id)?link(l.t,l.id):esc(l.name)}</td><td>${esc(l.ch)}</td></tr>`).join("")||'<tr><td class="empty" colspan="6">No changes yet</td></tr>'}</tbody></table></div>`;
+const missing=()=>page("","Not found","",'<div class="card empty">This object no longer exists</div>');
+
+/* ---- form ---- */
+let F=null;
+function form(t,id,q){
+ const d=T[t],o=id?get(t,id):null;if(id&&!o)return missing();
+ const v=o?{...o}:{};if(!o){d.fields.forEach(x=>{if(q.get(x.k))v[x.k]=x.t==="ref"||x.t==="pos"?+q.get(x.k):q.get(x.k);else if(x.k==="status")v[x.k]=x.opts[0];else if(x.t==="color")v[x.k]="#2f6fa8"})}
+ F={t,id:o?.id,v,err:{}};return drawForm()}
+function drawForm(){const{t,id,v,err}=F,d=T[t];const secs=[];d.fields.forEach(x=>{if(x.sec||!secs.length)secs.push([x.sec||d.one,[]]);secs.at(-1)[1].push(x)});
+ const input=x=>{const a=`id="f-${x.k}" name="${x.k}" class="${err[x.k]?"bad":""}" ${err[x.k]?`aria-invalid="true" aria-describedby="e-${x.k}"`:""}`,cur=v[x.k]??"";
+  const opt=(l)=>`<select ${a}><option value="">—</option>${l.map(([k,n,dis])=>`<option value="${esc(k)}" ${String(cur)===String(k)?"selected":""} ${dis?"disabled":""}>${esc(n)}</option>`).join("")}</select>`;
+  if(x.t==="sel")return opt(x.opts.map(y=>[y,y]));
+  if(x.t==="ref")return opt(db[x.ref].filter(y=>!(x.ref===t&&y.id===id)).map(y=>[y.id,x.ref==="devtype"||x.ref==="racktype"?`${nm("make",get("make",y.make))} ${y.name}`:nm(x.ref,y)]).sort((p,q)=>p[1].localeCompare(q[1])));
+  if(x.t==="pos"){const r=get("rack",v.rack);if(!r)return`<select ${a} disabled><option>Pick a rack first</option></select>`;const l=[];for(let i=rackU(r);i>=1;i--){const c=clash(r.id,v.face,i,v.devtype,id);l.push([i,`U${i}${c?" – "+c:""}`,!!c])}return opt(l)}
+  if(x.t==="color")return`<input ${a} type="color" value="${esc(cur)}" style="width:70px;padding:2px;height:34px">`;
+  return`<input ${a} type="${x.t==="num"?"number":x.t==="date"?"date":"text"}" ${x.t==="num"?'min="0" step="any"':""} value="${esc(cur)}" placeholder="${esc(x.hint||"")}">`};
+ return page(listLink(t),id?`Edit ${d.one.toLowerCase()} ${esc(nm(t,get(t,id)))}`:`Add a new ${d.one.toLowerCase()}`,"",`<form data-form style="max-width:820px" novalidate>${secs.map(([h,fs])=>`<section class="card"><h2>${h}</h2><div class="pad">${fs.map(x=>`<div class="frow"><label for="f-${x.k}">${x.l}${x.req?" <b>*</b>":""}</label><div>${input(x)}${err[x.k]?`<div class="err" id="e-${x.k}">${esc(err[x.k])}</div>`:""}</div></div>`).join("")}</div></section>`).join("")}<div class="btns" style="display:flex;gap:8px;justify-content:flex-end">${id?`<button class="btn" value="save">Save</button>`:`<button class="btn" value="save">Create</button><button class="btn b" value="more">Create &amp; add another</button>`}<a class="btn w" href="#/${t}${id?"/"+id:""}">Cancel</a></div></form>`)}
+function check(t,v,id){const e={};T[t].fields.forEach(x=>{if(x.req&&(v[x.k]===undefined||v[x.k]===""))e[x.k]="Required";if(x.t==="num"&&v[x.k]!==""&&v[x.k]!==undefined&&!(+v[x.k]>=0))e[x.k]="Enter a number"});
+ if(!e.name&&v.name&&db[t].some(o=>o.id!==id&&String(o.name).toLowerCase()===String(v.name).toLowerCase()))e.name="This name is already used";
+ if(t==="device"&&v.rack&&v.pos){const c=clash(v.rack,v.face,v.pos,v.devtype,id);if(c)e.pos=c}
+ if(t==="reservation"&&!e.units){const p=parseUnits(v.units),r=get("rack",v.rack);if(!p||p[0]>p[1]||p[0]<1||(r&&p[1]>rackU(r)))e.units=`Enter units such as 5-6${r?`, up to ${rackU(r)}`:""}`}
+ return e}
+const clean=(t,v)=>{const o={};T[t].fields.forEach(x=>{let y=v[x.k];if(typeof y==="string")y=y.trim();if(y===""||y===undefined)return;o[x.k]=x.t==="ref"||x.t==="num"||x.t==="pos"?+y:y});if(t==="device"&&!o.rack){delete o.pos;delete o.face}if(t==="device"&&o.pos&&!o.face)o.face="Front";return o};
+function store(t,v,id){const o=clean(t,v);if(id){const old=get(t,id),ch=T[t].fields.filter(x=>String(old[x.k]??"")!==String(o[x.k]??"")).map(x=>{const s=(z)=>x.t==="ref"?nm(x.ref,get(x.ref,z[x.k])):z[x.k]??"—";return`${x.l}: ${s(old)} → ${s(o)}`}).join("; ");T[t].fields.forEach(x=>delete old[x.k]);Object.assign(old,o);if(ch)log(t,old,"Updated",ch);return old}o.id=db.seq++;db[t].push(o);log(t,o,"Created");return o}
+function remove(t,id){const o=get(t,id),used=refsTo(t).map(([k,key])=>[k,db[k].filter(x=>+x[key]===o.id).length]).filter(x=>x[1]);if(used.length){toast(`${nm(t,o)} is used by ${used.map(([k,n])=>`${n} ${T[k].many.toLowerCase()}`).join(", ")}`,1);return false}log(t,o,"Deleted");db[t]=db[t].filter(x=>x!==o);save();return true}
+
+/* ---- import, catalogue, elevations, floor ---- */
+const csvCols=t=>T[t].fields.map(x=>x.k);
+const line=a=>a.map(x=>/[",\n]/.test(x)?`"${String(x).replace(/"/g,'""')}"`:x).join(",");
+const csvRow=(t,o)=>line(T[t].fields.map(x=>x.t==="ref"?(o[x.k]?nm(x.ref,get(x.ref,o[x.k])):""):String(o[x.k]??"")));
+const splitCsv=l=>{const r=[];let c="",q=false;for(let i=0;i<l.length;i++){const z=l[i];if(q){if(z==='"'){if(l[i+1]==='"'){c+='"';i++}else q=false}else c+=z}else if(z==='"')q=true;else if(z===","||z==="\t"){r.push(c);c=""}else c+=z}r.push(c);return r.map(x=>x.trim())};
+function importPage(t){const d=T[t];const ex=db[t][0];return page(listLink(t),`Import ${d.many.toLowerCase()}`,"",`<div class="cols"><section class="card"><h2>CSV data</h2><div class="pad"><form data-import="${t}"><textarea name="csv" rows="11" aria-label="CSV data" spellcheck="false" style="font-family:Consolas,monospace">${esc(csvCols(t).join(","))}\n</textarea><div id="imperr"></div><p><button class="btn">Import</button> <a class="btn w" href="#/${t}">Cancel</a></p></form></div></section><div><section class="card"><h2>Columns</h2><table><thead><tr><th>Column</th><th>Field</th><th>Required</th><th>Values</th></tr></thead><tbody>${d.fields.map(x=>`<tr><td><code>${x.k}</code></td><td>${x.l}</td><td>${x.req?"Yes":""}</td><td>${x.t==="ref"?"Name of a "+T[x.ref].one.toLowerCase():x.opts?x.opts.join(", "):x.t==="num"||x.t==="pos"?"Number":""}</td></tr>`).join("")}</tbody></table></section>${ex?`<section class="card"><h2>Example</h2><pre>${esc(csvCols(t).join(","))}\n${esc(csvRow(t,ex))}</pre></section>`:""}</div></div>`)}
+function runImport(t,text){const L=text.split(/\r?\n/).filter(x=>x.trim());if(L.length<2)return["Paste at least one row under the header"];const h=splitCsv(L[0]),bad=h.filter(x=>!csvCols(t).includes(x));if(bad.length)return["Unknown column: "+bad.join(", ")];const back=JSON.stringify(db),errs=[];let n=0;
+ L.slice(1).forEach((l,i)=>{const c=splitCsv(l),v={},e={};h.forEach((k,j)=>{const x=T[t].fields.find(y=>y.k===k),s=c[j]??"";if(!s)return;if(x.t==="ref"){const r=db[x.ref].find(y=>nm(x.ref,y).toLowerCase()===s.toLowerCase());if(r)v[k]=r.id;else e[k]=`no ${T[x.ref].one.toLowerCase()} named "${s}"`}else if(x.opts){const m=x.opts.find(y=>y.toLowerCase()===s.toLowerCase());if(m)v[k]=m;else e[k]=`"${s}" is not a value of ${x.l}`}else v[k]=s});
+ const all={...check(t,v),...e};if(Object.keys(all).length)Object.entries(all).forEach(([k,m])=>errs.push(`Row ${i+1}, ${k}: ${m}`));else{store(t,v);n++}});
+ if(errs.length){db=JSON.parse(back);save();return errs}toast(`${n} ${n===1?T[t].one.toLowerCase():T[t].many.toLowerCase()} imported`);location.hash="#/"+t;return[]}
+function catalog(q){const s=(q.get("q")||"").toLowerCase(),rows=CATALOG.map((c,i)=>[c,i]).filter(([c])=>(c[0]+" "+c[1]).toLowerCase().includes(s));return page(listLink("devtype"),"Model catalogue","",`<div class="tools"><form data-quick="catalog"><input name="q" type="search" value="${esc(s)}" placeholder="Search models" aria-label="Search models"></form></div><div class="card list"><table><thead><tr><th>Manufacturer</th><th>Model</th><th>Height</th><th>Weight</th><th>Allocated draw</th><th>Interfaces</th><th>End of life</th><th></th></tr></thead><tbody>${rows.map(([c,i])=>{const has=db.devtype.find(x=>x.name===c[1]);return`<tr><td>${c[0]}</td><td>${has?link("devtype",has.id):c[1]}</td><td>${c[2]}U</td><td>${c[4]} kg</td><td>${c[6]} W</td><td>${c[8]}</td><td>${c[7]||"—"}</td><td>${has?badge("Imported"):`<button class="btn s" data-cat="${i}">Import</button>`}</td></tr>`}).join("")||'<tr><td class="empty" colspan="8">No models found</td></tr>'}</tbody></table></div>`)}
+function elevations(q){const row=q.get("row")||"A",rows=[...new Set(db.rack.map(r=>r.row).filter(Boolean))].sort(),face=q.get("face")||"Front";return page(listLink("rack"),"Rack elevations","",`<div class="card"><div class="pad elev">${db.rack.filter(r=>r.row===row).map(r=>`<figure><figcaption>${link("rack",r.id)}</figcaption>${elevation(r,face,true)}</figure>`).join("")}</div></div>`,rows.map(x=>`<a class="${x===row?"on":""}" href="#/elevations?row=${encodeURIComponent(x)}&face=${face}">Row ${esc(x)}</a>`).join("")+`<a style="margin-left:auto" href="#/elevations?row=${encodeURIComponent(row)}&face=${face==="Front"?"Rear":"Front"}">Show ${face==="Front"?"rear":"front"}</a>`)}
+function explorer(q){const by=q.get("by")||"space",v3=q.get("v")!=="2d";const rows=[...new Set(db.rack.map(r=>r.row||"—"))].sort();const col=p=>p===null?"#5c6873":p>=85?"#d64545":p>=60?"#e08a1e":p>=30?"#7aa53a":"#2f9e6b",dk=(c,k)=>"#"+[1,3,5].map(i=>Math.round(parseInt(c.slice(i,i+2),16)*k).toString(16).padStart(2,"0")).join("");
+ let g="",maxN=1;const P=(x,y,z)=>v3?[480+(x-y)*.87,120+(x+y)*.5-z]:[60+x,40+y];const pts=a=>a.map(p=>p.join(",")).join(" ");const items=[];
+ rows.forEach((rw,ri)=>{const rk=db.rack.filter(r=>(r.row||"—")===rw).sort((a,b)=>a.name.localeCompare(b.name));maxN=Math.max(maxN,rk.length);rk.forEach((r,i)=>items.push([r,i*46,40+ri*130]))});
+ const FW=maxN*46+40,FD=rows.length*130+20;g+=`<polygon points="${pts([P(-30,0,0),P(FW-10,0,0),P(FW-10,FD,0),P(-30,FD,0)])}" fill="#1d2733" stroke="#4a5866" stroke-dasharray="5 4"/>`;
+ rows.forEach((rw,ri)=>{if(ri<rows.length-1){const y=40+ri*130+72,c=ri%2?"#2b4f7a":"#6a3038";g+=`<polygon points="${pts([P(0,y,0),P(maxN*46-4,y,0),P(maxN*46-4,y+48,0),P(0,y+48,0)])}" fill="${c}"/>`}});
+ items.sort((a,b)=>(a[1]+a[2])-(b[1]+b[2])).forEach(([r,x,y])=>{const u=usage(r),p=u[by],c=col(p),w=42,d=62,z=v3?rackU(r)*2.1:0;const A=P(x,y,z),B=P(x+w,y,z),C=P(x+w,y+d,z),D=P(x,y+d,z);g+=`<a href="#/rack/${r.id}"><title>${esc(r.name)}\nSpace ${u.space} %\nPower ${u.power??"—"} %</title>${v3?`<polygon points="${pts([D,C,P(x+w,y+d,0),P(x,y+d,0)])}" fill="${dk(c,.62)}" stroke="#10151c"/><polygon points="${pts([B,C,P(x+w,y+d,0),P(x+w,y,0)])}" fill="${dk(c,.8)}" stroke="#10151c"/>`:""}<polygon points="${pts([A,B,C,D])}" fill="${c}" stroke="#10151c"/><text x="${(A[0]+C[0])/2}" y="${(A[1]+C[1])/2+4}" text-anchor="middle" font-size="11" font-weight="600" fill="#fff" stroke="#10151c" stroke-width="2.4" paint-order="stroke">${esc(r.name)}</text></a>`});
+ const h=v3?160+(FW+FD)*.5:FD+60;const avg=Math.round(db.rack.reduce((s,r)=>s+(usage(r)[by]||0),0)/Math.max(1,db.rack.length));
+ return page("","Floor plan","",`<div class="ve"><div class="bar2"><label>Colour by <select data-ex="by"><option value="space" ${by==="space"?"selected":""}>Space utilization</option><option value="power" ${by==="power"?"selected":""}>Power utilization</option></select></label><label>View <select data-ex="v"><option value="3d" ${v3?"selected":""}>3D</option><option value="2d" ${v3?"":"selected"}>2D</option></select></label></div><svg viewBox="0 0 960 ${Math.ceil(h)}" role="group" aria-label="Floor plan">${g}</svg><div class="foot"><span><b style="color:#4fc08d">■</b> 0–29 %</span><span><b style="color:#9cc95a">■</b> 30–59 %</span><span><b style="color:#f0a040">■</b> 60–84 %</span><span><b style="color:#f07070">■</b> 85–100 %</span><span style="margin-left:auto">${db.rack.length} racks</span><span>${avg} % average</span></div></div>`)}
+function search(q){const s=(q.get("q")||"").toLowerCase();const hit=s?Object.keys(T).flatMap(t=>db[t].filter(o=>[o.name,o.serial,o.tag,o.ip,o.desc].some(x=>String(x??"").toLowerCase().includes(s))).map(o=>[t,o])):[];return page("",`Search: ${esc(q.get("q")||"")}`,"",`<div class="card list"><table><thead><tr><th>Type</th><th>Object</th><th>Status</th></tr></thead><tbody>${hit.slice(0,100).map(([t,o])=>`<tr><td>${T[t].one}</td><td>${link(t,o.id)}</td><td>${o.status?badge(o.status):"—"}</td></tr>`).join("")||'<tr><td class="empty" colspan="3">No results</td></tr>'}</tbody></table></div>`)}
+
+/* ---- menu and routing ---- */
+let openG=null;
+function drawNav(cur){NAV.forEach((g,i)=>{if(g[2].some(s=>s[1].some(x=>x.replace(/^@|:.*/g,"")===cur)))openG=openG??i});
+ $("#nav").innerHTML=`<a class="brand" href="#/">RoyceDC<small>DCIM</small></a>`+NAV.map(([l,ic,ss],i)=>`<div class="grp ${openG===i?"open":""}"><button data-g="${i}" aria-expanded="${openG===i}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="${I[ic]}"/></svg>${l}<svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" aria-hidden="true"><path d="M5 9l7 7 7-7"/></svg></button><div class="sub">${ss.map(([h,xs])=>`<h4>${h}</h4>${xs.map(x=>{if(x[0]==="@"){const[k,n]=x.slice(1).split(":");return`<div class="it ${k===cur?"on":""}"><a href="#/${k}">${n}</a></div>`}return`<div class="it ${x===cur?"on":""}"><a href="#/${x}">${T[x].many}</a><a class="mini" href="#/${x}/add" title="Add" aria-label="Add ${T[x].one.toLowerCase()}">+</a><a class="mini" href="#/${x}/import" title="Import" aria-label="Import ${T[x].many.toLowerCase()}">↑</a></div>`}).join("")}`).join("")}</div></div>`).join("")}
+let curT;
+function route(){const[path,qs]=location.hash.replace(/^#\/?/,"").split("?"),[t,a,b]=path.split("/"),q=new URLSearchParams(qs||"");F=null;let h;
+ if(!t)h=home();else if(t==="search")h=search(q);else if(t==="catalog")h=catalog(q);else if(t==="elevations")h=elevations(q);else if(t==="explorer")h=explorer(q);else if(t==="changelog")h=page("","Change log","",logTable(db.log));
+ else if(!Object.hasOwn(T,t))h=missing();else if(!a)h=list(t,q);else if(a==="add")h=form(t,null,q);else if(a==="import")h=importPage(t);else if(b==="edit")h=form(t,a,q);else h=detail(t,a,b);
+ if(t!==curT){const i=NAV.findIndex(g=>g[2].some(s=>s[1].some(x=>x.replace(/^@|:.*/g,"")===t)));if(i>=0)openG=i;curT=t}
+ drawNav(t);$("#view").innerHTML=h;$("#nav").classList.remove("show");window.scrollTo(0,0);document.title=($("h1")?.textContent||"Home")+" – RoyceDC mock-up"}
+addEventListener("hashchange",route);
+document.addEventListener("click",async e=>{const b=e.target.closest("button,input[type=checkbox]");if(!b)return;const D=b.dataset;
+ if(D.g!==undefined){openG=openG===+D.g?-1:+D.g;drawNav(curT);$(`[data-g="${D.g}"]`).focus()}
+ else if(b.id==="menu")$("#nav").classList.toggle("show");
+ else if(b.id==="reset"){if(await ask("Put the demo data back? Your changes in this mock-up are lost.","Reset")){db=seed();save();route();toast("Demo data restored")}}
+ else if(D.del){const[t,id]=D.del.split(":");if(await ask(`Delete ${nm(t,get(t,id))}?`,"Delete")&&remove(t,+id)){toast("Deleted");location.hash="#/"+t}}
+ else if(D.clone){const[t,id]=D.clone.split(":"),o=get(t,id),p=new URLSearchParams;T[t].fields.forEach(x=>{if(!["name","serial","tag","pos","ip"].includes(x.k)&&o[x.k]!==undefined)p.set(x.k,o[x.k])});location.hash=`#/${t}/add?${p}`}
+ else if(D.cat){const c=CATALOG[+D.cat];let m=db.make.find(x=>x.name===c[0]);if(!m)m=store("make",{name:c[0]});store("devtype",{make:m.id,name:c[1],u:c[2],full:c[3],kg:c[4],maxw:c[5],allocw:c[6],eol:c[7]});toast(`${c[1]} imported`);route()}
+ else if(D.export){const t=D.export,u=URL.createObjectURL(new Blob([[csvCols(t).join(","),...db[t].map(o=>csvRow(t,o))].join("\n")],{type:"text/csv"}));const a=document.createElement("a");a.href=u;a.download=T[t].many.toLowerCase().replace(/ /g,"-")+".csv";a.click();setTimeout(()=>URL.revokeObjectURL(u),1000)}
+ else if(D.all!==undefined||D.row){if(D.all!==undefined)document.querySelectorAll("[data-row]").forEach(x=>x.checked=b.checked);$("[data-delsel]").disabled=!$("[data-row]:checked")}
+ else if(D.delsel){const ids=[...document.querySelectorAll("[data-row]:checked")].map(x=>+x.dataset.row);if(await ask(`Delete ${ids.length} selected?`,"Delete")){const n=ids.filter(i=>remove(D.delsel,i)).length;route();if(n)toast(`${n} deleted`)}}});
+document.addEventListener("change",e=>{const s=e.target;if(s.dataset.ex){const q=new URLSearchParams(location.hash.split("?")[1]||"");q.set(s.dataset.ex,s.value);location.hash="#/explorer?"+q;return}
+ if(F&&s.form?.dataset.form!==undefined){F.v[s.name]=s.value;if(F.t==="device"&&["rack","face","devtype"].includes(s.name)){if(F.v.pos&&clash(F.v.rack,F.v.face,F.v.pos,F.v.devtype,F.id))F.v.pos="";$("#view").innerHTML=drawForm();$("#f-"+s.name).focus()}}});
+document.addEventListener("submit",e=>{const m=e.target;if(m.method==="dialog")return;e.preventDefault();const q=m.elements.q?.value.trim();
+ if(m.id==="gs"){location.hash="#/search?q="+encodeURIComponent(q);return}
+ if(m.dataset.quick){const p=new URLSearchParams;if(m.dataset.f)p.set("f",m.dataset.f);if(q)p.set("q",q);location.hash=`#/${m.dataset.quick}?${p}`;return}
+ if(m.dataset.import){const er=runImport(m.dataset.import,m.elements.csv.value);if(er.length)$("#imperr").innerHTML=er.slice(0,12).map(x=>`<div class="err" role="alert">${esc(x)}</div>`).join("");return}
+ if(F){const{t,id}=F;new FormData(m).forEach((v,k)=>F.v[k]=v);F.err=check(t,F.v,id);if(Object.keys(F.err).length){$("#view").innerHTML=drawForm();$(".bad")?.focus();return}
+  const more=e.submitter?.value==="more",o=store(t,F.v,id);toast(`${T[t].one} ${nm(t,o)} ${id?"saved":"created"}`);if(more){F={t,v:{...F.v,name:"",serial:"",tag:"",pos:"",ip:""},err:{}};$("#view").innerHTML=drawForm();$("#f-name")?.focus()}else location.hash=`#/${t}/${o.id}`}});
+route();
+</script>
+</body>
+</html>

@@ -1,12 +1,17 @@
 import type { SceneGrid, SceneObject } from "./api";
 
-/** A rectangle of tiles: top-left column/row and size in tiles. Same rules as the API's FloorPlanGeometry. */
+/** A rectangle on the floor in tiles: top-left corner and size at true scale, so parts of tiles are normal. Same rules as the API's FloorPlanGeometry. */
 export interface TileRect {
   col: number;
   row: number;
   cols: number;
   rows: number;
 }
+
+/** About 1 mm: objects standing side by side touch, they do not overlap. */
+const TOLERANCE = 0.002;
+/** Tiles as stored: 4 decimals. */
+const round = (tiles: number) => Math.round(tiles * 1e4) / 1e4;
 
 export const ROTATIONS = [0, 90, 180, 270] as const;
 
@@ -19,10 +24,10 @@ export function gridCount(metres: number, tile: number): number {
   return Math.max(1, Math.ceil(metres / tile - 1e-9));
 }
 
-/** Footprint in tiles for a width × depth in mm; swapped at 90° and 270°. */
+/** Footprint in tiles for a width × depth in mm, not rounded to whole tiles; swapped at 90° and 270°. */
 export function footprint(widthMm: number, depthMm: number, tileSizeM: number, rotationDeg: number): { cols: number; rows: number } {
-  const cols = gridCount(widthMm / 1000, tileSizeM);
-  const rows = gridCount(depthMm / 1000, tileSizeM);
+  const cols = round(widthMm / 1000 / tileSizeM);
+  const rows = round(depthMm / 1000 / tileSizeM);
   return rotationDeg === 90 || rotationDeg === 270 ? { cols: rows, rows: cols } : { cols, rows };
 }
 
@@ -32,11 +37,13 @@ export function rotated(base: { cols: number; rows: number }, rotationDeg: numbe
 }
 
 export function overlaps(a: TileRect, b: TileRect): boolean {
-  return a.col < b.col + b.cols && b.col < a.col + a.cols && a.row < b.row + b.rows && b.row < a.row + a.rows;
+  return (
+    a.col < b.col + b.cols - TOLERANCE && b.col < a.col + a.cols - TOLERANCE && a.row < b.row + b.rows - TOLERANCE && b.row < a.row + a.rows - TOLERANCE
+  );
 }
 
 export function inside(r: TileRect, grid: Pick<SceneGrid, "cols" | "rows">): boolean {
-  return r.col >= 0 && r.row >= 0 && r.col + r.cols <= grid.cols && r.row + r.rows <= grid.rows;
+  return r.col >= -TOLERANCE && r.row >= -TOLERANCE && r.col + r.cols <= grid.cols + TOLERANCE && r.row + r.rows <= grid.rows + TOLERANCE;
 }
 
 /** Objects that take tiles (everything on the plan except sensors). */
@@ -46,14 +53,16 @@ export function takesTiles(itemClass: string): boolean {
 
 export function rectOf(o: SceneObject): TileRect | null {
   if (o.gridCol === null || o.gridRow === null) return null;
-  return { col: o.gridCol, row: o.gridRow, cols: Math.max(1, o.footprintCols), rows: Math.max(1, o.footprintRows) };
+  return { col: o.gridCol, row: o.gridRow, cols: o.footprintCols || 1, rows: o.footprintRows || 1 };
 }
 
-/** "C5" for one tile, "C5–C6" for a range, using the grid's own labels. */
+/** "C5" for one tile, "C5–C6" for a range, using the grid's own labels: first and last tile the object stands on, even if only partly. */
 export function rangeLabel(r: TileRect, grid: SceneGrid): string {
   const label = (c: number, row: number) => `${grid.columnLabels[c] ?? "?"}${grid.rowLabels[row] ?? "?"}`;
-  const a = label(r.col, r.row);
-  const b = label(r.col + r.cols - 1, r.row + r.rows - 1);
+  const first = (at: number) => Math.floor(at + TOLERANCE);
+  const last = (end: number) => Math.ceil(end - TOLERANCE) - 1;
+  const a = label(first(r.col), first(r.row));
+  const b = label(last(r.col + r.cols), last(r.row + r.rows));
   return a === b ? a : `${a}–${b}`;
 }
 
@@ -77,6 +86,56 @@ export function checkPlacement(rect: TileRect, itemClass: string, grid: SceneGri
   return { ok: true, reason: "" };
 }
 
+/** How near a tile line or a neighbour pulls, in tiles. */
+const PULL = 0.25;
+/** Steps of a position that nothing pulls. */
+const STEP_M = 0.1;
+
+/** One side of the snap: the nearest line that pulls, else 10 cm steps. A size of whole tiles always lands on a line. */
+function snapAxis(at: number, size: number, end: number, tileSizeM: number, others: ReadonlyArray<number>): number {
+  const whole = Math.abs(size - Math.round(size)) < TOLERANCE;
+  // Tile lines for the near side, the far wall for the other one.
+  const lines = [Math.round(at), end - size, ...others];
+  // Just past a wall: against it.
+  if (at < 0 && at > -0.5) return 0;
+  if (at > end - size && at < end - size + 0.5) return round(end - size);
+  const nearest = lines.reduce((best, line) => (Math.abs(line - at) < Math.abs(best - at) - 1e-9 ? line : best));
+  if (whole || Math.abs(nearest - at) <= PULL) return round(nearest);
+  const step = STEP_M / tileSizeM;
+  return round(Math.round(at / step) * step);
+}
+
+/**
+ * Where a dragged object comes to rest: on a tile line, against the side of a neighbour or level with its front or back
+ * when one of these is near, else in 10 cm steps from the corner of the room.
+ */
+export function snap(rect: TileRect, itemClass: string, grid: SceneGrid, objects: ReadonlyArray<SceneObject>, exceptId?: number): TileRect {
+  const near = takesTiles(itemClass) ? objects.filter((o) => o.id !== exceptId && takesTiles(o.itemClass)).flatMap((o) => rectOf(o) ?? []) : [];
+  const sides = (o: TileRect) => ({
+    col: [o.col - rect.cols, o.col + o.cols],
+    row: [o.row - rect.rows, o.row + o.rows],
+    levelCol: [o.col, o.col + o.cols - rect.cols],
+    levelRow: [o.row, o.row + o.rows - rect.rows],
+  });
+  const cols: number[] = [];
+  const rows: number[] = [];
+  for (const o of near) {
+    const gapCol = Math.max(o.col - (rect.col + rect.cols), rect.col - (o.col + o.cols));
+    const gapRow = Math.max(o.row - (rect.row + rect.rows), rect.row - (o.row + o.rows));
+    const s = sides(o);
+    // Beside each other: side to side, and level with each other. Above or below each other: the same the other way.
+    if (gapRow < 0 && gapCol < PULL * 2) {
+      cols.push(...s.col);
+      rows.push(...s.levelRow);
+    }
+    if (gapCol < 0 && gapRow < PULL * 2) {
+      rows.push(...s.row);
+      cols.push(...s.levelCol);
+    }
+  }
+  return { ...rect, col: snapAxis(rect.col, rect.cols, grid.cols, grid.tileSizeM, cols), row: snapAxis(rect.row, rect.rows, grid.rows, grid.tileSizeM, rows) };
+}
+
 /** Which edge of the footprint is the front. Rotation 0 = front faces higher rows (down the screen). */
 export function frontEdge(rotationDeg: number): "bottom" | "left" | "top" | "right" {
   return rotationDeg === 90 ? "left" : rotationDeg === 180 ? "top" : rotationDeg === 270 ? "right" : "bottom";
@@ -91,11 +150,17 @@ const DEFAULT_SIZE_MM: Record<string, [number, number]> = {
   generator: [5000, 1800],
 };
 
-/** Footprint at rotation 0 for a class and model on this grid. Sensors are pins: one tile, never blocking. */
-export function baseFootprint(itemClass: string, model: { widthMm: number | null; depthMm: number | null } | null, tileSizeM: number): { cols: number; rows: number } {
+interface FloorSize {
+  widthMm: number | null;
+  depthMm: number | null;
+}
+
+/** Footprint at rotation 0 for a class and model on this grid, the asset's own size first. Sensors are pins: one tile, never blocking. */
+export function baseFootprint(itemClass: string, model: FloorSize | null, tileSizeM: number, own?: FloorSize): { cols: number; rows: number } {
   if (!takesTiles(itemClass)) return { cols: 1, rows: 1 };
   const [w, d] = DEFAULT_SIZE_MM[itemClass] ?? [100, 100];
-  return footprint(model?.widthMm && model.widthMm > 0 ? model.widthMm : w, model?.depthMm && model.depthMm > 0 ? model.depthMm : d, tileSizeM, 0);
+  const pick = (a: number | null | undefined, b: number | null | undefined, c: number) => (a && a > 0 ? a : b && b > 0 ? b : c);
+  return footprint(pick(own?.widthMm, model?.widthMm, w), pick(own?.depthMm, model?.depthMm, d), tileSizeM, 0);
 }
 
 /** A, B … Z, AA, AB … */

@@ -1,6 +1,8 @@
 import { classLabel } from "@/shared/itemClasses";
 import { Button, ButtonGroup } from "@/shared/ui/Button";
 import { Select, TextInput } from "@/shared/ui/Field";
+import { NO_SIZE_TEXT, SizeInputs } from "@/shared/ui/SizeInputs";
+import type { Size, SizeText } from "@/shared/ui/SizeInputs";
 
 import type { Model, UnplacedItem } from "../api";
 import type { PlacementCheck } from "../geometry";
@@ -12,9 +14,11 @@ export interface NewAssetDraft {
   status: string;
   customer: string;
   powerLimitKw: string;
+  /** Own size; an empty part follows the model. */
+  size: SizeText;
 }
 
-export const EMPTY_DRAFT: NewAssetDraft = { name: "", modelId: null, rowName: "", status: "planned", customer: "", powerLimitKw: "" };
+export const EMPTY_DRAFT: NewAssetDraft = { name: "", modelId: null, rowName: "", status: "planned", customer: "", powerLimitKw: "", size: NO_SIZE_TEXT };
 
 interface PlacePanelProps {
   itemClass: string;
@@ -55,13 +59,14 @@ export function PlacePanel({
 }: PlacePanelProps) {
   const err = (key: string) => fieldErrors[key]?.[0] ?? fieldErrors[key.toLowerCase()]?.[0];
   const isRack = itemClass === "cabinet";
+  const sizeError = (["widthMm", "depthMm", "heightMm"] as const).map((k) => err(`newItem.size.${k}`)).find(Boolean);
   const ready = tileLabel !== null && (check?.ok ?? false) && (source === "existing" ? itemId !== null : draft.name.trim() !== "" && modelId !== null);
   const set = <K extends keyof NewAssetDraft>(key: K, value: NewAssetDraft[K]) => onDraft({ ...draft, [key]: value });
 
   return (
     <form
       className="form-horizontal"
-      style={{ "--label-width": "86px" } as React.CSSProperties}
+      style={{ "--label-width": "78px" } as React.CSSProperties}
       onSubmit={(e) => {
         e.preventDefault();
         if (ready && !busy) onPlace();
@@ -117,6 +122,21 @@ export function PlacePanel({
             </Select>
             {err("newItem.modelId") ? <div className="help-error">{err("newItem.modelId")}</div> : null}
           </div>
+          {itemClass !== "sensor" ? (
+            <>
+              <label htmlFor="place-size">Size (mm)</label>
+              <div>
+                <SizeInputs
+                  id="place-size"
+                  value={draft.size}
+                  model={models.find((m) => m.id === modelId)}
+                  invalid={(k: keyof Size) => Boolean(err(`newItem.size.${k}`))}
+                  onChange={(k, value) => set("size", { ...draft.size, [k]: value })}
+                />
+                {sizeError ? <div className="help-error">{sizeError}</div> : null}
+              </div>
+            </>
+          ) : null}
           {isRack ? (
             <>
               <label htmlFor="place-row">Row</label>

@@ -4,7 +4,8 @@ import type { ButtonHTMLAttributes, ReactNode } from "react";
 import { Icon } from "./Icon";
 
 interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
-  variant?: "default" | "primary" | "danger";
+  /** ghost: no border until hovered, for toolbar actions next to a primary button. */
+  variant?: "default" | "primary" | "danger" | "ghost";
   size?: "md" | "sm";
   /** @mdi/js path shown before the label. */
   icon?: string;
@@ -19,7 +20,7 @@ export function Button({ variant = "default", size = "md", icon, active, busy, c
   return (
     <button
       type={type ?? "button"}
-      className={clsx("btn", variant === "primary" && "btn-primary", variant === "danger" && "btn-danger", size === "sm" && "btn-sm", active && "active", className)}
+      className={clsx("btn", variant === "primary" && "btn-primary", variant === "danger" && "btn-danger", variant === "ghost" && "btn-ghost", size === "sm" && "btn-sm", active && "active", className)}
       disabled={disabled || busy}
       aria-pressed={active === undefined ? undefined : active}
       aria-busy={busy || undefined}

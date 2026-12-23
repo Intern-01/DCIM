@@ -5,17 +5,21 @@ interface ModalProps {
   open: boolean;
   onClose: () => void;
   title: string;
+  /** Shown after the title, behind a divider: e.g. where the thing is. */
+  subtitle?: string;
   /** Dialog width in px (default 900). */
   width?: number;
   /** Right-hand panel, e.g. a point tree. */
   side?: ReactNode;
+  /** Width of that panel in px (default 280). */
+  sideWidth?: number;
   /** Buttons, right-aligned. */
   footer?: ReactNode;
   children: ReactNode;
 }
 
 /** Large white dialog with a close × at the top right. Native <dialog>: focus is trapped and Esc closes it. */
-export function Modal({ open, onClose, title, width, side, footer, children }: ModalProps) {
+export function Modal({ open, onClose, title, subtitle, width, side, sideWidth, footer, children }: ModalProps) {
   const ref = useRef<HTMLDialogElement>(null);
   const titleId = useId();
 
@@ -44,13 +48,14 @@ export function Modal({ open, onClose, title, width, side, footer, children }: M
             <h2 id={titleId} className="modal-title">
               {title}
             </h2>
+            {subtitle ? <span className="modal-subtitle">{subtitle}</span> : null}
             <button type="button" className="modal-close" aria-label="Close" onClick={onClose}>
               ×
             </button>
           </header>
           <div className="modal-main">
             <div className="modal-body">{children}</div>
-            {side ? <aside className="modal-side">{side}</aside> : null}
+            {side ? <aside className="modal-side" style={sideWidth ? { width: sideWidth } : undefined}>{side}</aside> : null}
           </div>
           {footer ? <footer className="modal-footer">{footer}</footer> : null}
         </>

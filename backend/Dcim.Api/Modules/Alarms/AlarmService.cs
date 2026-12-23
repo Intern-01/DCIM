@@ -6,6 +6,7 @@ using Dcim.Api.Common.Security;
 using Dcim.Api.Database;
 using Dcim.Api.Database.Entities;
 using Dcim.Api.Modules.Collection;
+using Dcim.Api.Modules.Telemetry;
 using FluentValidation;
 using Microsoft.EntityFrameworkCore;
 
@@ -267,6 +268,8 @@ public sealed class AlarmService(
         if (points.Count == 0) return 0;
         var itemIds = points.Select(p => p.ItemId).Distinct().ToList();
         var models = await db.Items.AsNoTracking().Where(i => itemIds.Contains(i.Id) && i.ModelId != null).ToDictionaryAsync(i => i.Id, i => i.ModelId!.Value, ct);
+        var rear = (await SensorPlaces.RearIds(db).Where(id => itemIds.Contains(id)).ToListAsync(ct)).ToHashSet();
+        var outdoors = (await SensorPlaces.OutdoorIds(db).Where(id => itemIds.Contains(id)).ToListAsync(ct)).ToHashSet();
         var modelIds = models.Values.Distinct().ToList();
         var templates = (await db.ModelPointTemplates.AsNoTracking().Where(t => modelIds.Contains(t.ModelId)).ToListAsync(ct)).ToLookup(t => t.ModelId);
         var count = 0;
@@ -275,7 +278,8 @@ public sealed class AlarmService(
             var mine = models.TryGetValue(p.ItemId, out var m) ? templates[m].ToList() : [];
             var template = mine.FirstOrDefault(t => t.Role == p.Role && string.Equals(t.Name, p.Name, StringComparison.OrdinalIgnoreCase))
                 ?? mine.FirstOrDefault(t => t.Role == p.Role && p.Role != "other");
-            var rules = DefaultRules.For(p, template);
+            var rules = DefaultRules.For(p, template,
+                rear.Contains(p.ItemId) ? SensorPlace.RackRear : outdoors.Contains(p.ItemId) ? SensorPlace.Outdoors : SensorPlace.Room);
             db.AlarmRules.AddRange(rules);
             count += rules.Count;
         }

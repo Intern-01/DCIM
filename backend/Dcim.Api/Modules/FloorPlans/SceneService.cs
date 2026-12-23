@@ -15,8 +15,8 @@ public sealed class SceneService(DcimDbContext db, FloorPlanRules rules, RackSer
 {
     private static readonly Dictionary<string, string[]> KeyRoles = new()
     {
-        [ItemClasses.Ups] = ["ups_mode", "ups_load_pct", "ups_battery_pct", "ups_runtime_min", "ups_output_kw", "ups_alarm"],
-        [ItemClasses.Generator] = ["gen_status", "gen_mode", "gen_fuel_pct", "gen_output_kw", "gen_battery_v", "gen_alarm"],
+        [ItemClasses.Ups] = ["ups_mode", "ups_load_pct", "ups_battery_pct", "ups_battery_temp", "ups_runtime_min", "ups_output_kw", "ups_alarm"],
+        [ItemClasses.Generator] = ["gen_status", "gen_mode", "gen_fuel_pct", "gen_engine_temp", "gen_output_kw", "gen_battery_v", "gen_alarm"],
         [ItemClasses.Crac] = ["crac_status", "crac_supply_temp", "crac_return_temp", "humidity", "crac_alarm"],
         [ItemClasses.FloorPdu] = ["pdu_kw", "pdu_inlet_a", "pdu_voltage", "pdu_kwh"],
     };
@@ -63,18 +63,24 @@ public sealed class SceneService(DcimDbContext db, FloorPlanRules rules, RackSer
             .ToDictionary(g => g.Key, g => g.Any(d => d.CommStatus == "offline") ? "offline" : g.Any(d => d.CommStatus == "unknown") ? "unknown" : "online");
         var alarms = await ActiveAlarmsAsync(allIds, ct);
         var live = await derived.RacksAsync(rackIds, ct);
+        var summaries = await racks.SummariesAsync(rackIds, live, ct);
+        var insideRack = contents.ToLookup(c => c.CabinetId!.Value);
+        var areas = await db.FloorAreas.AsNoTracking().Where(a => a.FloorPlanId == plan.Id).OrderBy(a => a.Id)
+            .Select(a => new SceneAreaDto(a.Id, a.Name, a.LeftM, a.TopM, a.LengthM, a.WidthM, a.Boundary, a.DoorSide, a.DoorAtM)).ToListAsync(ct);
         var environment = (await derived.RoomsAsync([roomId], ct)).GetValueOrDefault(roomId);
 
         var objects = new List<SceneObjectDto>();
         foreach (var i in placed.OrderBy(i => i.ItemClass).ThenBy(i => i.Name))
         {
             var model = i.ModelId is { } mid ? models.GetValueOrDefault(mid) : null;
-            var (fc, fr) = FloorPlanGeometry.Footprint(i.ItemClass, model, plan.TileSizeM, i.RotationDeg);
-            var (w, d) = FloorPlanGeometry.SizeMm(i.ItemClass, model);
+            var own = SizeDto.Of(i);
+            var (fc, fr) = FloorPlanGeometry.Footprint(i.ItemClass, model, plan.TileSizeM, i.RotationDeg, own);
+            var (w, d) = FloorPlanGeometry.SizeMm(i.ItemClass, model, own);
+            var (modelW, modelD) = FloorPlanGeometry.SizeMm(i.ItemClass, model);
             cabinets.TryGetValue(i.Id, out var cab);
-            var height = FloorPlanGeometry.HeightMm(i.ItemClass, model, cab?.TotalU);
+            var height = FloorPlanGeometry.HeightMm(i.ItemClass, model, cab?.TotalU, own);
             var rect = new TileRect(i.GridCol!.Value, i.GridRow!.Value, fc, fr);
-            var inside = contents.Where(c => c.CabinetId == i.Id).ToList();
+            var inside = insideRack[i.Id].ToList();
             var family = inside.Select(c => c.Id).Append(i.Id).ToList();
 
             var obj = new SceneObjectDto
@@ -82,14 +88,15 @@ public sealed class SceneService(DcimDbContext db, FloorPlanRules rules, RackSer
                 Id = i.Id, Name = i.Name, ItemClass = i.ItemClass, Status = i.Status, ModelName = model?.Name,
                 MakeName = model is null ? null : makes.GetValueOrDefault(model.MakeId), Customer = i.Customer,
                 GridCol = rect.Col, GridRow = rect.Row, RotationDeg = i.RotationDeg, FootprintCols = fc, FootprintRows = fr,
-                WidthMm = w, DepthMm = d, HeightMm = height, Tiles = FloorPlanGeometry.RangeLabel(rect, cols, rows, plan.OriginCorner),
+                WidthMm = w, DepthMm = d, HeightMm = height,
+                Size = own, ModelSize = new SizeDto(modelW, modelD, FloorPlanGeometry.HeightMm(i.ItemClass, model, cab?.TotalU)), Tiles = FloorPlanGeometry.RangeLabel(rect, cols, rows, plan.OriginCorner),
                 CommStatus = Worst(family.Select(id => comm.GetValueOrDefault(id))),
                 Alarm = Combine(family.Select(id => alarms.GetValueOrDefault(id))),
             };
 
             if (i.ItemClass == ItemClasses.Cabinet)
             {
-                var s = await racks.SummaryAsync(i.Id, live.GetValueOrDefault(i.Id), ct);
+                var s = summaries[i.Id];
                 obj = obj with
                 {
                     Rack = new SceneRackDto(s.TotalU, s.UsedU, s.UsedPct, Math.Round(s.BudgetedW / 1000, 2),
@@ -133,7 +140,23 @@ public sealed class SceneService(DcimDbContext db, FloorPlanRules rules, RackSer
         {
             Environment = environment is null ? null : new SceneEnvironmentDto(environment.AvgTempC, environment.MaxTempC,
                 environment.AvgHumidityPct, environment.MaxHumidityPct, environment.SensorCount),
+            Areas = areas,
+            Vents = FloorPlanGeometry.Tiles(plan.VentTiles),
         };
+    }
+
+    public async Task<List<RackFrontDto>> RackFrontsAsync(long roomId, CancellationToken ct)
+    {
+        await scope.EnsureVisibleAsync(roomId, "Location", roomId, ct);
+        var rows = await (from i in db.Items.AsNoTracking()
+                          join c in db.Items on i.CabinetId equals c.Id
+                          join m0 in db.Models on i.ModelId equals m0.Id into mj
+                          from m in mj.DefaultIfEmpty()
+                          where c.LocationId == roomId && c.GridCol != null && i.UPosition != null && (m == null || m.Mounting != "zero_u")
+                          orderby i.CabinetId, i.UPosition descending
+                          select new { CabinetId = c.Id, i.Id, i.Name, i.ItemClass, m.RuHeight, i.UPosition, i.Face, i.Status }).ToListAsync(ct);
+        return rows.GroupBy(r => r.CabinetId).Select(g => new RackFrontDto(g.Key,
+            g.Select(r => new RackFrontItemDto(r.Id, r.Name, r.ItemClass, Math.Max(1, r.RuHeight ?? 1), r.UPosition!.Value, r.Face, r.Status)).ToList())).ToList();
     }
 
     private static SceneObjectDto SensorObject(Item s, Dictionary<long, ItemModel> models, Dictionary<long, string> makes, ILookup<long, Point> points,

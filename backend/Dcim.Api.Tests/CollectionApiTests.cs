@@ -105,6 +105,55 @@ public class CollectionApiTests(DcimApiFactory factory, SimulatorFixture sim) : 
     }
 
     [Fact]
+    public async Task Connecting_an_item_adds_the_readings_of_its_model_in_one_step()
+    {
+        var (room, make) = await SetupAsync();
+        var sensor = await ItemWithTemplatesAsync(room, make, "sensor", [
+            new { name = "Temperature", role = "temperature", address = "1.3.6.1.4.1.55555.1.{n}.1", dataType = "int32", scale = 0.1, unit = "°C" },
+            new { name = "Humidity", role = "humidity", address = "1.3.6.1.4.1.55555.1.{n}.2", dataType = "int32", scale = 0.1, unit = "%" },
+        ]);
+        var template = await api.Get($"/api/devices/template?itemId={sensor}");
+        Assert.Equal(["snmp"], template["protocols"]!.AsArray().Select(p => p!.GetValue<string>()));
+        Assert.True(template["needsIndex"]!.GetValue<bool>());
+        Assert.Equal(["Temperature", "Humidity"], template["readings"]!.AsArray().Select(p => p!.GetValue<string>()));
+
+        // without the number nothing is saved
+        var snmp = new { itemId = sensor, protocol = "snmp", host = "127.0.0.1", port = sim.Snmp.Port, snmpVersion = "v2c", community = "public", timeoutMs = 2000 };
+        var p = await api.Problem(await api.PostRaw("/api/devices?applyTemplate=true", snmp), HttpStatusCode.BadRequest);
+        Assert.NotNull(p["errors"]!["index"]);
+        Assert.Empty((await api.Get($"/api/devices?itemId={sensor}")).AsArray());
+
+        var device = await api.Post("/api/devices?applyTemplate=true&index=4", snmp);
+        Assert.Equal(2, device["pointCount"]!.GetValue<int>());
+        var test = await api.Post($"/api/devices/{TestApi.Id(device)}/test", new { });
+        Assert.All(test["points"]!.AsArray(), r => Assert.Null(r!["error"]));
+
+        // a protocol the addresses are not written for, and an item whose model has no readings: connected without readings
+        var modbus = await api.Post("/api/devices?applyTemplate=true", new { itemId = sensor, protocol = "modbus", host = "127.0.0.1", port = 502, modbusUnitId = 1 });
+        Assert.Equal(0, modbus["pointCount"]!.GetValue<int>());
+        var server = await ItemWithTemplatesAsync(room, make, "ups", []);
+        Assert.Empty((await api.Get($"/api/devices/template?itemId={server}"))["protocols"]!.AsArray());
+        Assert.Equal(0, (await api.Post("/api/devices?applyTemplate=true", new { itemId = server, protocol = "modbus", host = "127.0.0.1", port = 502, modbusUnitId = 1 }))["pointCount"]!.GetValue<int>());
+    }
+
+    [Fact]
+    public async Task A_rack_lists_the_devices_and_readings_of_what_is_in_it()
+    {
+        var (room, make) = await SetupAsync();
+        var rackModel = await api.ModelAsync(make, "cabinet", "free_standing");
+        var rack = TestApi.Id(await api.Post("/api/items", new { name = TestApi.U("RACK"), itemClass = "cabinet", modelId = rackModel, locationId = room, cabinet = new { totalU = 42 } }));
+        var model = await api.ModelAsync(make, "sensor", "none");
+        await api.Put($"/api/models/{model}/point-templates", new object[] { new { name = "Temperature", role = "temperature", address = "1.3.6.1.4.1.55555.1.4.1", dataType = "int32", scale = 0.1, unit = "°C" } });
+        async Task<long> Sensor(long? cabinetId) => TestApi.Id(await api.Post("/api/items", new { name = TestApi.U("TH"), itemClass = "sensor", modelId = model, locationId = room, cabinetId, sensorPosition = cabinetId is null ? "room" : "front_mid" }));
+        var inside = await Sensor(rack);
+        foreach (var item in new[] { inside, await Sensor(null) })
+            await api.Post("/api/devices?applyTemplate=true", new { itemId = item, protocol = "snmp", host = "127.0.0.1", port = sim.Snmp.Port, snmpVersion = "v2c", community = "public" });
+
+        Assert.Equal(inside, Assert.Single((await api.Get($"/api/devices?cabinetId={rack}")).AsArray())!["itemId"]!.GetValue<long>());
+        Assert.Equal(inside, Assert.Single((await api.Get($"/api/points?cabinetId={rack}")).AsArray())!["itemId"]!.GetValue<long>());
+    }
+
+    [Fact]
     public async Task Validation_rejects_missing_unit_and_bad_addresses()
     {
         var (room, make) = await SetupAsync();

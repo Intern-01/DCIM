@@ -2,7 +2,9 @@ using System.Text.Json.Nodes;
 using System.Net;
 using System.Net.Http.Json;
 using Dcim.Api.Database;
+using Dcim.Api.Modules.Alarms;
 using Dcim.Api.Modules.FloorPlans;
+using Dcim.Api.Modules.Telemetry;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
@@ -52,16 +54,21 @@ public class SeedTests(DcimApiFactory factory)
         {
             Assert.InRange(r!["rack"]!["usedU"]!.GetValue<int>(), 7, 30);
             Assert.True(r["rack"]!["budgetedKw"]!.GetValue<double>() > 0);
-            Assert.Equal(1, r["rack"]!["sensorCount"]!.GetValue<int>());
+            // six racks are measured at the foot, middle and top of the front door; the rest in the middle only
+            var threeHigh = r["name"]!.GetValue<string>() is "A02" or "A06" or "A09" or "B03" or "B06" or "B10";
+            Assert.Equal(threeHigh ? 3 : 1, r["rack"]!["sensorCount"]!.GetValue<int>());
             Assert.Equal("unknown", r["commStatus"]!.GetValue<string>());    // devices not polled yet
         });
         Assert.True(racks.Single(r => r!["name"]!.GetValue<string>() == "A04")!["rack"]!["budgetPct"]!.GetValue<double>() > 75);   // hot spot
         Assert.Equal(2, objects.Count(o => o!["itemClass"]!.GetValue<string>() == "crac"));
-        Assert.Equal(24, objects.Count(o => o!["itemClass"]!.GetValue<string>() == "sensor"));
+        Assert.Equal(36, objects.Count(o => o!["itemClass"]!.GetValue<string>() == "sensor"));
+        var a06 = objects.Where(o => o!["sensor"]?["cabinetName"]?.GetValue<string>() == "A06").Select(o => o!["sensor"]!["heightM"]!.GetValue<double>()).Order().ToList();
+        Assert.Equal(3, a06.Count);
+        Assert.True(a06[0] < 0.5 && a06[2] > 1.5, $"A06 sensors at {string.Join(", ", a06)} m");
         Assert.All(objects.Where(o => o!["itemClass"]!.GetValue<string>() == "crac"), c => Assert.Equal(5, c!["values"]!.AsArray().Count));
 
         var ups = await api.Get($"/api/floorplans/{await SeedAsync("UPS Room")}/scene");
-        Assert.Equal(6, ups["objects"]!.AsArray().Single(o => o!["name"]!.GetValue<string>() == "UPS-1")!["values"]!.AsArray().Count);
+        Assert.Equal(7, ups["objects"]!.AsArray().Single(o => o!["name"]!.GetValue<string>() == "UPS-1")!["values"]!.AsArray().Count);
     }
 
     [Fact]
@@ -90,6 +97,93 @@ public class SeedTests(DcimApiFactory factory)
         var models = await db.Models.AsNoTracking().ToDictionaryAsync(m => m.Id, TestApi.Ct);
         foreach (var i in mounted)
             await racks.CheckAsync(i.Id, models[i.ModelId!.Value], i.CabinetId!.Value, i.UPosition, i.Face, i.Rails, i.ZeroUSide, TestApi.Ct);
+    }
+
+    [Fact]
+    public async Task Demo_floor_moves_everything_to_one_floor_of_200_racks_and_follows_the_rules()
+    {
+        var hall = await SeedAsync();
+        var (scope, db) = factory.NewDb();
+        using var _ = scope;
+        // inside a transaction that is never committed: the other tests keep the plain seed
+        await using var tx = await db.Database.BeginTransactionAsync(TestApi.Ct);
+        await using (var cmd = db.Database.GetDbConnection().CreateCommand())
+        {
+            cmd.Transaction = Microsoft.EntityFrameworkCore.Storage.DbContextTransactionExtensions.GetDbTransaction(tx);
+            cmd.CommandText = await File.ReadAllTextAsync(Path.Combine(AppContext.BaseDirectory, "Database", "DcimDemoFloor_pg.sql"), TestApi.Ct);
+            await cmd.ExecuteNonQueryAsync(TestApi.Ct);
+        }
+
+        Assert.Equal("Data Centre Floor", (await db.Locations.AsNoTracking().SingleAsync(l => l.Id == hall, TestApi.Ct)).Name);
+        Assert.False(await db.Locations.AnyAsync(l => l.Name == "UPS Room" || l.Name == "Generator Yard" || l.Name == "Data Hall 1", TestApi.Ct));
+
+        var rules = scope.ServiceProvider.GetRequiredService<FloorPlanRules>();
+        var placed = await rules.PlacedAsync(hall, null, TestApi.Ct);
+        Assert.Equal(["cabinet 200", "crac 12", "floor_pdu 10", "generator 2", "sensor 6", "ups 4"],
+            placed.GroupBy(p => p.Obj.ItemClass).Select(g => $"{g.Key} {g.Count()}").Order());
+        Assert.All(placed, p => Assert.True(p.Box.Inside(55, 44), $"{p.Obj.Name} is outside the room"));
+        var solid = placed.Where(p => FloorPlanGeometry.TakesTiles(p.Obj.ItemClass)).ToList();
+        for (var a = 0; a < solid.Count; a++)
+            for (var b = a + 1; b < solid.Count; b++)
+                Assert.False(solid[a].Box.Overlaps(solid[b].Box), $"{solid[a].Obj.Name} overlaps {solid[b].Obj.Name}");
+
+        var mounted = await (from i in db.Items.AsNoTracking()
+                             join m in db.Models on i.ModelId equals m.Id
+                             where i.LocationId == hall && i.CabinetId != null && i.UPosition != null
+                             select new { Rack = i.CabinetId!.Value, i.Name, U = i.UPosition!.Value, Top = i.UPosition!.Value + (m.RuHeight ?? 1) - 1 }).ToListAsync(TestApi.Ct);
+        foreach (var rack in mounted.GroupBy(m => m.Rack))
+        {
+            var top = 0;
+            foreach (var i in rack.OrderBy(i => i.U))
+            {
+                Assert.True(i.U > top && i.Top <= 42, $"{i.Name} at U{i.U} does not fit");
+                top = i.Top;
+            }
+        }
+
+        // every live load has two feeds, each from its own PDU, and every link names its ports
+        var links = await db.PowerLinks.AsNoTracking().ToListAsync(TestApi.Ct);
+        Assert.All(links, l => Assert.True(l.SourcePortId is not null && l.LoadPortId is not null));
+        var racksWithPower = await db.Items.Where(i => i.LocationId == hall && i.ItemClass == "rack_pdu").GroupBy(i => i.CabinetId).CountAsync(g => g.Count() == 2, TestApi.Ct);
+        Assert.Equal(198, racksWithPower);                           // C01 and C02 of the seed stay planned
+        Assert.Equal(5, await db.FloorAreas.CountAsync(TestApi.Ct));
+        // 200 floor vents, none of them under equipment
+        var vents = FloorPlanGeometry.Tiles(await db.FloorPlans.Where(p => p.RoomId == hall).Select(p => p.VentTiles).SingleAsync(TestApi.Ct));
+        Assert.Equal(200, vents.Distinct().Count());
+        Assert.DoesNotContain(vents, v => solid.Any(p => p.Box.Overlaps(new TileRect(v.Col, v.Row, 1, 1))));
+        Assert.False(await db.Points.Where(p => p.Role == "temperature").AnyAsync(p => !db.AlarmRules.Any(r => r.PointId == p.Id), TestApi.Ct));
+
+        // room sensors stand on free tiles; machines are read from inside: each UPS has its battery temperature with a limit
+        var pins = placed.Where(p => p.Obj.ItemClass == "sensor").ToList();
+        Assert.Equal(["BAT-RM-TH", "HALL-TH-1", "HALL-TH-2", "HALL-TH-3", "HALL-TH-4", "UPS-RM-TH"], pins.Select(p => p.Obj.Name).Order());
+        Assert.All(pins, p => Assert.DoesNotContain(solid, s => s.Box.Overlaps(new TileRect(p.Box.Col + 0.5, p.Box.Row + 0.5, 0.01, 0.01))));
+        var battery = await db.Points.Where(p => p.Role == "ups_battery_temp").Select(p => p.Id).ToListAsync(TestApi.Ct);
+        Assert.Equal(4, battery.Count);
+        Assert.Equal([30.0, 30, 30, 30], await db.AlarmRules.Where(r => battery.Contains(r.PointId)).Select(r => r.Threshold).ToListAsync(TestApi.Ct));
+
+        // every server is read from its own rack: inlet, CPU, power and alarm
+        var servers = await (from i in db.Items join p in db.Points on i.Id equals p.ItemId where i.LocationId == hall && i.ItemClass == "server" && p.Role == "server_power_w"
+                             select new { i.Name, p.Address }).ToListAsync(TestApi.Ct);
+        Assert.Equal(await db.Items.CountAsync(i => i.LocationId == hall && i.ItemClass == "server" && i.Status == "installed", TestApi.Ct), servers.Count);
+        Assert.Equal(servers.Count, servers.Select(s => s.Address).Distinct().Count());
+        foreach (var (server, n) in new[] { ("SRV-A04-02", 402), ("SRV-A11-01", 2101), ("SRV-C06-01", 4601) })
+            Assert.EndsWith($".4.{n}.3", servers.Single(s => s.Name == server).Address);
+
+        // a sensor put in the fenced generator yard counts as outdoors, one in the hall does not
+        Assert.Empty(await SensorPlaces.OutdoorIds(db).Join(db.Items.Where(i => i.ItemClass == "sensor"), id => id, i => i.Id, (id, _) => id).ToListAsync(TestApi.Ct));
+        var moved = pins.Single(p => p.Obj.Name == "BAT-RM-TH").Obj.Id;
+        await db.Items.Where(i => i.Id == moved).ExecuteUpdateAsync(u => u.SetProperty(i => i.GridCol, 48).SetProperty(i => i.GridRow, 12), TestApi.Ct);
+        Assert.Contains(moved, await SensorPlaces.OutdoorIds(db).ToListAsync(TestApi.Ct));
+
+        // five rear sensors to a hot aisle, each read from its own rack, with the limits of a rack's back
+        var rear = await (from i in db.Items join c in db.Items on i.CabinetId equals c.Id join p in db.Points on i.Id equals p.ItemId
+                          where i.LocationId == hall && i.SensorPosition == "rear_top" && p.Role == "temperature"
+                          select new { Rack = c.Name, p.Id, p.Address }).ToListAsync(TestApi.Ct);
+        Assert.Equal(["A 5", "B 3", "C 2", "D 3", "E 2", "F 3", "G 2", "H 3", "J 2", "K 5"], rear.GroupBy(x => x.Rack[..1]).Select(g => $"{g.Key} {g.Count()}").Order());
+        foreach (var (rack, n) in new[] { ("A02", 2), ("A14", 24), ("B10", 20), ("B18", 38), ("C06", 46), ("K17", 197) })
+            Assert.EndsWith($".1.{4000 + n}.1", rear.Single(x => x.Rack == rack).Address);
+        var ids = rear.Select(x => x.Id).ToList();
+        Assert.Equal([40.0, 45.0], await db.AlarmRules.Where(r => ids.Contains(r.PointId)).Select(r => r.Threshold).Distinct().Order().ToListAsync(TestApi.Ct));
     }
 
     [Fact]

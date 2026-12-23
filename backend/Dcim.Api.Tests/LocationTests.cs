@@ -36,9 +36,31 @@ public class LocationTests(DcimApiFactory factory)
     {
         var (site, room) = await api.RoomAsync();
         await api.Problem(await api.PostRaw("/api/locations", new { code = "R", name = TestApi.U("R"), level = "site", parentId = site }), HttpStatusCode.BadRequest);
-        await api.Problem(await api.PostRaw("/api/locations", new { code = "R", name = TestApi.U("R"), level = "room", parentId = room }), HttpStatusCode.BadRequest);
+        await api.Problem(await api.PostRaw("/api/locations", new { code = "R", name = TestApi.U("R"), level = "room", parentId = room, lengthM = 6, widthM = 6 }), HttpStatusCode.BadRequest);
         var p = await api.Problem(await api.PostRaw("/api/locations", new { code = "F", name = TestApi.U("F"), level = "floor" }), HttpStatusCode.BadRequest);
         Assert.NotNull(p["errors"]!["parentId"]);
+    }
+
+    [Fact]
+    public async Task A_room_must_have_a_length_and_a_width_and_other_levels_need_none()
+    {
+        var (_, room) = await api.RoomAsync();
+        var floor = (await api.Get($"/api/locations/{room}"))["parentId"]!.GetValue<long>();
+        object Room(double? lengthM, double? widthM) => new { code = "R9", name = TestApi.U("R"), level = "room", parentId = floor, lengthM, widthM };
+
+        var none = await api.Problem(await api.PostRaw("/api/locations", Room(null, null)), HttpStatusCode.BadRequest);
+        Assert.Equal("Length is required.", none["errors"]!["lengthM"]![0]!.GetValue<string>());
+        Assert.Equal("Width is required.", none["errors"]!["widthM"]![0]!.GetValue<string>());
+        var half = await api.Problem(await api.PostRaw("/api/locations", Room(6, null)), HttpStatusCode.BadRequest);
+        Assert.Null(half["errors"]!["lengthM"]);
+        Assert.NotNull(half["errors"]!["widthM"]);
+        var zero = await api.Problem(await api.PostRaw("/api/locations", Room(0, 501)), HttpStatusCode.BadRequest);
+        Assert.Equal("Length must be between 1 and 500 m.", Assert.Single(zero["errors"]!["lengthM"]!.AsArray())!.GetValue<string>());
+        Assert.NotNull(zero["errors"]!["widthM"]);
+
+        // saving an existing room without its size is refused too; a building, made by RoomAsync, never needed one
+        await api.Problem(await api.PutRaw($"/api/locations/{room}", Room(null, null)), HttpStatusCode.BadRequest);
+        await api.Post("/api/locations", Room(6, 5));
     }
 
     [Fact]

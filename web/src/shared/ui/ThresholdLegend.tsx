@@ -45,10 +45,11 @@ export function TemperatureScale({ label = "Temperature scale" }: { label?: stri
   const gradient = `linear-gradient(to right, ${TEMP_STOPS.map((s) => s.color).join(", ")})`;
   return (
     <div role="img" aria-label={`${label}: ${TEMP_STOPS[0]!.at} to ${TEMP_STOPS[TEMP_STOPS.length - 1]!.at} °C`}>
+      <div style={{ fontWeight: 700, marginBottom: 4 }}>Temperature (°C)</div>
       <div style={{ height: 12, background: gradient, border: "1px solid rgb(0 0 0 / 0.18)" }} />
       <div className="flex justify-between text-muted" style={{ fontSize: 11.5, fontVariantNumeric: "tabular-nums" }}>
         {TEMP_STOPS.map((s) => (
-          <span key={s.at}>{s.at} °C</span>
+          <span key={s.at}>{s.at}</span>
         ))}
       </div>
     </div>

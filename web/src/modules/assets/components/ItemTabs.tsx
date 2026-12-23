@@ -1,23 +1,28 @@
-import { mdiDeleteOutline, mdiUpload } from "@mdi/js";
+import { mdiDeleteOutline, mdiPlus } from "@mdi/js";
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Suspense, lazy, useRef, useState } from "react";
-import type { ReactNode } from "react";
+import { useState } from "react";
+import type { CSSProperties, ReactNode } from "react";
 
 import { errorMessage } from "@/shared/api/apiFetch";
-import { formatDateTime, formatNumber, formatValue, humanize } from "@/shared/format";
+import { useCan } from "@/shared/api/session";
+import { formatDateTime, formatNumber, humanize } from "@/shared/format";
 import { Button, ToolButton } from "@/shared/ui/Button";
-import { Select, TextInput } from "@/shared/ui/Field";
-import { Led, StatusBadge, statusLevel } from "@/shared/ui/Status";
+import { Field, Select, TextInput } from "@/shared/ui/Field";
+import { Modal } from "@/shared/ui/Modal";
+import { StatusBadge } from "@/shared/ui/Status";
 import { ConfirmDialog } from "@/shared/ui/ConfirmDialog";
 
-import { ATTACHMENT_KINDS, attachmentUrl, deleteAttachment, getAttachments, getHistory, getItemDevices, getItemPoints, uploadAttachment } from "../api";
-import type { Attachment, Item, ItemPoint } from "../api";
+import { ATTACHMENT_KINDS, attachmentUrl, deleteAttachment, elevationKey, getAttachments, getHistory, getRackElevation, uploadAttachment } from "../api";
+import type { Attachment, Item } from "../api";
 import { isSource } from "@/modules/power/api";
-import { DownstreamTables, PortsTable, TraceTable } from "@/modules/power/components/PowerPanels";
+import { DownstreamTables, PortsTable, TraceLines } from "@/modules/power/components/PowerPanels";
+import { RackSummaryTable } from "./RackSummaryTable";
 
-const PointTrendModal = lazy(async () => ({ default: (await import("./PointTrendModal")).PointTrendModal }));
+export type TabKey = "overview" | "details" | "power" | "monitoring" | "history";
 
-export type TabKey = "power" | "monitoring" | "info" | "custom" | "attachments" | "history";
+function Heading({ children }: { children: ReactNode }) {
+  return <h3 className="form-section mx-[14px] mt-[14px]">{children}</h3>;
+}
 
 function Empty({ cols, children }: { cols: number; children: ReactNode }) {
   return (
@@ -30,110 +35,58 @@ function Empty({ cols, children }: { cols: number; children: ReactNode }) {
 }
 
 // ---------------------------------------------------------------- power
-export function PowerTab({ item }: { item: Item }) {
-  const source = isSource(item.itemClass);
+function RackPower({ item }: { item: Item }) {
+  const elevation = useQuery({ queryKey: elevationKey(item.id), queryFn: ({ signal }) => getRackElevation(item.id, signal), refetchInterval: 30_000, meta: { silent: true } });
+  if (!elevation.data) return <div className="table-empty">{elevation.isError ? errorMessage(elevation.error) : "Loading…"}</div>;
+  const strips = elevation.data.zeroU.filter((i) => i.itemClass === "rack_pdu");
   return (
     <>
-      <PortsTable itemId={item.id} itemName={item.name} canFeed={source} />
-      {item.itemClass !== "generator" ? (
-        <>
-          <div className="form-section mx-[10px] mt-[14px]">Trace</div>
-          <TraceTable itemId={item.id} />
-        </>
-      ) : null}
-      {source ? (
-        <>
-          <div className="form-section mx-[10px] mt-[14px]">Feeds</div>
-          <DownstreamTables itemId={item.id} />
-        </>
-      ) : null}
+      <Heading>Rack power</Heading>
+      <RackSummaryTable summary={elevation.data.summary} only={["Power actual", "Power budget", "Current", "Heat"]} />
+      {strips.map((pdu) => (
+        <div key={pdu.id}>
+          <Heading>{pdu.name}</Heading>
+          <TraceLines itemId={pdu.id} />
+        </div>
+      ))}
     </>
   );
 }
 
-// ---------------------------------------------------------------- monitoring
-function pointValue(p: ItemPoint): string {
-  if (p.lastText) return p.lastText;
-  return formatValue(p.lastValue, p.unit, p.unit === "%" || p.unit === "W" ? 0 : 2);
-}
-
-export function MonitoringTab({ item }: { item: Item }) {
-  const [trend, setTrend] = useState<ItemPoint | null>(null);
-  const devices = useQuery({ queryKey: ["devices", "item", item.id], queryFn: ({ signal }) => getItemDevices(item.id, signal), refetchInterval: 30_000, meta: { silent: true } });
-  const points = useQuery({ queryKey: ["points", "item", item.id], queryFn: ({ signal }) => getItemPoints(item.id, signal), refetchInterval: 15_000, meta: { silent: true } });
-
-  return (
+export function PowerTab({ item }: { item: Item }) {
+  if (item.itemClass === "cabinet") return <RackPower item={item} />;
+  const source = isSource(item.itemClass);
+  const trace =
+    item.itemClass === "generator" ? null : (
+      <>
+        <Heading>Trace</Heading>
+        <TraceLines itemId={item.id} />
+      </>
+    );
+  const ports = (
     <>
-      <table className="table">
-        <thead>
-          <tr>
-            <th>Device</th>
-            <th>Protocol</th>
-            <th>Address</th>
-            <th>Poll</th>
-            <th>Comm</th>
-            <th>Last good read</th>
-            <th className="num">Points</th>
-          </tr>
-        </thead>
-        <tbody>
-          {devices.data?.length === 0 ? <Empty cols={7}>No device connection</Empty> : null}
-          {(devices.data ?? []).map((d) => (
-            <tr key={d.id}>
-              <td>#{d.id}</td>
-              <td>{d.protocol.toUpperCase()}</td>
-              <td>
-                {d.host}:{d.port}
-              </td>
-              <td>{d.pollIntervalS} s</td>
-              <td title={d.lastError ?? undefined}>
-                <span className="inline-flex items-center gap-2">
-                  <Led level={d.enabled ? statusLevel(d.commStatus) : "off"} />
-                  {d.enabled ? humanize(d.commStatus) : "Disabled"}
-                </span>
-              </td>
-              <td>{formatDateTime(d.lastSuccessAt)}</td>
-              <td className="num">{d.pointCount}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-      <table className="table table-hover border-t border-[var(--color-line-soft)]">
-        <thead>
-          <tr>
-            <th>Point</th>
-            <th>Role</th>
-            <th className="num">Value</th>
-            <th>Quality</th>
-            <th>Updated</th>
-          </tr>
-        </thead>
-        <tbody>
-          {points.isError ? <Empty cols={5}>{errorMessage(points.error)}</Empty> : null}
-          {points.data?.length === 0 ? <Empty cols={5}>No points</Empty> : null}
-          {(points.data ?? []).map((p) => (
-            <tr key={p.id} className="cursor-pointer" onClick={() => setTrend(p)}>
-              <td>
-                <button type="button" className="link" onClick={() => setTrend(p)}>
-                  {p.name}
-                </button>
-              </td>
-              <td>{humanize(p.role)}</td>
-              <td className="num">{pointValue(p)}</td>
-              <td>
-                <StatusBadge status={p.enabled ? p.quality : "unknown"}>{p.enabled ? humanize(p.quality) : "Disabled"}</StatusBadge>
-              </td>
-              <td>{formatDateTime(p.lastTs)}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-      {trend ? (
-        <Suspense fallback={null}>
-          <PointTrendModal point={trend} itemName={item.name} onClose={() => setTrend(null)} />
-        </Suspense>
-      ) : null}
+      <Heading>Ports</Heading>
+      <PortsTable itemId={item.id} itemName={item.name} canFeed={source} />
     </>
+  );
+  if (!source) {
+    return (
+      <>
+        {ports}
+        {trace}
+      </>
+    );
+  }
+  // both lists can be long: each has its own half, so all sections show at once
+  return (
+    <div className="asset-halves">
+      <div>{ports}</div>
+      <div>
+        {trace}
+        <Heading>Feeds</Heading>
+        <DownstreamTables itemId={item.id} />
+      </div>
+    </div>
   );
 }
 
@@ -141,29 +94,71 @@ export function MonitoringTab({ item }: { item: Item }) {
 const size = (bytes: number | null) =>
   bytes === null ? "—" : bytes < 1024 ? `${bytes} B` : bytes < 1024 * 1024 ? `${formatNumber(bytes / 1024, 0)} KB` : `${formatNumber(bytes / 1024 / 1024, 1)} MB`;
 
-export function AttachmentsTab({ item }: { item: Item }) {
-  const queryClient = useQueryClient();
-  const fileRef = useRef<HTMLInputElement>(null);
+function AddFileDialog({ item, onClose, onDone }: { item: Item; onClose: () => void; onDone: () => Promise<void> }) {
   const [file, setFile] = useState<File | null>(null);
-  const [kind, setKind] = useState("photo");
+  const [kind, setKind] = useState<string>("photo");
   const [description, setDescription] = useState("");
+  const upload = useMutation({
+    mutationFn: () => uploadAttachment(item.id, file!, kind, description),
+    onSuccess: async () => {
+      await onDone();
+      onClose();
+    },
+  });
+  return (
+    <Modal
+      open
+      onClose={onClose}
+      title="Add file"
+      subtitle={item.name}
+      width={480}
+      footer={
+        <>
+          <Button onClick={onClose}>Cancel</Button>
+          <Button variant="primary" disabled={!file} busy={upload.isPending} onClick={() => upload.mutate()}>
+            Upload
+          </Button>
+        </>
+      }
+    >
+      <div className="form-horizontal" style={{ "--label-width": "100px" } as CSSProperties}>
+        <Field label="File" required>
+          {(id) => (
+            <div className="pt-[4px]">
+              <input id={id} type="file" onChange={(e) => setFile(e.target.files?.[0] ?? null)} />
+              <div className="text-muted">Up to 20 MB</div>
+            </div>
+          )}
+        </Field>
+        <Field label="Kind">
+          {(id) => (
+            <Select id={id} value={kind} onChange={(e) => setKind(e.target.value)}>
+              {ATTACHMENT_KINDS.map((k) => (
+                <option key={k} value={k}>
+                  {humanize(k)}
+                </option>
+              ))}
+            </Select>
+          )}
+        </Field>
+        <Field label="Description">{(id) => <TextInput id={id} value={description} onChange={(e) => setDescription(e.target.value)} />}</Field>
+      </div>
+    </Modal>
+  );
+}
+
+/** Files of an asset: a short list with add and delete. They are saved at once, not with the form. */
+export function FilesList({ item }: { item: Item }) {
+  const canEdit = useCan("editor");
+  const queryClient = useQueryClient();
+  const [adding, setAdding] = useState(false);
   const [removing, setRemoving] = useState<Attachment | null>(null);
   const key = ["attachments", item.id];
   const list = useQuery({ queryKey: key, queryFn: ({ signal }) => getAttachments(item.id, signal), meta: { silent: true } });
-
   const refresh = async () => {
     await queryClient.invalidateQueries({ queryKey: key });
     await queryClient.invalidateQueries({ queryKey: ["items", "detail", item.id] });
   };
-  const upload = useMutation({
-    mutationFn: () => uploadAttachment(item.id, file!, kind, description),
-    onSuccess: async () => {
-      setFile(null);
-      setDescription("");
-      if (fileRef.current) fileRef.current.value = "";
-      await refresh();
-    },
-  });
   const remove = useMutation({
     mutationFn: (a: Attachment) => deleteAttachment(a.id),
     onSuccess: async () => {
@@ -173,56 +168,26 @@ export function AttachmentsTab({ item }: { item: Item }) {
   });
 
   return (
-    <>
-      <div className="flex flex-wrap items-center gap-2 px-[10px] py-2">
-        <input ref={fileRef} type="file" aria-label="File" onChange={(e) => setFile(e.target.files?.[0] ?? null)} />
-        <Select className="auto" aria-label="Kind" value={kind} onChange={(e) => setKind(e.target.value)}>
-          {ATTACHMENT_KINDS.map((k) => (
-            <option key={k} value={k}>
-              {humanize(k)}
-            </option>
-          ))}
-        </Select>
-        <TextInput className="auto !w-[260px]" aria-label="Description" placeholder="Description" value={description} onChange={(e) => setDescription(e.target.value)} />
-        <Button size="sm" icon={mdiUpload} disabled={!file} busy={upload.isPending} onClick={() => upload.mutate()}>
-          Upload
+    <div className="grid justify-items-start gap-[4px] pt-[6px]">
+      {list.data?.length === 0 ? <span className="text-muted">None</span> : null}
+      {(list.data ?? []).map((a) => (
+        <div key={a.id} className="flex items-center gap-2" title={[a.description, a.uploadedBy, formatDateTime(a.createdAt, false)].filter(Boolean).join(", ")}>
+          <a href={attachmentUrl(a.id)} target="_blank" rel="noreferrer">
+            {a.fileName}
+          </a>
+          <span className="text-muted">
+            {humanize(a.kind)}, {size(a.sizeBytes)}
+          </span>
+          {canEdit ? <ToolButton icon={mdiDeleteOutline} label={`Delete ${a.fileName}`} onClick={() => setRemoving(a)} /> : null}
+        </div>
+      ))}
+      {canEdit ? (
+        <Button size="sm" icon={mdiPlus} onClick={() => setAdding(true)}>
+          Add file
         </Button>
-        <span className="text-muted ml-auto">20 MB</span>
-      </div>
-      <table className="table">
-        <thead>
-          <tr>
-            <th>File</th>
-            <th>Kind</th>
-            <th>Description</th>
-            <th className="num">Size</th>
-            <th>Uploaded by</th>
-            <th>Uploaded</th>
-            <th className="actions" />
-          </tr>
-        </thead>
-        <tbody>
-          {list.data?.length === 0 ? <Empty cols={7}>No attachments</Empty> : null}
-          {(list.data ?? []).map((a) => (
-            <tr key={a.id}>
-              <td>
-                <a href={attachmentUrl(a.id)} target="_blank" rel="noreferrer">
-                  {a.fileName}
-                </a>
-              </td>
-              <td>{humanize(a.kind)}</td>
-              <td>{a.description ?? "—"}</td>
-              <td className="num">{size(a.sizeBytes)}</td>
-              <td>{a.uploadedBy ?? "—"}</td>
-              <td>{formatDateTime(a.createdAt, false)}</td>
-              <td className="actions">
-                <ToolButton icon={mdiDeleteOutline} label={`Delete ${a.fileName}`} onClick={() => setRemoving(a)} />
-              </td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-      <ConfirmDialog open={removing !== null} title="Delete attachment" busy={remove.isPending} onConfirm={() => removing && remove.mutate(removing)} onClose={() => setRemoving(null)}>
+      ) : null}
+      {adding ? <AddFileDialog item={item} onClose={() => setAdding(false)} onDone={refresh} /> : null}
+      <ConfirmDialog open={removing !== null} title="Delete file" busy={remove.isPending} onConfirm={() => removing && remove.mutate(removing)} onClose={() => setRemoving(null)}>
         <dl className="props">
           <dt>File</dt>
           <dd>{removing?.fileName}</dd>
@@ -230,7 +195,7 @@ export function AttachmentsTab({ item }: { item: Item }) {
           <dd>{humanize(removing?.kind)}</dd>
         </dl>
       </ConfirmDialog>
-    </>
+    </div>
   );
 }
 

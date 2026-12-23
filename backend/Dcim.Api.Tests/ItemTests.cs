@@ -135,6 +135,44 @@ public class ItemTests(DcimApiFactory factory)
     }
 
     [Fact]
+    public async Task By_location_gives_every_match_with_the_row_of_its_cabinet()
+    {
+        var (site, room) = await api.RoomAsync();
+        var row = (await api.Post($"/api/locations/{room}/rows", new { name = "A", aisleType = "cold" }))["id"]!.GetValue<long>();
+        var make = await api.MakeAsync();
+        var cabModel = await api.CabinetModelAsync(make);
+        var srv = await api.ServerModelAsync(make, 1);
+        var cab = (await api.Post("/api/items", new { name = "A01", itemClass = "cabinet", modelId = cabModel, locationId = room, status = "installed", cabinet = new { rowId = row } }))["id"]!.GetValue<long>();
+        var loose = await api.CabinetAsync(room, cabModel, name: "Z01");
+        await api.MountAsync(srv, cab, 1, name: "web-01");
+        await api.MountAsync(srv, loose, 1, name: "web-02");
+
+        var all = await api.Get($"/api/items/by-location?locationId={site}");
+        Assert.Equal(4, all["total"]!.GetValue<int>());
+        string? RowOf(string name) => all["items"]!.AsArray().Single(i => i!["name"]!.GetValue<string>() == name)!["rowName"]?.GetValue<string>();
+        Assert.Equal("A", RowOf("A01"));
+        Assert.Equal("A", RowOf("web-01"));
+        Assert.Null(RowOf("Z01"));
+        Assert.Null(RowOf("web-02"));
+
+        // a filter does not change how full a cabinet is, and only cabinets carry it
+        await api.MountAsync(await api.ServerModelAsync(make, 2), cab, 5, name: "database");
+        var cabinets = (await api.Get($"/api/items/by-location?locationId={site}&class=cabinet"))["items"]!.AsArray();
+        Assert.Equal([3, 1], cabinets.OrderBy(c => c!["name"]!.GetValue<string>()).Select(c => c!["usedU"]!.GetValue<int>()));
+        Assert.All(cabinets, c => Assert.Equal(42, c!["totalU"]!.GetValue<int>()));
+        Assert.Null(all["items"]!.AsArray().Single(i => i!["name"]!.GetValue<string>() == "web-01")!["usedU"]);
+        static IEnumerable<System.Text.Json.Nodes.JsonNode> Flat(System.Text.Json.Nodes.JsonNode? list) =>
+            list!.AsArray().SelectMany(l => Flat(l!["children"]).Prepend(l));
+        var place = Flat(await api.Get("/api/locations/tree")).Single(l => l["id"]!.GetValue<long>() == room);
+        Assert.Equal(2, place["rackCount"]!.GetValue<int>());
+        Assert.Equal(5, place["itemCount"]!.GetValue<int>());
+
+        var servers = await api.Get($"/api/items/by-location?locationId={site}&class=server&search=01");
+        Assert.Equal("web-01", servers["items"]!.AsArray().Single()!["name"]!.GetValue<string>());
+        Assert.Equal("A01", servers["items"]![0]!["cabinetName"]!.GetValue<string>());
+    }
+
+    [Fact]
     public async Task Clone_makes_numbered_copies_and_a_cabinet_with_contents()
     {
         var (_, room) = await api.RoomAsync();

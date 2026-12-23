@@ -33,6 +33,9 @@ export const DEFAULT_THRESHOLDS = {
   uUsedPct: { warn: 70, crit: 90 },
 } satisfies Record<string, Thresholds>;
 
+/** Air leaving the back of a rack and open air are meant to be warm: their own limits, the same as the default alarm rules (DefaultRules.cs). */
+export const WARM_PLACE_C: Thresholds = { warn: 40, crit: 45 };
+
 /** ok below warn, warn from warn, crit from crit; null value = off. */
 export function levelFor(value: number | null | undefined, t: Thresholds): Level {
   if (value === null || value === undefined || Number.isNaN(value)) return "off";
@@ -43,10 +46,11 @@ export function levelFor(value: number | null | undefined, t: Thresholds): Level
 
 /** Temperature scale stops, cold → hot (°C). */
 export const TEMP_STOPS: ReadonlyArray<{ at: number; color: string }> = [
-  { at: 18, color: "#2f6fd0" },
-  { at: 22, color: "#2aa876" },
-  { at: 26, color: "#e7c21f" },
-  { at: 30, color: "#d33724" },
+  { at: 18, color: "#1f5fe0" },
+  { at: 21, color: "#18b4d8" },
+  { at: 24, color: "#2ec04f" },
+  { at: 27, color: "#f4d51c" },
+  { at: 30, color: "#e3281e" },
 ];
 
 function mix(a: string, b: string, t: number): string {
@@ -56,16 +60,21 @@ function mix(a: string, b: string, t: number): string {
   return `#${c.map((v) => v.toString(16).padStart(2, "0")).join("")}`;
 }
 
-/** Colour for a temperature on the blue → green → yellow → red scale. */
-export function tempColor(celsius: number): string {
-  const first = TEMP_STOPS[0]!;
-  const last = TEMP_STOPS[TEMP_STOPS.length - 1]!;
-  if (celsius <= first.at) return first.color;
-  if (celsius >= last.at) return last.color;
-  for (let i = 1; i < TEMP_STOPS.length; i++) {
-    const lo = TEMP_STOPS[i - 1]!;
-    const hi = TEMP_STOPS[i]!;
-    if (celsius <= hi.at) return mix(lo.color, hi.color, (celsius - lo.at) / (hi.at - lo.at));
+/** Colour for a value on a scale of colour stops (low to high): the end colours beyond the ends, a blend in between. */
+export function stopColor(stops: ReadonlyArray<{ at: number; color: string }>, value: number): string {
+  const first = stops[0]!;
+  const last = stops[stops.length - 1]!;
+  if (value <= first.at) return first.color;
+  if (value >= last.at) return last.color;
+  for (let i = 1; i < stops.length; i++) {
+    const lo = stops[i - 1]!;
+    const hi = stops[i]!;
+    if (value <= hi.at) return mix(lo.color, hi.color, (value - lo.at) / (hi.at - lo.at));
   }
   return last.color;
+}
+
+/** Colour for a temperature on the fixed blue → cyan → green → yellow → red scale. */
+export function tempColor(celsius: number): string {
+  return stopColor(TEMP_STOPS, celsius);
 }

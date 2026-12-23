@@ -27,7 +27,6 @@ public class ItemModel : Entity
     public int? TotalU { get; set; }
     public string? FrontImagePath { get; set; }
     public string? RearImagePath { get; set; }
-    public bool IsCompanyStandard { get; set; }
 }
 
 [Table("model_point_templates")]

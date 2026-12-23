@@ -1,12 +1,13 @@
 import { columnVisibilityFeature, rowSortingFeature, tableFeatures, useTable } from "@tanstack/react-table";
 import type { ColumnDef, ColumnVisibilityState, RowData, SortingState } from "@tanstack/react-table";
-import { mdiMenuDown, mdiMenuUp, mdiViewColumn } from "@mdi/js";
+import { mdiArrowDown, mdiArrowUp, mdiArrowUpDown } from "@mdi/js";
 import clsx from "clsx";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import type { ReactNode } from "react";
 
-import { Button } from "@/shared/ui/Button";
 import { Icon } from "@/shared/ui/Icon";
+
+import { ColumnChooser } from "./ColumnChooser";
 
 export interface DataColumn<T extends RowData> {
   /** Also the sort key sent to the API. */
@@ -79,6 +80,31 @@ export function pageWindow(page: number, pages: number): number[] {
   return out;
 }
 
+/** Previous, page numbers, Next. */
+export function Pages({ page, pages, onPageChange }: { page: number; pages: number; onPageChange: (page: number) => void }) {
+  return (
+    <nav className="pagination ml-auto" aria-label="Pages">
+      <button type="button" disabled={page <= 1} onClick={() => onPageChange(page - 1)}>
+        Previous
+      </button>
+      {pageWindow(page, pages).map((p, i) =>
+        p === 0 ? (
+          <button type="button" key={`gap${i}`} disabled>
+            …
+          </button>
+        ) : (
+          <button type="button" key={p} className={p === page ? "active" : undefined} aria-current={p === page ? "page" : undefined} onClick={() => onPageChange(p)}>
+            {p}
+          </button>
+        ),
+      )}
+      <button type="button" disabled={page >= pages} onClick={() => onPageChange(page + 1)}>
+        Next
+      </button>
+    </nav>
+  );
+}
+
 /** Grid table with server paging and sorting, and a column chooser that remembers its choices. */
 export function DataTable<T extends RowData>({
   columns, rows, rowKey, total, page, pageSize, onPageChange, onPageSizeChange, sort, onSortChange,
@@ -86,25 +112,10 @@ export function DataTable<T extends RowData>({
 }: DataTableProps<T>) {
   const defaults = useMemo(() => Object.fromEntries(columns.filter((c) => c.defaultHidden).map((c) => [c.id, false])), [columns]);
   const [visibility, setVisibility] = useState<ColumnVisibilityState>(() => loadVisibility(storageKey, defaults));
-  const [chooserOpen, setChooserOpen] = useState(false);
-  const chooserRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (storageKey) localStorage.setItem(`dcim.columns.${storageKey}`, JSON.stringify(visibility));
   }, [storageKey, visibility]);
-
-  useEffect(() => {
-    if (!chooserOpen) return;
-    const close = (e: MouseEvent | KeyboardEvent) => {
-      if (e instanceof KeyboardEvent ? e.key === "Escape" : !chooserRef.current?.contains(e.target as Node)) setChooserOpen(false);
-    };
-    document.addEventListener("mousedown", close);
-    document.addEventListener("keydown", close);
-    return () => {
-      document.removeEventListener("mousedown", close);
-      document.removeEventListener("keydown", close);
-    };
-  }, [chooserOpen]);
 
   const defs = useMemo<Array<ColumnDef<typeof features, T>>>(
     () =>
@@ -145,23 +156,14 @@ export function DataTable<T extends RowData>({
 
   return (
     <div>
-      <div className="flex flex-wrap items-center gap-2 px-[10px] py-2">
+      <div className="flex flex-wrap items-center gap-2 px-[16px] py-[12px]">
         {toolbar}
-        <div className="relative ml-auto" ref={chooserRef}>
-          <Button size="sm" icon={mdiViewColumn} aria-haspopup="true" aria-expanded={chooserOpen} onClick={() => setChooserOpen((o) => !o)}>
-            Columns
-          </Button>
-          {chooserOpen ? (
-            <div className="dropdown-menu right-0">
-              {table.getAllLeafColumns().filter((c) => c.getCanHide()).map((c) => (
-                <label key={c.id}>
-                  <input type="checkbox" checked={c.getIsVisible()} onChange={c.getToggleVisibilityHandler()} />
-                  {byId.get(c.id)?.label ?? byId.get(c.id)?.header ?? c.id}
-                </label>
-              ))}
-            </div>
-          ) : null}
-        </div>
+        <span className="toolbar-sep ml-auto" aria-hidden="true" />
+        <ColumnChooser
+          columns={table.getAllLeafColumns().filter((c) => c.getCanHide()).map((c) => ({
+            id: c.id, label: byId.get(c.id)?.label ?? byId.get(c.id)?.header ?? c.id, visible: c.getIsVisible(), onToggle: () => c.toggleVisibility(),
+          }))}
+        />
       </div>
 
       <div className="overflow-x-auto" aria-busy={loading || undefined}>
@@ -182,7 +184,7 @@ export function DataTable<T extends RowData>({
                     {canSort ? (
                       <button type="button" className="inline-flex items-center font-bold" onClick={h.column.getToggleSortingHandler()}>
                         {col?.header}
-                        <Icon path={sorted === "desc" ? mdiMenuDown : mdiMenuUp} size={16} className={sorted ? undefined : "opacity-25"} />
+                        <Icon path={sorted === "desc" ? mdiArrowDown : sorted === "asc" ? mdiArrowUp : mdiArrowUpDown} size={14} className={clsx("sort-icon", !sorted && "idle")} />
                       </button>
                     ) : (
                       col?.header
@@ -240,25 +242,7 @@ export function DataTable<T extends RowData>({
             </select>
           </label>
         ) : null}
-        <nav className="pagination ml-auto" aria-label="Pages">
-          <button type="button" disabled={page <= 1} onClick={() => onPageChange(page - 1)}>
-            Previous
-          </button>
-          {pageWindow(page, pages).map((p, i) =>
-            p === 0 ? (
-              <button type="button" key={`gap${i}`} disabled>
-                …
-              </button>
-            ) : (
-              <button type="button" key={p} className={p === page ? "active" : undefined} aria-current={p === page ? "page" : undefined} onClick={() => onPageChange(p)}>
-                {p}
-              </button>
-            ),
-          )}
-          <button type="button" disabled={page >= pages} onClick={() => onPageChange(page + 1)}>
-            Next
-          </button>
-        </nav>
+        <Pages page={page} pages={pages} onPageChange={onPageChange} />
       </div>
     </div>
   );

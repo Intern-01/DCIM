@@ -27,6 +27,37 @@ public sealed class ItemService(
         return result;
     }
 
+    public const int MaxPlaced = 5000;
+
+    /// <summary>All matching items at once, location by location, so the page can group them by row and cabinet.</summary>
+    public async Task<PlacedItemsDto> PlacedAsync(ItemFilter filter, CancellationToken ct)
+    {
+        var index = await LocationIndex.LoadAsync(db, ct);
+        var query = Filtered(filter, index, await scope.AllowedAsync(ct));
+        var rows = await query.OrderBy(i => i.LocationId).ThenBy(i => i.Name).ThenBy(i => i.Id).Take(MaxPlaced).ToListAsync(ct);
+        foreach (var row in rows) row.LocationPath = index.Path(row.LocationId);
+        await FillSpaceAsync(rows.Where(r => r.ItemClass == ItemClasses.Cabinet).ToList(), ct);
+        return new PlacedItemsDto(rows, rows.Count < MaxPlaced ? rows.Count : await query.CountAsync(ct));
+    }
+
+    /// <summary>Used and total U of many cabinets at once; whatever the filter left out still counts as used.</summary>
+    private async Task FillSpaceAsync(List<ItemListDto> cabinets, CancellationToken ct)
+    {
+        if (cabinets.Count == 0) return;
+        var ids = cabinets.Select(c => c.Id).ToList();
+        var totals = await db.CabinetDetails.AsNoTracking().Where(d => ids.Contains(d.ItemId)).ToDictionaryAsync(d => d.ItemId, d => d.TotalU, ct);
+        var contents = (await (from i in db.Items.AsNoTracking()
+                               join m in db.Models on i.ModelId equals m.Id
+                               where i.CabinetId != null && ids.Contains(i.CabinetId.Value) && i.UPosition != null && (m.Mounting == "rackable" || m.Mounting == "shelf")
+                               select new { CabinetId = i.CabinetId!.Value, U = i.UPosition!.Value, m.RuHeight }).ToListAsync(ct)).ToLookup(c => c.CabinetId);
+        foreach (var cabinet in cabinets)
+        {
+            var totalU = totals.GetValueOrDefault(cabinet.Id, RackRules.DefaultTotalU);
+            cabinet.TotalU = totalU;
+            cabinet.UsedU = RackRules.UsedUnits(totalU, contents[cabinet.Id].Select(c => (c.U, Math.Max(1, c.RuHeight ?? 1)))).Count(x => x);
+        }
+    }
+
     /// <summary>Every item matching the filter (for exports), capped.</summary>
     public async Task<List<ItemListDto>> AllAsync(ItemFilter filter, int max, CancellationToken ct)
     {
@@ -61,11 +92,15 @@ public sealed class ItemService(
                from k in kj.DefaultIfEmpty()
                join c0 in db.Items on i.CabinetId equals c0.Id into cj
                from c in cj.DefaultIfEmpty()
+               join d0 in db.CabinetDetails on (i.CabinetId ?? i.Id) equals d0.ItemId into dj
+               from d in dj.DefaultIfEmpty()
+               join r0 in db.Rows on d.RowId equals r0.Id into rj
+               from r in rj.DefaultIfEmpty()
                select new ItemListDto
                {
                    Id = i.Id, Name = i.Name, ItemClass = i.ItemClass, Status = i.Status, MakeName = k.Name, ModelName = m.Name,
                    RuHeight = m.RuHeight, LocationId = i.LocationId, CabinetId = i.CabinetId, CabinetName = c.Name,
-                   UPosition = i.UPosition, Face = i.Face, SerialNo = i.SerialNo, AssetTag = i.AssetTag, Hostname = i.Hostname,
+                   RowName = r.Name, UPosition = i.UPosition, Face = i.Face, SerialNo = i.SerialNo, AssetTag = i.AssetTag, Hostname = i.Hostname,
                    MgmtIp = i.MgmtIp, Customer = i.Customer, Department = i.Department, Owner = i.Owner, BudgetedW = i.BudgetedW,
                    CreatedAt = i.CreatedAt, UpdatedAt = i.UpdatedAt,
                };
@@ -88,7 +123,8 @@ public sealed class ItemService(
         return new ItemDto
         {
             Id = i.Id, Name = i.Name, Alias = i.Alias, ItemClass = i.ItemClass, ModelId = i.ModelId, ModelName = model?.Name,
-            MakeName = make, Mounting = model?.Mounting, RuHeight = model?.RuHeight, LocationId = i.LocationId,
+            MakeName = make, Mounting = model?.Mounting, RuHeight = model?.RuHeight, WidthMm = i.WidthMm ?? model?.WidthMm,
+            HeightMm = i.HeightMm ?? model?.HeightMm, DepthMm = i.DepthMm ?? model?.DepthMm, Size = SizeDto.Of(i), ModelSize = SizeDto.Of(model), LocationId = i.LocationId,
             LocationPath = index.Path(i.LocationId), CabinetId = i.CabinetId, CabinetName = cabinetName, UPosition = i.UPosition,
             Face = i.Face, Rails = i.Rails, ZeroUSide = i.ZeroUSide, SensorPosition = i.SensorPosition, GridCol = i.GridCol,
             GridRow = i.GridRow, RotationDeg = i.RotationDeg, SerialNo = i.SerialNo, AssetTag = i.AssetTag, Function = i.Function,
@@ -140,11 +176,11 @@ public sealed class ItemService(
         if (dto.ItemClass != item.ItemClass) throw ApiException.Conflict("The class of an item cannot be changed. Create a new item instead.");
         var (model, locationId, placement, customJson) = await ValidateAsync(dto, item, ct);
         if (item.GridCol is { } col && item.GridRow is { } row && placement is null && !ItemRules.IsOffFloor(dto.Status)
-            && locationId == item.LocationId && model.Id != item.ModelId)
+            && locationId == item.LocationId && (model.Id != item.ModelId || (dto.Size ?? new SizeDto()) != SizeDto.Of(item)))
         {
-            // a different model can have a bigger footprint: it must still fit where the item stands
+            // a different model or size can have a bigger footprint: it must still fit where the item stands
             var plan = await floorRules.PlanAsync(locationId, ct);
-            await floorRules.CheckAsync(plan, item.Id, item.Name, item.ItemClass, model, col, row, item.RotationDeg, ct);
+            await floorRules.CheckAsync(plan, item.Id, item.Name, item.ItemClass, model, dto.Size, col, row, item.RotationDeg, ct);
         }
 
         await using var tx = await OwnTransactionAsync(ct);
@@ -229,7 +265,7 @@ public sealed class ItemService(
     {
         await cloneValidator.EnsureValidAsync(dto, ct);
         var source = await db.Items.AsNoTracking().FirstOrDefaultAsync(i => i.Id == id, ct) ?? throw ApiException.NotFound("Item", id);
-        if (dto.WithContents && source.ItemClass != ItemClasses.Cabinet) throw ApiException.Invalid("withContents", "Only cabinets have contents.");
+        if (dto.WithContents && source.ItemClass != ItemClasses.Cabinet) throw ApiException.Invalid("withContents", "Only racks have contents.");
         var uniqueKeys = (await db.CustomFieldDefs.AsNoTracking().Where(d => d.IsUnique).Select(d => d.Id).ToListAsync(ct))
             .Select(k => k.ToString()).ToHashSet();
         var contents = dto.WithContents ? await db.Items.AsNoTracking().Where(c => c.CabinetId == id).OrderBy(c => c.Id).ToListAsync(ct) : [];
@@ -264,7 +300,7 @@ public sealed class ItemService(
             LocationId = locationId, CabinetId = cabinetId, SensorPosition = s.SensorPosition, RotationDeg = s.RotationDeg,
             Function = s.Function, Owner = s.Owner, Department = s.Department, Customer = s.Customer, BudgetedW = s.BudgetedW,
             Status = ItemStatuses.Planned, PoNo = s.PoNo, PurchaseDate = s.PurchaseDate, WarrantyExpiry = s.WarrantyExpiry,
-            Vendor = s.Vendor, CustomFields = JsonSerializer.Serialize(custom),
+            Vendor = s.Vendor, CustomFields = JsonSerializer.Serialize(custom), WidthMm = s.WidthMm, DepthMm = s.DepthMm, HeightMm = s.HeightMm,
         };
         db.Items.Add(copy);
         await db.SaveChangesAsync(ct);
@@ -357,7 +393,7 @@ public sealed class ItemService(
         {
             if (dto.CabinetId is not null && dto.LocationId is null)
                 locationId = await db.Items.Where(c => c.Id == dto.CabinetId).Select(c => (long?)c.LocationId).FirstOrDefaultAsync(ct)
-                             ?? throw ApiException.Invalid("cabinetId", $"Cabinet {dto.CabinetId} does not exist.");
+                             ?? throw ApiException.Invalid("cabinetId", $"Rack {dto.CabinetId} does not exist.");
             else locationId = dto.LocationId ?? throw ApiException.Invalid("locationId", "Location is required.");
             var loc = await db.Locations.AsNoTracking().FirstOrDefaultAsync(l => l.Id == locationId, ct)
                       ?? throw ApiException.Invalid("locationId", $"Location {locationId} does not exist.");
@@ -369,12 +405,12 @@ public sealed class ItemService(
             throw ApiException.Conflict($"An item named {name} already exists in this location.");
 
         if (dto.Cabinet?.RowId is { } rowId && !await db.Rows.AnyAsync(r => r.Id == rowId && r.RoomId == locationId, ct))
-            throw ApiException.Invalid("cabinet.rowId", "The row must belong to the cabinet's room.");
+            throw ApiException.Invalid("cabinet.rowId", "The row must belong to the rack's room.");
 
         var required = await db.RequiredFields.AsNoTracking().Where(r => r.ItemClass == dto.ItemClass).Select(r => r.FieldName).ToListAsync(ct);
         var missing = required.Where(f => ItemRules.RequirableFields.TryGetValue(f, out var get) && IsBlank(get(dto))).ToList();
         if (missing.Count > 0)
-            throw ApiException.Invalid(missing.ToDictionary(f => ToCamel(f), f => new[] { $"{ItemRules.FieldLabel(f)} is required for {dto.ItemClass} items." }));
+            throw ApiException.Invalid(missing.ToDictionary(f => ToCamel(f), f => new[] { $"{ItemRules.FieldLabel(f)} is required for {(dto.ItemClass == ItemClasses.Cabinet ? "rack" : dto.ItemClass.Replace('_', ' '))} items." }));
 
         var customJson = await customFields.ValidateAsync(dto.ItemClass, dto.CustomFields, current?.Id, ct);
         return (model, locationId, placement, customJson);
@@ -389,6 +425,7 @@ public sealed class ItemService(
         i.Owner = Clean(d.Owner); i.Department = Clean(d.Department); i.Customer = Clean(d.Customer); i.Hostname = Clean(d.Hostname);
         i.MgmtIp = Clean(d.MgmtIp); i.BudgetedW = d.BudgetedW; i.Status = d.Status; i.PoNo = Clean(d.PoNo); i.PurchaseDate = d.PurchaseDate;
         i.InstallDate = d.InstallDate; i.WarrantyExpiry = d.WarrantyExpiry; i.Vendor = Clean(d.Vendor); i.CustomFields = customJson;
+        i.WidthMm = d.Size?.WidthMm; i.DepthMm = d.Size?.DepthMm; i.HeightMm = d.Size?.HeightMm;
         if (p is null) Unmount(i);
         else { i.CabinetId = p.CabinetId; i.UPosition = p.UPosition; i.Face = p.Face; i.Rails = p.Rails; i.ZeroUSide = p.ZeroUSide; }
     }

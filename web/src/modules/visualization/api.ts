@@ -1,5 +1,8 @@
 import { apiFetch } from "@/shared/api/apiFetch";
 import type { Paged } from "@/shared/api/apiFetch";
+import { toWrite } from "@/modules/assets/api";
+import type { Item } from "@/modules/assets/api";
+import type { Size } from "@/shared/ui/SizeInputs";
 
 export interface SceneGrid {
   cols: number;
@@ -79,7 +82,7 @@ export interface SceneObject {
   makeName: string | null;
   modelName: string | null;
   customer: string | null;
-  /** Top-left tile of the footprint; null for sensors mounted in racks. */
+  /** Top-left corner of the footprint in tiles; null for sensors mounted in racks. */
   gridCol: number | null;
   gridRow: number | null;
   rotationDeg: number;
@@ -88,6 +91,9 @@ export interface SceneObject {
   widthMm: number;
   depthMm: number;
   heightMm: number;
+  /** Own size (empty parts follow the model), and the size it has without one. */
+  size?: Size;
+  modelSize?: Size;
   tiles: string | null;
   commStatus: "none" | "unknown" | "online" | "offline";
   alarm: { state: "none" | "warning" | "critical"; count: number };
@@ -104,6 +110,26 @@ export interface SceneEnvironment {
   sensorCount: number;
 }
 
+/** A part of the room on its plan (a hall, a UPS room, a yard), in metres from the top-left corner. */
+export interface SceneArea {
+  id: number;
+  name: string;
+  leftM: number;
+  topM: number;
+  lengthM: number;
+  widthM: number;
+  boundary: "wall" | "fence" | "none";
+  doorSide: "top" | "bottom" | "left" | "right" | null;
+  /** Centre of the door, along its side from the left or top. */
+  doorAtM: number | null;
+}
+
+/** A tile of the grid, counted from 0 at the top-left corner; parts of a tile are allowed for a point on the floor. */
+export interface Tile {
+  col: number;
+  row: number;
+}
+
 export interface Scene {
   roomId: number;
   roomName: string;
@@ -114,6 +140,15 @@ export interface Scene {
   unplacedCount: number;
   generatedAt: string;
   environment?: SceneEnvironment | null;
+  areas?: SceneArea[];
+  /** Floor vents: tiles that let cold air out of the raised floor. */
+  vents?: Tile[];
+}
+
+/** What is mounted in one rack, for its front in the 3D view. */
+export interface RackFront {
+  cabinetId: number;
+  items: Array<{ id: number; name: string; itemClass: string; ruHeight: number; uPosition: number; face: "front" | "back" | "both" | null; status: string }>;
 }
 
 export interface Footprint {
@@ -144,6 +179,7 @@ export interface NewPlacedItem {
   status: string;
   customer?: string | null;
   powerLimitKw?: number | null;
+  size?: Size | null;
 }
 
 export interface PlacementWrite {
@@ -225,6 +261,7 @@ export interface ElevationItem {
   face: "front" | "back" | "both" | null;
   zeroUSide: string | null;
   budgetedW: number | null;
+  depthMm?: number | null;
 }
 
 export interface RackSummary {
@@ -257,6 +294,9 @@ export interface Elevation {
   zeroU: ElevationItem[];
   unpositioned: ElevationItem[];
   summary: RackSummary;
+  /** Outside size from the cabinet's model. */
+  widthMm?: number | null;
+  depthMm?: number | null;
 }
 
 export interface TrendSeries {
@@ -285,6 +325,7 @@ export const getScene = (roomId: number, signal?: AbortSignal) => apiFetch<Scene
 export const getUnplaced = (roomId: number, signal?: AbortSignal) => apiFetch<UnplacedItem[]>(`/api/floorplans/${roomId}/unplaced`, { signal });
 export const getFloorPlan = (roomId: number, signal?: AbortSignal) => apiFetch<FloorPlan>(`/api/floorplans/${roomId}`, { signal });
 export const putFloorPlan = (roomId: number, body: FloorPlanWrite) => apiFetch<FloorPlan>(`/api/floorplans/${roomId}`, { method: "PUT", body });
+export const getRackFronts = (roomId: number, signal?: AbortSignal) => apiFetch<RackFront[]>(`/api/floorplans/${roomId}/rack-fronts`, { signal });
 export const getElevation = (cabinetId: number, signal?: AbortSignal) => apiFetch<Elevation>(`/api/racks/${cabinetId}/elevation`, { signal });
 export const getModels = (itemClass: string, signal?: AbortSignal) =>
   apiFetch<Paged<Model>>("/api/models", { query: { class: itemClass, pageSize: 200, sort: "name" }, signal }).then((p) => p.items);
@@ -294,9 +335,25 @@ export const placeItem = (roomId: number, body: PlacementWrite) =>
   apiFetch<Placement>(`/api/floorplans/${roomId}/placements`, { method: "POST", body, toastError: false });
 export const movePlacement = (roomId: number, itemId: number, body: { gridCol?: number; gridRow?: number; rotationDeg?: number }) =>
   apiFetch<Placement>(`/api/floorplans/${roomId}/placements/${itemId}`, { method: "PATCH", body, toastError: false });
+export const resizePlacement = (roomId: number, itemId: number, size: Size) =>
+  apiFetch<Placement>(`/api/floorplans/${roomId}/placements/${itemId}/size`, { method: "PUT", body: size, toastError: false });
 export const removePlacement = (roomId: number, itemId: number) =>
   apiFetch<void>(`/api/floorplans/${roomId}/placements/${itemId}`, { method: "DELETE", toastError: false });
+export const patchVents = (roomId: number, body: { add: ReadonlyArray<Tile>; remove: ReadonlyArray<Tile> }) =>
+  apiFetch<Tile[]>(`/api/floorplans/${roomId}/vents`, { method: "PATCH", body, toastError: false });
 export const deleteItem = (itemId: number) => apiFetch<void>(`/api/items/${itemId}`, { method: "DELETE", toastError: false });
+
+/**
+ * Undo of "Add" in the layout editor: the API keeps installed assets from being deleted,
+ * so an asset added as Installed is set back to Planned first, then deleted (both steps are audited).
+ */
+export async function discardCreatedItem(itemId: number) {
+  const item = await apiFetch<Item>(`/api/items/${itemId}`, { toastError: false });
+  if (item.status === "installed") {
+    await apiFetch<Item>(`/api/items/${itemId}`, { method: "PUT", body: { ...toWrite(item), status: "planned" }, toastError: false });
+  }
+  await deleteItem(itemId);
+}
 
 export function uploadBackground(roomId: number, file: File, png?: Blob) {
   const form = new FormData();

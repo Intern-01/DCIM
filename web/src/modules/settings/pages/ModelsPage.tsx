@@ -30,7 +30,6 @@ const COLUMNS: ReadonlyArray<DataColumn<Model>> = [
   { id: "typicalW", header: "Typical (W)", sortable: true, numeric: true, defaultHidden: true, cell: (m) => formatNumber(m.typicalW, 0) },
   { id: "psuCount", header: "PSUs", sortable: true, numeric: true, defaultHidden: true, cell: (m) => m.psuCount ?? "—" },
   { id: "images", header: "Images", cell: (m) => [m.hasFrontImage ? "Front" : null, m.hasRearImage ? "Rear" : null].filter(Boolean).join(", ") || "—" },
-  { id: "isCompanyStandard", header: "Standard", sortable: true, cell: (m) => (m.isCompanyStandard ? "Yes" : "—") },
   { id: "itemCount", header: "Items", sortable: true, numeric: true, cell: (m) => m.itemCount.toLocaleString("en-GB") },
 ];
 

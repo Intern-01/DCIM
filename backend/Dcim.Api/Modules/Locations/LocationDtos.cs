@@ -8,7 +8,7 @@ public record LocationDto(
 
 public record LocationTreeNode(
     long Id, string Code, string Name, string Level, string SpaceType, bool CanContainAssets, string Status,
-    int ItemCount, List<LocationTreeNode> Children);
+    int ItemCount, int RackCount, List<LocationTreeNode> Children);
 
 public record LocationWriteDto(
     string Code, string Name, string Level, long? ParentId, string SpaceType = "other", bool CanContainAssets = false,

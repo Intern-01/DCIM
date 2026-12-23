@@ -60,7 +60,7 @@ Set-Location web; pnpm typecheck; pnpm lint; pnpm test; pnpm build
 ## Layout
 | Folder | Content |
 |---|---|
-| `backend/Dcim.Api` | ASP.NET Core API; `Database/DcimDb_pg.sql` (schema) and `DcimSeed_pg.sql` (demo data) |
+| `backend/Dcim.Api` | ASP.NET Core API; `Database/DcimDb_pg.sql` (schema) `DcimSeed_pg.sql` (demo data) and `DcimDemoFloor_pg.sql` (the 200-rack demo floor, loaded after it) |
 | `backend/Dcim.DeviceSimulator` | Simulated UPS, generator, CRAC, PDUs and sensors |
 | `backend/Dcim.Api.Tests` | Integration tests |
 | `web` | React 19 + Vite + TypeScript; Three.js through react-three-fiber |

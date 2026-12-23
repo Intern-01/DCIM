@@ -14,9 +14,9 @@ interface Health {
   checks: Array<{ name: string; status: string }>;
 }
 
-interface DeviceRow {
-  enabled: boolean;
-  commStatus: "online" | "offline" | "unknown";
+interface DeviceSummary {
+  enabled: number;
+  online: number;
 }
 
 const HEALTH_LEVEL: Record<Health["status"], Level> = { Healthy: "ok", Degraded: "warn", Unhealthy: "crit" };
@@ -56,7 +56,7 @@ export function StatusBar() {
   });
   const devices = useQuery({
     queryKey: ["devices", "status-bar"],
-    queryFn: ({ signal }) => apiFetch<DeviceRow[]>("/api/devices", { signal }),
+    queryFn: ({ signal }) => apiFetch<DeviceSummary>("/api/devices/summary", { signal }),
     refetchInterval: LIVE_REFETCH_MS * 3,
     retry: false,
     meta: { silent: true },
@@ -65,9 +65,8 @@ export function StatusBar() {
   const apiLevel: Level = health.isError ? "crit" : health.data ? HEALTH_LEVEL[health.data.status] : "off";
   const apiText = health.isError ? "Offline" : health.data ? HEALTH_TEXT[health.data.status] : "…";
 
-  const enabled = (devices.data ?? []).filter((d) => d.enabled);
-  const online = enabled.filter((d) => d.commStatus === "online").length;
-  const deviceLevel: Level = devices.isError || !devices.data ? "off" : online === enabled.length ? "ok" : online === 0 ? "crit" : "warn";
+  const { enabled, online } = devices.data ?? { enabled: 0, online: 0 };
+  const deviceLevel: Level = devices.isError || !devices.data ? "off" : online === enabled ? "ok" : online === 0 ? "crit" : "warn";
 
   return (
     <footer className="statusbar">
@@ -83,7 +82,7 @@ export function StatusBar() {
       ))}
       <span>
         <Led level={deviceLevel} />
-        Devices {devices.data && !devices.isError ? `${online} / ${enabled.length} online` : "—"}
+        Devices {devices.data && !devices.isError ? `${online} / ${enabled} online` : "—"}
       </span>
       <span className="ml-auto">
         <Clock />

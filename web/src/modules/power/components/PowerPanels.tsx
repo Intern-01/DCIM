@@ -14,7 +14,7 @@ import { LinkDialog } from "./LinkDialog";
 import type { LinkDraft } from "./LinkDialog";
 import { ItemLink } from "./PowerViews";
 
-export { DownstreamTables, TraceTable } from "./PowerViews";
+export { DownstreamTables, TraceLines, TraceTable } from "./PowerViews";
 
 /** The item's power ports, what each is plugged into, and add / edit / remove for each link. */
 export function PortsTable({ itemId, itemName, canFeed }: { itemId: number; itemName: string; canFeed: boolean }) {

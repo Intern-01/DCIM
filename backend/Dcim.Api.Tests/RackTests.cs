@@ -62,6 +62,43 @@ public class RackTests(DcimApiFactory factory)
     }
 
     [Fact]
+    public async Task Elevation_and_item_carry_the_size_of_the_model()
+    {
+        var (_, room) = await api.RoomAsync();
+        var make = await api.MakeAsync();
+        var model = TestApi.Id(await api.Post("/api/models", new
+        {
+            makeId = make, name = $"Rack {Guid.NewGuid():N}", itemClass = "cabinet", mounting = "free_standing", totalU = 42, widthMm = 750, heightMm = 2000, depthMm = 1200,
+        }));
+        var cab = await api.CabinetAsync(room, model);
+        var elevation = await api.Get($"/api/racks/{cab}/elevation");
+        Assert.Equal(750, elevation["widthMm"]!.GetValue<double>());
+        Assert.Equal(1200, elevation["depthMm"]!.GetValue<double>());
+        var item = await api.Get($"/api/items/{cab}");
+        Assert.Equal(2000, item["heightMm"]!.GetValue<double>());
+    }
+
+    [Fact]
+    public async Task A_mounted_item_can_have_its_own_depth_and_a_copy_keeps_it()
+    {
+        var (_, room) = await api.RoomAsync();
+        var make = await api.MakeAsync();
+        var cab = await api.CabinetAsync(room, await api.CabinetModelAsync(make));
+        var model = await api.ServerModelAsync(make);
+        object Body(string cls, object size) => new { name = TestApi.U("S"), itemClass = cls, modelId = model, cabinetId = cab, uPosition = 1, face = "front", size };
+        var srv = TestApi.Id(await api.Post("/api/items", Body("server", new { depthMm = 790 })));
+        var elevation = await api.Get($"/api/racks/{cab}/elevation");
+        Assert.Equal(790, elevation["items"]![0]!["depthMm"]!.GetValue<double>());
+        var copy = (await api.Post($"/api/items/{srv}/clone", new { count = 1 })).AsArray()[0]!;
+        Assert.Equal(790, copy["size"]!["depthMm"]!.GetValue<double>());
+
+        var p = await api.Problem(await api.PostRaw("/api/items", Body("server", new { depthMm = 0 })), HttpStatusCode.BadRequest);
+        Assert.NotNull(p["errors"]!["size.depthMm"]);
+        var sensor = await api.ModelAsync(make, "sensor", "none");
+        await api.Problem(await api.PostRaw("/api/items", new { name = TestApi.U("TH"), itemClass = "sensor", modelId = sensor, locationId = room, size = new { widthMm = 50 } }), HttpStatusCode.BadRequest);
+    }
+
+    [Fact]
     public async Task Free_standing_equipment_cannot_go_in_a_rack()
     {
         var (_, make, cab, _) = await SetupAsync();

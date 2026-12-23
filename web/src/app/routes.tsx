@@ -42,15 +42,14 @@ const appRoutes: RouteObject[] = [
   {
     element: <AppLayout />,
     children: [
-      { index: true, element: <Navigate to="/dashboard/overview" replace /> },
+      { index: true, element: <Navigate to="/visualization" replace /> },
 
       { path: "dashboard", element: <Navigate to="/dashboard/overview" replace /> },
       { path: "dashboard/:page", lazy: page(() => import("@/modules/dashboard/pages/DashboardPage"), "DashboardPage") },
 
       { path: "visualization", element: <VisualizationPage /> },
 
-      { path: "assets", lazy: page(() => import("@/modules/assets/pages/AssetsPage"), "AssetsPage") },
-      { path: "assets/:id", lazy: page(() => import("@/modules/assets/pages/ItemPage"), "ItemPage") },
+      { path: "assets/:id?", lazy: page(() => import("@/modules/assets/pages/AssetsPage"), "AssetsPage") },
 
       { path: "power", lazy: page(() => import("@/modules/power/pages/PowerPage"), "PowerPage") },
       { path: "monitoring", lazy: page(() => import("@/modules/monitoring/pages/MonitoringPage"), "MonitoringPage") },

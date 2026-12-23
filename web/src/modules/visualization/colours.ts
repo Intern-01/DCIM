@@ -1,7 +1,8 @@
-import { levelFor } from "@/shared/thresholds";
+import { levelFor, WARM_PLACE_C } from "@/shared/thresholds";
 import type { Level, Thresholds } from "@/shared/thresholds";
 
-import type { SceneObject } from "./api";
+import type { Scene, SceneObject } from "./api";
+import { isOutdoors } from "./areas";
 
 export type ColourMode = "status" | "temperature" | "power" | "space";
 
@@ -11,6 +12,9 @@ export const COLOUR_MODES: ReadonlyArray<{ value: ColourMode; label: string; uni
   { value: "power", label: "Power used", unit: "%" },
   { value: "space", label: "U used", unit: "%" },
 ];
+
+/** Floor colours of the aisles: cold air comes up at the rack fronts, warm air leaves at their backs. */
+export const AISLE_COLOR = { cold: "#8cc4ee", hot: "#f0a39a" } as const;
 
 export type ModeThresholds = Record<Exclude<ColourMode, "status">, Thresholds>;
 
@@ -34,6 +38,12 @@ export function statusLevel(o: SceneObject): Level {
 /** Active alarm of an object (its own, or for a rack anything inside it): crit / warn, or null. Drawn in every colour mode. */
 export function alarmLevel(o: SceneObject): "crit" | "warn" | null {
   return o.alarm.state === "critical" ? "crit" : o.alarm.state === "warning" ? "warn" : null;
+}
+
+/** Level of a sensor's own reading. The back of a rack and a fenced yard are warm places with their own limits. */
+export function sensorLevel(o: SceneObject, inlet: Thresholds, scene: Pick<Scene, "areas" | "grid">): Level {
+  const warm = Boolean(o.sensor?.sensorPosition?.startsWith("rear")) || isOutdoors(o, scene);
+  return levelFor(o.sensor?.temperatureC, warm ? WARM_PLACE_C : inlet);
 }
 
 /** Level a rack is drawn in for the chosen colour mode. Other equipment only has a level in Status mode. */

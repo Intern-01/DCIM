@@ -144,18 +144,18 @@ export function ElevationReportPage() {
               <Checkbox label="Model pictures" checked={images} onChange={(e) => setImages(e.target.checked)} />
             </div>
           </div>
-          <table className="table table-hover" aria-label="Cabinets">
+          <table className="table table-hover" aria-label="Racks">
             <thead>
               <tr>
                 <th className="w-[28px]">
                   <input
                     type="checkbox"
-                    aria-label="All cabinets"
+                    aria-label="All racks"
                     checked={list.length > 0 && chosen.length === list.length}
                     onChange={(e) => setPicked(e.target.checked ? null : new Set())}
                   />
                 </th>
-                <th>Cabinet</th>
+                <th>Rack</th>
                 <th>Status</th>
               </tr>
             </thead>
@@ -163,7 +163,7 @@ export function ElevationReportPage() {
               {list.length === 0 ? (
                 <tr>
                   <td colSpan={3} className="table-empty">
-                    {cabinets.isPending && roomId !== null ? "Loading…" : "No cabinets"}
+                    {cabinets.isPending && roomId !== null ? "Loading…" : "No racks"}
                   </td>
                 </tr>
               ) : null}
@@ -188,7 +188,7 @@ export function ElevationReportPage() {
         <div className="print-area flex min-w-0 flex-1 flex-col gap-[15px]">
           {chosen.length === 0 ? (
             <Box title="Sheets">
-              <div className="table-empty">No cabinets chosen</div>
+              <div className="table-empty">No racks chosen</div>
             </Box>
           ) : null}
           {loaded.map((d) => (

@@ -15,6 +15,7 @@ public class DcimDbContext(DbContextOptions<DcimDbContext> options) : DbContext(
     public DbSet<UserLocationScope> UserLocationScopes => Set<UserLocationScope>();
     public DbSet<Row> Rows => Set<Row>();
     public DbSet<FloorPlan> FloorPlans => Set<FloorPlan>();
+    public DbSet<FloorArea> FloorAreas => Set<FloorArea>();
     public DbSet<Make> Makes => Set<Make>();
     public DbSet<ItemModel> Models => Set<ItemModel>();
     public DbSet<ModelPointTemplate> ModelPointTemplates => Set<ModelPointTemplate>();

@@ -1,5 +1,7 @@
 import { numberOrNull, textOrNull } from "@/modules/settings/api";
 
+import type { Size } from "@/shared/ui/SizeInputs";
+
 import { POWER_CLASSES } from "./api";
 import type { CustomValues, Item, ItemWrite } from "./api";
 
@@ -8,6 +10,8 @@ export interface ItemForm {
   itemClass: string;
   makeName: string;
   modelId: string;
+  /** Own size, set in Edit layout: shown here and sent back as it is. */
+  size: Size | null;
   serialNo: string;
   rowId: string;
   powerLimitKw: string;
@@ -65,6 +69,7 @@ export function formFrom(item: Item | null, d: NewItemDefaults = {}): ItemForm {
     itemClass: item?.itemClass ?? d.itemClass ?? "server",
     makeName: item?.makeName ?? "",
     modelId: t(item?.modelId),
+    size: item?.size ?? null,
     serialNo: t(item?.serialNo),
     rowId: t(item?.cabinet?.rowId),
     powerLimitKw: t(item?.cabinet?.powerLimitKw),
@@ -102,6 +107,16 @@ export function formFrom(item: Item | null, d: NewItemDefaults = {}): ItemForm {
     warrantyExpiry: t(item?.warrantyExpiry),
     vendor: t(item?.vendor),
     customFields: item?.customFields ?? {},
+  };
+}
+
+/** The size the item has with the model chosen in the form: its own, part by part, else the model's. */
+export function sizeOf(f: ItemForm, item: Item | null, model: Size | undefined): Partial<Size> | null {
+  if (item && f.modelId === t(item.modelId)) return item;
+  return {
+    widthMm: f.size?.widthMm ?? model?.widthMm ?? null,
+    depthMm: f.size?.depthMm ?? model?.depthMm ?? null,
+    heightMm: f.size?.heightMm ?? model?.heightMm ?? null,
   };
 }
 
@@ -153,6 +168,7 @@ export function bodyFrom(f: ItemForm, mounting: string | null | undefined): Item
     installDate: textOrNull(f.installDate),
     warrantyExpiry: textOrNull(f.warrantyExpiry),
     vendor: textOrNull(f.vendor),
+    size: fit === "sensor" ? null : f.size,
     customFields: Object.fromEntries(
       Object.entries(f.customFields).filter(([, v]) => v !== null && v !== "" && !(Array.isArray(v) && v.length === 0) && v !== false),
     ),

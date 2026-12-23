@@ -26,10 +26,10 @@ test("levelFor applies warn and critical thresholds", () => {
 });
 
 test("tempColor clamps at the ends and blends between stops", () => {
-  expect(tempColor(10)).toBe("#2f6fd0");
-  expect(tempColor(35)).toBe("#d33724");
-  expect(tempColor(22)).toBe("#2aa876");
-  expect(tempColor(24)).toMatch(/^#[0-9a-f]{6}$/);
+  expect(tempColor(10)).toBe("#1f5fe0");
+  expect(tempColor(35)).toBe("#e3281e");
+  expect(tempColor(24)).toBe("#2ec04f");
+  expect(tempColor(22)).toMatch(/^#[0-9a-f]{6}$/);
 });
 
 test("pageWindow keeps the first, last and nearby pages", () => {

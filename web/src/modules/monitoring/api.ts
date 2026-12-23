@@ -1,6 +1,7 @@
 import { apiFetch, apiUrl } from "@/shared/api/apiFetch";
 
 import type { ItemPoint } from "@/modules/assets/api";
+import { formatValue } from "@/shared/format";
 
 export const PROTOCOLS = ["snmp", "modbus", "bacnet"] as const;
 export const COMM_STATUSES = ["online", "offline", "unknown"] as const;
@@ -14,9 +15,10 @@ export const DEFAULT_PORT: Record<string, number> = { snmp: 161, modbus: 502, ba
 export const POINT_ROLES = [
   "temperature", "humidity",
   "pdu_kw", "pdu_inlet_a", "pdu_voltage", "pdu_kwh",
-  "ups_mode", "ups_load_pct", "ups_battery_pct", "ups_runtime_min", "ups_output_kw", "ups_output_v", "ups_output_a", "ups_input_v", "ups_frequency", "ups_alarm",
+  "ups_mode", "ups_load_pct", "ups_battery_pct", "ups_battery_temp", "ups_runtime_min", "ups_output_kw", "ups_output_v", "ups_output_a", "ups_input_v", "ups_frequency", "ups_alarm",
   "gen_status", "gen_mode", "gen_output_kw", "gen_output_v", "gen_output_a", "gen_frequency", "gen_fuel_pct", "gen_run_hours", "gen_engine_temp", "gen_oil_pressure", "gen_battery_v", "gen_alarm",
   "crac_status", "crac_supply_temp", "crac_return_temp", "crac_alarm",
+  "server_inlet_temp", "server_cpu_temp", "server_power_w", "server_alarm",
 ] as const;
 
 export const protocolLabel = (p: string) => (p === "bacnet" ? "BACnet/IP" : p === "modbus" ? "Modbus TCP" : p.toUpperCase());
@@ -109,11 +111,22 @@ export interface DeviceTest {
   points: DeviceTestPoint[];
 }
 
+/** What connecting an item gives it: its model's readings, the protocols their addresses fit, and whether they need the {n} number. */
+export interface DeviceTemplate {
+  protocols: string[];
+  needsIndex: boolean;
+  readings: string[];
+}
+
 export interface ApplyTemplateResult {
   created: number;
   skipped: number;
   points: PointRow[];
 }
+
+/** A point's last value as text: its label, or the figure with its unit. */
+export const pointValue = (p: Pick<PointRow, "lastValue" | "lastText" | "unit">) =>
+  p.lastText || formatValue(p.lastValue, p.unit, p.unit === "%" || p.unit === "W" ? 0 : 2);
 
 export const MONITORING_KEY = ["monitoring"] as const;
 export const deviceKey = (id: number) => [...MONITORING_KEY, "device", id] as const;
@@ -122,7 +135,14 @@ export const devicePointsKey = (id: number) => [...MONITORING_KEY, "points", id]
 export const getDevices = (filter: { protocol?: string; status?: string }, signal?: AbortSignal) =>
   apiFetch<DeviceRow[]>("/api/devices", { query: { protocol: filter.protocol || undefined, status: filter.status || undefined }, signal });
 export const getDevice = (id: number, signal?: AbortSignal) => apiFetch<DeviceRow>(`/api/devices/${id}`, { signal });
-export const createDevice = (body: DeviceWrite) => apiFetch<DeviceRow>("/api/devices", { method: "POST", body, toastError: false });
+export const getItemDevices = (itemId: number, signal?: AbortSignal) => apiFetch<DeviceRow[]>("/api/devices", { query: { itemId }, signal });
+/** Every device in a rack, and their points. */
+export const getRackDevices = (cabinetId: number, signal?: AbortSignal) => apiFetch<DeviceRow[]>("/api/devices", { query: { cabinetId }, signal });
+export const getRackPoints = (cabinetId: number, signal?: AbortSignal) => apiFetch<PointRow[]>("/api/points", { query: { cabinetId }, signal });
+export const getDeviceTemplate = (itemId: number, signal?: AbortSignal) => apiFetch<DeviceTemplate>("/api/devices/template", { query: { itemId }, signal });
+/** Adds a device with the readings of its item's model. */
+export const createDevice = (body: DeviceWrite, index: number | null) =>
+  apiFetch<DeviceRow>("/api/devices", { method: "POST", body, query: { applyTemplate: true, index: index ?? undefined }, toastError: false });
 export const updateDevice = (id: number, body: DeviceWrite) => apiFetch<DeviceRow>(`/api/devices/${id}`, { method: "PUT", body, toastError: false });
 export const deleteDevice = (id: number) => apiFetch<void>(`/api/devices/${id}`, { method: "DELETE" });
 export const testDevice = (id: number) => apiFetch<DeviceTest>(`/api/devices/${id}/test`, { method: "POST" });

@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Dcim.Api.Modules.FloorPlans;
 
 namespace Dcim.Api.Modules.Assets;
 
@@ -33,6 +34,8 @@ public record ItemWriteDto
     public DateOnly? InstallDate { get; init; }
     public DateOnly? WarrantyExpiry { get; init; }
     public string? Vendor { get; init; }
+    /// <summary>Own size; empty parts follow the model.</summary>
+    public SizeDto? Size { get; init; }
     public Dictionary<string, JsonElement>? CustomFields { get; init; }
     /// <summary>Cabinets only.</summary>
     public CabinetWriteDto? Cabinet { get; init; }
@@ -61,6 +64,12 @@ public record ItemDto
     public string? MakeName { get; init; }
     public string? Mounting { get; init; }
     public int? RuHeight { get; init; }
+    /// <summary>Size in effect: the own size, else the model's.</summary>
+    public double? WidthMm { get; init; }
+    public double? HeightMm { get; init; }
+    public double? DepthMm { get; init; }
+    public SizeDto Size { get; init; } = new();
+    public SizeDto ModelSize { get; init; } = new();
     public long LocationId { get; init; }
     public string LocationPath { get; init; } = "";
     public long? CabinetId { get; init; }
@@ -70,8 +79,8 @@ public record ItemDto
     public string? Rails { get; init; }
     public string? ZeroUSide { get; init; }
     public string? SensorPosition { get; init; }
-    public int? GridCol { get; init; }
-    public int? GridRow { get; init; }
+    public double? GridCol { get; init; }
+    public double? GridRow { get; init; }
     public int RotationDeg { get; init; }
     public string? SerialNo { get; init; }
     public string? AssetTag { get; init; }
@@ -112,6 +121,11 @@ public sealed class ItemListDto
     public string LocationPath { get; set; } = "";
     public long? CabinetId { get; set; }
     public string? CabinetName { get; set; }
+    /// <summary>Row of the cabinet: its own for a cabinet, the holding cabinet's for an item in one.</summary>
+    public string? RowName { get; set; }
+    /// <summary>Cabinets, in the by-location list only: U that hold an item, and the height of the cabinet.</summary>
+    public int? UsedU { get; set; }
+    public int? TotalU { get; set; }
     public int? UPosition { get; set; }
     public string? Face { get; set; }
     public string? SerialNo { get; set; }
@@ -125,6 +139,9 @@ public sealed class ItemListDto
     public DateTime CreatedAt { get; set; }
     public DateTime? UpdatedAt { get; set; }
 }
+
+/// <summary>Everything the filter matches, for the grouped assets page. <c>Total</c> is larger than the number of items when the list was cut short.</summary>
+public record PlacedItemsDto(IReadOnlyList<ItemListDto> Items, int Total);
 
 public record ItemFilter(string? Search, string? ItemClass, string? Status, long? LocationId, long? CabinetId);
 

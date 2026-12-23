@@ -22,22 +22,36 @@ public sealed class RackService(DcimDbContext db, TimeProvider clock, Dcim.Api.M
         var live = (await derived.RacksAsync([cabinetId], ct)).GetValueOrDefault(cabinetId);
         var summary = Summarize(cabinet, details, contents, reservations, live);
         var index = await LocationIndex.LoadAsync(db, ct);
+        var size = await db.Models.AsNoTracking().Where(m => m.Id == cabinet.ModelId).Select(m => new { m.WidthMm, m.DepthMm }).FirstOrDefaultAsync(ct);
 
         return new ElevationDto(cabinet.Id, cabinet.Name, index.Path(cabinet.LocationId), rowName, summary.TotalU,
             contents.Where(c => c.UPosition is not null && c.Mounting != "zero_u").OrderByDescending(c => c.UPosition).ToList(),
             contents.Where(c => c.Mounting == "zero_u").OrderBy(c => c.ZeroUSide).ThenBy(c => c.Name).ToList(),
             contents.Where(c => c.UPosition is null && c.Mounting != "zero_u").OrderBy(c => c.Name).ToList(),
-            reservations, summary);
+            reservations, summary) { WidthMm = cabinet.WidthMm ?? size?.WidthMm, DepthMm = cabinet.DepthMm ?? size?.DepthMm };
     }
 
-    public Task<RackSummaryDto> SummaryAsync(long cabinetId, CancellationToken ct) => SummaryAsync(cabinetId, null, ct);
-
-    /// <summary>Rack summary; pass <paramref name="live"/> when the caller already computed it for many racks.</summary>
-    public async Task<RackSummaryDto> SummaryAsync(long cabinetId, Dcim.Api.Modules.Telemetry.RackLive? live, CancellationToken ct)
+    public async Task<RackSummaryDto> SummaryAsync(long cabinetId, CancellationToken ct)
     {
         var (cabinet, details, _) = await LoadCabinetAsync(cabinetId, ct);
-        live ??= (await derived.RacksAsync([cabinetId], ct)).GetValueOrDefault(cabinetId);
+        var live = (await derived.RacksAsync([cabinetId], ct)).GetValueOrDefault(cabinetId);
         return Summarize(cabinet, details, await ContentsAsync(cabinetId, ct), await ReservationsAsync(cabinetId, ct), live);
+    }
+
+    /// <summary>Summaries of many racks in a fixed number of queries, however many racks there are.</summary>
+    public async Task<Dictionary<long, RackSummaryDto>> SummariesAsync(IReadOnlyCollection<long> cabinetIds,
+        IReadOnlyDictionary<long, Dcim.Api.Modules.Telemetry.RackLive> live, CancellationToken ct)
+    {
+        if (cabinetIds.Count == 0) return [];
+        var now = clock.GetUtcNow().UtcDateTime;
+        var cabinets = await db.Items.AsNoTracking().Where(i => cabinetIds.Contains(i.Id)).ToListAsync(ct);
+        var details = await db.CabinetDetails.AsNoTracking().Where(c => cabinetIds.Contains(c.ItemId)).ToDictionaryAsync(c => c.ItemId, ct);
+        var contents = (await ContentsQuery(i => i.CabinetId != null && cabinetIds.Contains(i.CabinetId.Value)).ToListAsync(ct)).ToLookup(c => c.CabinetId, c => c.Item);
+        var reservations = (await db.Reservations.AsNoTracking().Where(r => cabinetIds.Contains(r.CabinetId))
+                .Select(r => new { r.CabinetId, Dto = new ReservationDto(r.Id, r.UFrom, r.UTo, r.Face, r.ReservedFor, r.RequestedBy, r.ExpiresAt, r.ExpiresAt != null && r.ExpiresAt <= now) })
+                .ToListAsync(ct)).ToLookup(r => r.CabinetId, r => r.Dto);
+        return cabinets.ToDictionary(c => c.Id, c => Summarize(c, details.GetValueOrDefault(c.Id), contents[c.Id].ToList(), reservations[c.Id].ToList(),
+            live.GetValueOrDefault(c.Id)));
     }
 
     public async Task<List<ReservationDto>> ReservationsAsync(long cabinetId, CancellationToken ct)
@@ -55,7 +69,7 @@ public sealed class RackService(DcimDbContext db, TimeProvider clock, Dcim.Api.M
         await validator.EnsureValidAsync(dto, ct);
         await LoadCabinetAsync(cabinetId, ct);
         var totalU = await new RackRules(db).TotalUAsync(cabinetId, ct);
-        if (dto.UTo > totalU) throw ApiException.Invalid("uTo", $"The cabinet has {totalU}U.");
+        if (dto.UTo > totalU) throw ApiException.Invalid("uTo", $"The rack has {totalU}U.");
         var face = new HashSet<string> { dto.Face };
 
         foreach (var c in (await ContentsAsync(cabinetId, ct)).Where(c => c.UPosition is not null && c.Mounting == "rackable"))
@@ -89,32 +103,34 @@ public sealed class RackService(DcimDbContext db, TimeProvider clock, Dcim.Api.M
     // ---- helpers ----
     private async Task<(Item Cabinet, CabinetDetail? Details, string? RowName)> LoadCabinetAsync(long cabinetId, CancellationToken ct)
     {
-        var cabinet = await db.Items.AsNoTracking().FirstOrDefaultAsync(i => i.Id == cabinetId, ct) ?? throw ApiException.NotFound("Cabinet", cabinetId);
-        if (cabinet.ItemClass != ItemClasses.Cabinet) throw ApiException.Invalid("id", $"{cabinet.Name} is not a cabinet.");
+        var cabinet = await db.Items.AsNoTracking().FirstOrDefaultAsync(i => i.Id == cabinetId, ct) ?? throw ApiException.NotFound("Rack", cabinetId);
+        if (cabinet.ItemClass != ItemClasses.Cabinet) throw ApiException.Invalid("id", $"{cabinet.Name} is not a rack.");
         var details = await db.CabinetDetails.AsNoTracking().FirstOrDefaultAsync(c => c.ItemId == cabinetId, ct);
         var rowName = details?.RowId is { } rowId ? await db.Rows.Where(r => r.Id == rowId).Select(r => r.Name).FirstOrDefaultAsync(ct) : null;
         return (cabinet, details, rowName);
     }
 
-    private Task<List<ElevationItemDto>> ContentsAsync(long cabinetId, CancellationToken ct) =>
-        (from i in db.Items.AsNoTracking()
+    private sealed record Content(long CabinetId, ElevationItemDto Item);
+
+    private async Task<List<ElevationItemDto>> ContentsAsync(long cabinetId, CancellationToken ct) =>
+        [.. (await ContentsQuery(i => i.CabinetId == cabinetId).ToListAsync(ct)).Select(c => c.Item)];
+
+    private IQueryable<Content> ContentsQuery(System.Linq.Expressions.Expression<Func<Item, bool>> which) =>
+         from i in db.Items.AsNoTracking().Where(which)
          join m0 in db.Models on i.ModelId equals m0.Id into mj
          from m in mj.DefaultIfEmpty()
          join k0 in db.Makes on m.MakeId equals k0.Id into kj
          from k in kj.DefaultIfEmpty()
-         where i.CabinetId == cabinetId
-         select new ElevationItemDto(i.Id, i.Name, i.ItemClass, i.Status, k.Name, m.Name, m.Mounting ?? "rackable", i.UPosition,
+         select new Content(i.CabinetId!.Value, new ElevationItemDto(i.Id, i.Name, i.ItemClass, i.Status, k.Name, m.Name, m.Mounting ?? "rackable", i.UPosition,
              m.RuHeight == null || m.RuHeight < 1 ? 1 : m.RuHeight.Value, i.Face, i.Rails, i.ZeroUSide,
              i.BudgetedW ?? m.TypicalW ?? m.NameplateW, m.WeightKg,
-             i.ModelId, m.FrontImagePath != null, m.RearImagePath != null)).ToListAsync(ct);
+             i.ModelId, m.FrontImagePath != null, m.RearImagePath != null, i.DepthMm ?? m.DepthMm));
 
     private static RackSummaryDto Summarize(Item cabinet, CabinetDetail? details, List<ElevationItemDto> contents, List<ReservationDto> reservations,
         Dcim.Api.Modules.Telemetry.RackLive? live)
     {
         var totalU = details?.TotalU ?? RackRules.DefaultTotalU;
-        var used = new bool[totalU + 1];
-        foreach (var c in contents.Where(c => c.UPosition is not null && c.Mounting is "rackable" or "shelf"))
-            for (var u = c.UPosition!.Value; u < c.UPosition.Value + c.RuHeight && u <= totalU; u++) used[u] = true;
+        var used = RackRules.UsedUnits(totalU, contents.Where(c => c.UPosition is not null && c.Mounting is "rackable" or "shelf").Select(c => (c.UPosition!.Value, c.RuHeight)));
         var reserved = new bool[totalU + 1];
         foreach (var r in reservations.Where(r => !r.Expired))
             for (var u = r.UFrom; u <= r.UTo && u <= totalU; u++) if (!used[u]) reserved[u] = true;

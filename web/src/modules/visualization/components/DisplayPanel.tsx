@@ -1,17 +1,18 @@
+import type { ReactNode } from "react";
+
 import { DEFAULT_THRESHOLDS, LEVEL_COLOR } from "@/shared/thresholds";
 import type { Thresholds } from "@/shared/thresholds";
 import { Box } from "@/shared/ui/Box";
 import { Button } from "@/shared/ui/Button";
 import { Checkbox, Select, TextInput } from "@/shared/ui/Field";
-import { Legend, TemperatureScale, ThresholdLegend } from "@/shared/ui/ThresholdLegend";
+import { Legend, ThresholdLegend } from "@/shared/ui/ThresholdLegend";
 
-import type { SceneObject } from "../api";
-import { classLabel } from "@/shared/itemClasses";
 
-import { COLOUR_MODES, rackValue } from "../colours";
+import { AISLE_COLOR, COLOUR_MODES } from "../colours";
 import type { ColourMode, ModeThresholds } from "../colours";
-import type { HeatmapKind } from "../heatmap";
-import { liveLines } from "../scene3d";
+import type { HeatmapKind, HeatStops } from "../heatmap";
+
+import { HeatKey } from "./HeatKey";
 
 export const INITIAL_THRESHOLDS: ModeThresholds = {
   temperature: DEFAULT_THRESHOLDS.inletTempC,
@@ -19,7 +20,16 @@ export const INITIAL_THRESHOLDS: ModeThresholds = {
   space: DEFAULT_THRESHOLDS.uUsedPct,
 };
 
+/** Three slots, as a vent is drawn on the map. */
+const VENT_SIGN = "repeating-linear-gradient(to bottom, #ffffff 0 2px, #2b78b0 2px 4px)";
+
 interface DisplayPanelProps {
+  /** Boxes shown under the display options, e.g. the room summary. */
+  children?: ReactNode;
+  /** The room has floor vents: their sign joins the legend. */
+  hasVents: boolean;
+  /** The aisle colours are drawn: on the 2D map, unless a heat map covers them. */
+  hasAisles: boolean;
   mode: ColourMode;
   onMode: (mode: ColourMode) => void;
   thresholds: ModeThresholds;
@@ -28,22 +38,18 @@ interface DisplayPanelProps {
   onResetThresholds?: () => void;
   heatmap: HeatmapKind;
   onHeatmap: (h: HeatmapKind) => void;
+  /** Colour scale of the heat map that is on, for its key; null when the room has no readings. */
+  heatKey: HeatStops | null;
   showSensors: boolean;
   onShowSensors: (on: boolean) => void;
   hasBackground: boolean;
   showBackground: boolean;
   onShowBackground: (on: boolean) => void;
-  racks: ReadonlyArray<SceneObject>;
-  /** Floor equipment other than racks; listed instead of the racks in rooms that have none (UPS room, generator yard). */
-  equipment?: ReadonlyArray<SceneObject>;
-  selectedId: number | null;
-  onSelect: (o: SceneObject) => void;
 }
 
 /** Left panel of the floor map: colour mode with its thresholds and legend, heatmap and layers, and the per-rack table. */
 export function DisplayPanel({
-  mode, onMode, thresholds, onThresholds, onResetThresholds, heatmap, onHeatmap, showSensors, onShowSensors, hasBackground, showBackground, onShowBackground,
-  racks, equipment = [], selectedId, onSelect,
+  mode, onMode, thresholds, onThresholds, onResetThresholds, heatmap, onHeatmap, heatKey, showSensors, onShowSensors, hasBackground, showBackground, onShowBackground, hasVents, hasAisles, children,
 }: DisplayPanelProps) {
   const info = COLOUR_MODES.find((m) => m.value === mode)!;
   const current: Thresholds | null = mode === "status" ? null : thresholds[mode];
@@ -53,11 +59,8 @@ export function DisplayPanel({
     if (Number.isFinite(n)) onThresholds({ ...thresholds, [mode]: { ...thresholds[mode], [key]: n } });
   };
 
-  const rows = [...racks].sort((a, b) => (mode === "status" ? a.name.localeCompare(b.name) : (rackValue(b, mode) ?? -Infinity) - (rackValue(a, mode) ?? -Infinity)));
-  const column = mode === "temperature" ? "Inlet °C" : mode === "power" ? "Power %" : mode === "space" ? "U used %" : "kW";
-
   return (
-    <div className="flex min-h-0 w-[250px] flex-none flex-col gap-[15px]">
+    <div className="flex min-h-0 w-[250px] flex-none flex-col gap-[15px] overflow-auto">
       <Box title="Display">
         <div className="grid grid-cols-[70px_minmax(0,1fr)] items-center gap-x-2 gap-y-2">
           <label htmlFor="viz-mode" className="control-label">
@@ -126,75 +129,30 @@ export function DisplayPanel({
               ]}
             />
           )}
-          {heatmap === "temperature" ? (
+          {hasVents ? (
             <div className="mt-3">
-              <TemperatureScale />
+              <Legend
+                label="Floor"
+                items={[
+                  { color: VENT_SIGN, label: "Floor vent" },
+                  ...(hasAisles
+                    ? [
+                        { color: AISLE_COLOR.cold, label: "Cold aisle", range: "rack fronts" },
+                        { color: AISLE_COLOR.hot, label: "Hot aisle", range: "rack backs" },
+                      ]
+                    : []),
+                ]}
+              />
+            </div>
+          ) : null}
+          {heatmap !== "off" && heatKey ? (
+            <div className="mt-3">
+              <HeatKey kind={heatmap} stops={heatKey} />
             </div>
           ) : null}
         </div>
       </Box>
-
-      {racks.length === 0 && equipment.length > 0 ? (
-        <Box title="Equipment" flush className="flex min-h-[120px] flex-1 flex-col" bodyClassName="min-h-0 flex-1 overflow-auto">
-          <table className="table table-hover">
-            <thead>
-              <tr>
-                <th>Name</th>
-                <th>Class</th>
-                <th>State</th>
-              </tr>
-            </thead>
-            <tbody>
-              {equipment.map((o) => {
-                const first = liveLines(o)[0];
-                return (
-                  <tr key={o.id} className={o.id === selectedId ? "selected cursor-pointer" : "cursor-pointer"} onClick={() => onSelect(o)}>
-                    <td>
-                      <strong>{o.name}</strong>
-                    </td>
-                    <td>{classLabel(o.itemClass)}</td>
-                    <td className={first?.bad ? "font-bold text-[var(--color-crit)]" : undefined}>{first?.value ?? "—"}</td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </Box>
-      ) : (
-      <Box title="Racks" flush className="flex min-h-[120px] flex-1 flex-col" bodyClassName="min-h-0 flex-1 overflow-auto">
-        <table className="table table-hover">
-          <thead>
-            <tr>
-              <th>Rack</th>
-              <th>Tile</th>
-              <th className="num">{column}</th>
-            </tr>
-          </thead>
-          <tbody>
-            {rows.length === 0 ? (
-              <tr>
-                <td colSpan={3} className="table-empty">
-                  No racks
-                </td>
-              </tr>
-            ) : (
-              rows.map((o) => {
-                const v = mode === "status" ? (o.rack?.measuredKw ?? null) : rackValue(o, mode);
-                return (
-                  <tr key={o.id} className={o.id === selectedId ? "selected cursor-pointer" : "cursor-pointer"} onClick={() => onSelect(o)}>
-                    <td>
-                      <strong>{o.name}</strong>
-                    </td>
-                    <td>{o.tiles}</td>
-                    <td className="num">{v === null ? "—" : mode === "temperature" || mode === "status" ? v.toFixed(mode === "status" ? 2 : 1) : Math.round(v)}</td>
-                  </tr>
-                );
-              })
-            )}
-          </tbody>
-        </table>
-      </Box>
-      )}
+      {children}
     </div>
   );
 }

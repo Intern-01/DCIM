@@ -39,29 +39,39 @@ public sealed class FloorPlanService(
 
         var plan = await db.FloorPlans.FirstOrDefaultAsync(p => p.RoomId == roomId, ct);
         if (plan is null) db.FloorPlans.Add(plan = new FloorPlan { RoomId = roomId });
-        else
-        {
-            // re-check every placed object against the new size and tile
-            var next = new FloorPlan { RoomId = roomId, LengthM = dto.LengthM, WidthM = dto.WidthM, TileSizeM = dto.TileSizeM, OriginCorner = dto.OriginCorner };
-            var placed = await rules.PlacedAsync(roomId, null, ct, next);
-            var cols = FloorPlanGeometry.GridCount(dto.LengthM, dto.TileSizeM);
-            var rows = FloorPlanGeometry.GridCount(dto.WidthM, dto.TileSizeM);
-            var outside = placed.Where(p => !p.Box.Inside(cols, rows)).Select(p => p.Obj.Name).ToList();
-            if (outside.Count > 0)
-                throw ApiException.Conflict($"The new size would leave {string.Join(", ", outside.Take(5))}{(outside.Count > 5 ? $" and {outside.Count - 5} more" : "")} outside the room. Move them first.");
-            var solid = placed.Where(p => FloorPlanGeometry.TakesTiles(p.Obj.ItemClass)).ToList();
-            for (var a = 0; a < solid.Count; a++)
-                for (var b = a + 1; b < solid.Count; b++)
-                    if (solid[a].Box.Overlaps(solid[b].Box))
-                        throw ApiException.Conflict($"With {dto.TileSizeM} m tiles {solid[a].Obj.Name} and {solid[b].Obj.Name} would overlap. Move one of them first.");
-        }
+        else await rules.CheckResizeAsync(roomId, dto.LengthM, dto.WidthM, dto.TileSizeM, dto.OriginCorner, ct);
 
+        // a smaller room or bigger tiles: vents past the new edge go
+        plan.VentTiles = FloorPlanGeometry.InsideOnly(plan.VentTiles, FloorPlanGeometry.GridCount(dto.LengthM, dto.TileSizeM), FloorPlanGeometry.GridCount(dto.WidthM, dto.TileSizeM));
         plan.LengthM = dto.LengthM; plan.WidthM = dto.WidthM; plan.TileSizeM = dto.TileSizeM; plan.OriginCorner = dto.OriginCorner;
         plan.CalibX1 = dto.CalibX1; plan.CalibY1 = dto.CalibY1; plan.CalibX2 = dto.CalibX2; plan.CalibY2 = dto.CalibY2; plan.CalibDistanceM = dto.CalibDistanceM;
         plan.BackgroundOpacity = dto.BackgroundOpacity; plan.ShowBackground = dto.ShowBackground;
         room.LengthM = dto.LengthM; room.WidthM = dto.WidthM; room.AreaM2 = Math.Round(dto.LengthM * dto.WidthM, 2);
         await db.SaveChangesAsync(ct);
         return await GetAsync(roomId, ct);
+    }
+
+    // ============================================================ floor vents
+    public async Task<List<TileDto>> PatchVentsAsync(long roomId, VentsPatchDto dto, CancellationToken ct)
+    {
+        var plan = await rules.PlanAsync(roomId, ct);   // 404 if the room or its plan is missing
+        var cols = FloorPlanGeometry.GridCount(plan.LengthM, plan.TileSizeM);
+        var rows = FloorPlanGeometry.GridCount(plan.WidthM, plan.TileSizeM);
+        if (dto.Add.Any(t => t.Col < 0 || t.Row < 0 || t.Col >= cols || t.Row >= rows))
+            throw ApiException.Invalid("add", $"A floor vent must lie inside the room ({cols} × {rows} tiles).");
+
+        // the row is locked, so two people adding vents at once do not undo each other
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
+        plan = await db.FloorPlans.FromSql($"SELECT * FROM floor_plans WHERE room_id = {roomId} FOR UPDATE").FirstAsync(ct);
+        var before = FloorPlanGeometry.Tiles(plan.VentTiles);
+        var after = before.Except(dto.Remove).Union(dto.Add).OrderBy(t => t.Row).ThenBy(t => t.Col).ToList();
+        if (!after.SequenceEqual(before))
+        {
+            plan.VentTiles = after.SelectMany(t => new[] { t.Col, t.Row }).ToArray();
+            await db.SaveChangesAsync(ct);
+        }
+        await tx.CommitAsync(ct);
+        return after;
     }
 
     // ============================================================ background
@@ -167,8 +177,8 @@ public sealed class FloorPlanService(
                           select new { Item = i, Model = m, Make = k.Name, Row = r.Name }).ToListAsync(ct);
         return rows.Select(x =>
         {
-            var (fc, fr) = FloorPlanGeometry.Footprint(x.Item.ItemClass, x.Model, plan.TileSizeM, 0);
-            var (w, d) = FloorPlanGeometry.SizeMm(x.Item.ItemClass, x.Model);
+            var (fc, fr) = FloorPlanGeometry.Footprint(x.Item.ItemClass, x.Model, plan.TileSizeM, 0, SizeDto.Of(x.Item));
+            var (w, d) = FloorPlanGeometry.SizeMm(x.Item.ItemClass, x.Model, SizeDto.Of(x.Item));
             return new UnplacedItemDto(x.Item.Id, x.Item.Name, x.Item.ItemClass, x.Item.Status, x.Make, x.Model?.Name, x.Item.ModelId, x.Row,
                 x.Item.Customer, new FootprintDto(fc, fr, w, d));
         }).ToList();
@@ -188,7 +198,7 @@ public sealed class FloorPlanService(
             var model = await db.Models.AsNoTracking().FirstOrDefaultAsync(m => m.Id == n.ModelId, ct)
                         ?? throw ApiException.Invalid("newItem.modelId", $"Model {n.ModelId} does not exist.");
             // check the tiles before creating anything, so a refused placement leaves nothing behind
-            await rules.CheckAsync(plan, null, n.Name.Trim(), model.ItemClass, model, dto.GridCol, dto.GridRow, dto.RotationDeg, ct);
+            await rules.CheckAsync(plan, null, n.Name.Trim(), model.ItemClass, model, n.Size, dto.GridCol, dto.GridRow, dto.RotationDeg, ct);
             long? rowId = null;
             if (!string.IsNullOrWhiteSpace(n.RowName) && model.ItemClass == ItemClasses.Cabinet)
             {
@@ -199,7 +209,7 @@ public sealed class FloorPlanService(
             }
             itemId = await items.CreateIdAsync(new ItemWriteDto
             {
-                Name = n.Name, ItemClass = model.ItemClass, ModelId = model.Id, LocationId = roomId, Status = n.Status, Customer = n.Customer,
+                Name = n.Name, ItemClass = model.ItemClass, ModelId = model.Id, LocationId = roomId, Status = n.Status, Customer = n.Customer, Size = n.Size,
                 Cabinet = model.ItemClass == ItemClasses.Cabinet ? new CabinetWriteDto(rowId, null, n.PowerLimitKw) : null,
             }, ct);
             created = true;
@@ -219,6 +229,21 @@ public sealed class FloorPlanService(
                    ?? throw ApiException.NotFound("Item in this room", itemId);
         if (item.GridCol is null) throw ApiException.Conflict($"{item.Name} is not on the floor plan. Place it first.");
         return await SetAsync(plan, itemId, dto.GridCol ?? item.GridCol.Value, dto.GridRow ?? item.GridRow!.Value, dto.RotationDeg ?? item.RotationDeg, false, ct);
+    }
+
+    /// <summary>Give an object on the plan its own size (empty parts follow the model). Refused if it would no longer fit where it stands.</summary>
+    public async Task<PlacementDto> ResizeAsync(long roomId, long itemId, SizeDto dto, CancellationToken ct)
+    {
+        var errors = new Dictionary<string, string[]>();
+        SizeRules.Check(dto, "size", (field, message) => errors[field] = [message]);
+        if (errors.Count > 0) throw ApiException.Invalid(errors);
+        var plan = await rules.PlanAsync(roomId, ct);
+        var item = await db.Items.FirstOrDefaultAsync(i => i.Id == itemId && i.LocationId == roomId, ct)
+                   ?? throw ApiException.NotFound("Item in this room", itemId);
+        if (item.GridCol is null) throw ApiException.Conflict($"{item.Name} is not on the floor plan. Place it first.");
+        if (!FloorPlanGeometry.TakesTiles(item.ItemClass)) throw ApiException.Invalid("size", "A sensor has no size.");
+        item.WidthMm = dto.WidthMm; item.DepthMm = dto.DepthMm; item.HeightMm = dto.HeightMm;
+        return await SetAsync(plan, itemId, item.GridCol.Value, item.GridRow!.Value, item.RotationDeg, false, ct);
     }
 
     /// <summary>Take an object off the plan; the asset stays and goes back to the unplaced list.</summary>
@@ -245,7 +270,7 @@ public sealed class FloorPlanService(
         return await SetAsync(plan, itemId, dto.GridCol.Value, dto.GridRow.Value, dto.RotationDeg, false, ct);
     }
 
-    private async Task<PlacementDto> SetAsync(FloorPlan plan, long itemId, int col, int row, int rotation, bool mustBeUnplaced, CancellationToken ct)
+    private async Task<PlacementDto> SetAsync(FloorPlan plan, long itemId, double col, double row, int rotation, bool mustBeUnplaced, CancellationToken ct)
     {
         var item = await db.Items.FirstOrDefaultAsync(i => i.Id == itemId, ct) ?? throw ApiException.NotFound("Item", itemId);
         if (item.LocationId != plan.RoomId)
@@ -262,7 +287,9 @@ public sealed class FloorPlanService(
         if (mustBeUnplaced && item.GridCol is not null) throw ApiException.Conflict($"{item.Name} is already on the floor plan. Move it instead.");
 
         var model = item.ModelId is null ? null : await db.Models.AsNoTracking().FirstOrDefaultAsync(m => m.Id == item.ModelId, ct);
-        var rect = await rules.CheckAsync(plan, itemId, item.Name, item.ItemClass, model, col, row, rotation, ct);
+        (col, row) = (FloorPlanGeometry.Round(col), FloorPlanGeometry.Round(row));
+        var rect = await rules.CheckAsync(plan, itemId, item.Name, item.ItemClass, model, SizeDto.Of(item), col, row, rotation, ct);
+        (col, row) = (Math.Max(0, col), Math.Max(0, row));   // a touch past the wall is within the tolerance
         item.GridCol = col; item.GridRow = row; item.RotationDeg = rotation;
         await db.SaveChangesAsync(ct);
 

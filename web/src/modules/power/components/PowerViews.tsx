@@ -68,6 +68,41 @@ export function TraceTable({ itemId }: { itemId: number }) {
   );
 }
 
+/** The way the power comes, one line per feed: the nearest source first, the top of the chain last. */
+export function TraceLines({ itemId }: { itemId: number }) {
+  const trace = useQuery({ queryKey: [...POWER_KEY, "trace", itemId], queryFn: ({ signal }) => getTrace(itemId, signal) });
+  const paths = trace.data?.paths ?? [];
+  return (
+    <table className="table" aria-label="Trace">
+      <tbody>
+        {paths.length === 0 ? (
+          <tr>
+            <td className="table-empty">{trace.isPending ? "Loading…" : "No upstream link"}</td>
+          </tr>
+        ) : null}
+        {paths.map((p, pi) => (
+          <tr key={pi}>
+            <th className="w-[80px]">Feed {p.feed}</th>
+            <td>
+              <span className="trace-line">
+                {p.hops.slice(1).map((h, hi) => (
+                  <Fragment key={hi}>
+                    {hi > 0 ? <span className="text-muted">←</span> : null}
+                    <span title={[classLabel(h.itemClass), h.sourcePortName || h.loadPortName ? `${h.sourcePortName ?? "—"} → ${h.loadPortName ?? "—"}` : null].filter(Boolean).join("  ")}>
+                      <ItemLink id={h.itemId} name={h.name} />
+                    </span>
+                  </Fragment>
+                ))}
+                {p.planned ? <StatusBadge status="planned" /> : null}
+              </span>
+            </td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}
+
 /** What a source feeds: totals and the racks, with the racks that lose every feed if it fails. */
 export function DownstreamTables({ itemId, onRoom, compact, currentRoomId }: {
   itemId: number;
@@ -88,7 +123,7 @@ export function DownstreamTables({ itemId, onRoom, compact, currentRoomId }: {
   const loads = d?.items.filter((i) => i.budgetW !== null).length ?? 0;
   return (
     <>
-      <dl className="props px-[10px] pt-[8px]">
+      <dl className="props px-[10px] py-[8px]">
         <dt>Loads</dt>
         <dd>{d ? loads : "—"}</dd>
         <dt>Budget</dt>

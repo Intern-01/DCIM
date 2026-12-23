@@ -1,4 +1,5 @@
 using Dcim.Api.Database.Entities;
+using Dcim.Api.Modules.FloorPlans;
 using FluentValidation;
 
 namespace Dcim.Api.Modules.Assets;
@@ -18,13 +19,15 @@ public sealed class ItemWriteValidator : AbstractValidator<ItemWriteDto>
         RuleFor(x => x.SensorPosition).Must(p => p is null or "front_top" or "front_mid" or "front_bottom" or "rear_top" or "rear_mid" or "rear_bottom" or "room")
             .WithMessage("Unknown sensor position.");
         RuleFor(x => x.UPosition).GreaterThanOrEqualTo(1).When(x => x.UPosition is not null).WithMessage("U position starts at 1.");
-        RuleFor(x => x.UPosition).Null().When(x => x.CabinetId is null).WithMessage("A U position needs a cabinet.");
-        RuleFor(x => x.CabinetId).Null().When(x => x.ItemClass == ItemClasses.Cabinet).WithMessage("A cabinet cannot be placed inside another cabinet.");
+        RuleFor(x => x.UPosition).Null().When(x => x.CabinetId is null).WithMessage("A U position needs a rack.");
+        RuleFor(x => x.CabinetId).Null().When(x => x.ItemClass == ItemClasses.Cabinet).WithMessage("A rack cannot be placed inside another rack.");
         RuleFor(x => x.BudgetedW).GreaterThanOrEqualTo(0).When(x => x.BudgetedW is not null);
         RuleFor(x => x.MgmtIp).Must(ip => ip is null || System.Net.IPAddress.TryParse(ip, out _)).WithMessage("Management IP is not a valid IP address.");
-        RuleFor(x => x.Cabinet).Null().When(x => x.ItemClass != ItemClasses.Cabinet).WithMessage("Cabinet details only apply to cabinets.");
-        RuleFor(x => x.Cabinet!.PowerLimitKw).GreaterThan(0).When(x => x.Cabinet?.PowerLimitKw is not null);
-        RuleFor(x => x.Cabinet!.MaxWeightKg).GreaterThan(0).When(x => x.Cabinet?.MaxWeightKg is not null);
+        RuleFor(x => x.Cabinet).Null().When(x => x.ItemClass != ItemClasses.Cabinet).WithMessage("Rack details only apply to racks.");
+        RuleFor(x => x.Cabinet!.PowerLimitKw).GreaterThan(0).When(x => x.Cabinet?.PowerLimitKw is not null).WithMessage("Power limit must be greater than 0.");
+        RuleFor(x => x.Cabinet!.MaxWeightKg).GreaterThan(0).When(x => x.Cabinet?.MaxWeightKg is not null).WithMessage("Max weight must be greater than 0.");
+        RuleFor(x => x.Size).Custom((s, c) => SizeRules.Check(s, "size", c.AddFailure));
+        RuleFor(x => x.Size).Must(s => s is null || s == new SizeDto()).When(x => x.ItemClass == ItemClasses.Sensor).WithMessage("A sensor has no size.");
         RuleFor(x => x.Power).Null().When(x => !ItemRules.HasPowerDetails(x.ItemClass)).WithMessage("Power details only apply to UPS, generators and PDUs.");
         RuleFor(x => x.Power!.Phase).Must(p => p is null or 1 or 3).When(x => x.Power is not null).WithMessage("Phase must be 1 or 3.");
     }
@@ -80,7 +83,7 @@ public static class ItemRules
     private static readonly Dictionary<string, string> FieldLabels = new()
     {
         ["serial_no"] = "Serial number", ["mgmt_ip"] = "Management IP", ["budgeted_w"] = "Budgeted power (W)",
-        ["po_no"] = "PO number", ["cabinet_id"] = "Cabinet", ["u_position"] = "U position",
+        ["po_no"] = "PO number", ["cabinet_id"] = "Rack", ["u_position"] = "U position",
     };
 
     /// <summary>"serial_no" → "Serial number", "asset_tag" → "Asset tag".</summary>

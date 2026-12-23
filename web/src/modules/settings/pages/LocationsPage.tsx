@@ -1,14 +1,17 @@
-import { mdiCheck, mdiChevronDown, mdiChevronRight, mdiClose, mdiDeleteOutline, mdiPencil, mdiPlus } from "@mdi/js";
+import {
+  mdiCheck, mdiChevronDown, mdiChevronRight, mdiClose, mdiDeleteOutline, mdiPencil, mdiPlus,
+} from "@mdi/js";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useMemo, useState } from "react";
+import { useId, useMemo, useState } from "react";
 import type { CSSProperties, FormEvent } from "react";
-import { Link, useSearchParams } from "react-router";
+import { useSearchParams } from "react-router";
 import { toast } from "sonner";
 
 import { useLocationTree } from "@/app/layout/locations";
 import type { LocationNode } from "@/app/layout/locations";
 import { ApiError, errorMessage } from "@/shared/api/apiFetch";
 import { humanize } from "@/shared/format";
+import { LEVEL_NAMES, levelIcon, levelName } from "@/shared/locationLevels";
 import { Box } from "@/shared/ui/Box";
 import { Button, ToolButton } from "@/shared/ui/Button";
 import { ConfirmDialog } from "@/shared/ui/ConfirmDialog";
@@ -33,6 +36,7 @@ const AISLES = [
   { value: "cold", label: "Cold aisle" },
   { value: "hot", label: "Hot aisle" },
 ];
+
 const LABEL_WIDTH = { "--label-width": "128px" } as CSSProperties;
 
 export interface TreeRow extends LocationNode {
@@ -52,6 +56,25 @@ export function treeRows(nodes: ReadonlyArray<LocationNode>, ancestors: number[]
 const rank = (level: string) => LEVELS.indexOf(level as Level);
 
 /** Levels a new location may have under this parent (any deeper level; a site when there is no parent). */
+/**
+ * The time zones a location can be given, grouped by region for the dropdown: every zone the browser knows, plus UTC and the
+ * location's own zone when the browser's list leaves them out.
+ */
+export function timeZoneGroups(current: string): Array<{ region: string; zones: string[] }> {
+  let known: string[] = [];
+  try {
+    known = Intl.supportedValuesOf("timeZone");
+  } catch {
+    // an old browser: the dropdown still offers UTC and the current zone
+  }
+  const groups = new Map<string, string[]>();
+  for (const zone of [...new Set(["UTC", current, ...known])].filter(Boolean).sort()) {
+    const region = zone.includes("/") ? zone.slice(0, zone.indexOf("/")) : "Other";
+    groups.set(region, [...(groups.get(region) ?? []), zone]);
+  }
+  return [...groups].map(([region, zones]) => ({ region, zones })).sort((a, b) => (a.region === "Other" ? 1 : b.region === "Other" ? -1 : a.region.localeCompare(b.region)));
+}
+
 export function childLevels(parent: { level: string; canContainAssets: boolean } | null): Level[] {
   if (!parent) return ["site"];
   if (parent.canContainAssets) return [];
@@ -61,6 +84,19 @@ export function childLevels(parent: { level: string; canContainAssets: boolean }
 interface Draft {
   parentId: number | null;
   level: Level;
+}
+
+/**
+ * What the add buttons offer for the selected location: one more at its own level, then the level below it.
+ * A facility is offered only from a facility (or an empty list), a room offers only another room.
+ */
+export function addChoices(selected: Pick<TreeRow, "id" | "level" | "canContainAssets" | "ancestors"> | null): Draft[] {
+  if (!selected) return [{ parentId: null, level: "site" }];
+  const below = childLevels(selected)[0];
+  return [
+    { parentId: selected.ancestors[selected.ancestors.length - 1] ?? null, level: selected.level as Level },
+    ...(below ? [{ parentId: selected.id, level: below }] : []),
+  ];
 }
 
 const text = (v: string | number | null | undefined) => (v === null || v === undefined ? "" : String(v));
@@ -101,13 +137,7 @@ function LocationForm({ detail, draft, all, onSaved, onCancel }: {
   const set = (key: keyof typeof f) => (e: { target: { value: string } }) => setF((old) => ({ ...old, [key]: e.target.value }));
   const err = (key: string) => fieldError(errors, key);
 
-  const zones = useMemo(() => {
-    try {
-      return Intl.supportedValuesOf("timeZone");
-    } catch {
-      return [];
-    }
-  }, []);
+  const zoneGroups = useMemo(() => timeZoneGroups(detail?.timezone ?? "Asia/Singapore"), [detail?.timezone]);
 
   // Possible parents: a higher level, not this location or anything under it, and not a place that holds assets.
   const parents = all.filter((l) => rank(l.level) < rank(level) && !l.canContainAssets && l.id !== detail?.id && !l.ancestors.includes(detail?.id ?? -1));
@@ -163,7 +193,7 @@ function LocationForm({ detail, draft, all, onSaved, onCancel }: {
   return (
     <Box
       primary
-      title={detail ? detail.name : `New ${level}`}
+      title={detail ? detail.name : `New ${levelName(level).toLowerCase()}`}
       tools={detail ? <StatusBadge status={detail.status} /> : null}
       footer={
         <div className="flex items-center gap-2">
@@ -171,16 +201,6 @@ function LocationForm({ detail, draft, all, onSaved, onCancel }: {
             Save
           </Button>
           {draft ? <Button onClick={onCancel}>Cancel</Button> : null}
-          {detail?.level === "room" ? (
-            <>
-              <Link className="btn" to={`/settings/floor-plans?room=${detail.id}`}>
-                Floor plan
-              </Link>
-              <Link className="btn" to={`/visualization?room=${detail.id}`}>
-                Floor map
-              </Link>
-            </>
-          ) : null}
           {formError ? (
             <span className="help-error !mt-0" role="alert">
               {formError}
@@ -197,7 +217,7 @@ function LocationForm({ detail, draft, all, onSaved, onCancel }: {
               <Select id={id} value={level} disabled={levels.length < 2} onChange={(e) => setLevel(e.target.value)}>
                 {levels.map((l) => (
                   <option key={l} value={l}>
-                    {humanize(l)}
+                    {levelName(l)}
                   </option>
                 ))}
               </Select>
@@ -247,14 +267,17 @@ function LocationForm({ detail, draft, all, onSaved, onCancel }: {
           </Field>
           <Field label="Time zone" required error={err("timezone")}>
             {(id) => (
-              <>
-                <TextInput id={id} list={`${id}-zones`} value={f.timezone} invalid={Boolean(err("timezone"))} onChange={set("timezone")} />
-                <datalist id={`${id}-zones`}>
-                  {zones.map((z) => (
-                    <option key={z} value={z} />
-                  ))}
-                </datalist>
-              </>
+              <Select id={id} value={f.timezone} invalid={Boolean(err("timezone"))} onChange={set("timezone")}>
+                {zoneGroups.map((g) => (
+                  <optgroup key={g.region} label={g.region}>
+                    {g.zones.map((z) => (
+                      <option key={z} value={z}>
+                        {z}
+                      </option>
+                    ))}
+                  </optgroup>
+                ))}
+              </Select>
             )}
           </Field>
         </div>
@@ -262,8 +285,8 @@ function LocationForm({ detail, draft, all, onSaved, onCancel }: {
         <div className="form-horizontal content-start" style={LABEL_WIDTH}>
           <div className="form-section">Size and capacity</div>
           {input("areaM2", "Area (m²)", { number: true, width: 120 })}
-          {isRoomLike ? input("lengthM", "Length (m)", { number: true, width: 120 }) : null}
-          {isRoomLike ? input("widthM", "Width (m)", { number: true, width: 120 }) : null}
+          {isRoomLike ? input("lengthM", "Length (m)", { required: level === "room", number: true, width: 120 }) : null}
+          {isRoomLike ? input("widthM", "Width (m)", { required: level === "room", number: true, width: 120 }) : null}
           {isRoomLike ? input("raisedFloorHeightM", "Raised floor (m)", { number: true, width: 120 }) : null}
           {input("powerCapacityKw", "Power (kW)", { number: true, width: 120 })}
           {input("coolingCapacityKw", "Cooling (kW)", { number: true, width: 120 })}
@@ -292,8 +315,17 @@ function RowsBox({ roomId }: { roomId: number }) {
   const [aisle, setAisle] = useState("none");
   const [editing, setEditing] = useState<{ id: number; name: string; aisleType: string } | null>(null);
   const [removing, setRemoving] = useState<RoomRow | null>(null);
+  // set when Add row is pressed with no name: the name box is marked and takes the cursor
+  const [nameMissing, setNameMissing] = useState(false);
+  const nameId = useId();
   const refresh = () => queryClient.invalidateQueries({ queryKey: rowsKey(roomId) });
 
+  const addRow = () => {
+    if (add.isPending) return;
+    if (name.trim()) return add.mutate();
+    setNameMissing(true);
+    document.getElementById(nameId)?.focus();
+  };
   const add = useMutation({
     mutationFn: () => createRow(roomId, { name: name.trim(), aisleType: aisle }),
     onSuccess: async () => {
@@ -323,7 +355,7 @@ function RowsBox({ roomId }: { roomId: number }) {
           <tr>
             <th>Row</th>
             <th style={{ width: 170 }}>Aisle containment</th>
-            <th className="num" style={{ width: 90 }}>Cabinets</th>
+            <th className="num" style={{ width: 90 }}>Racks</th>
             <th style={{ width: 76 }} />
           </tr>
         </thead>
@@ -378,31 +410,34 @@ function RowsBox({ roomId }: { roomId: number }) {
         </tbody>
         <tfoot>
           <tr>
-            <td>
-              <TextInput
-                aria-label="New row name"
-                placeholder="Row name"
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter" && name.trim() && !add.isPending) add.mutate();
-                }}
-              />
-            </td>
-            <td>
-              <Select aria-label="New row aisle containment" value={aisle} onChange={(e) => setAisle(e.target.value)}>
-                {AISLES.map((a) => (
-                  <option key={a.value} value={a.value}>
-                    {a.label}
-                  </option>
-                ))}
-              </Select>
-            </td>
-            <td />
-            <td className="actions">
-              <Button size="sm" icon={mdiPlus} busy={add.isPending} disabled={!name.trim()} onClick={() => add.mutate()}>
-                Add
-              </Button>
+            <td colSpan={4}>
+              <div className="row-add">
+                <label htmlFor={nameId}>New row</label>
+                <TextInput
+                  id={nameId}
+                  placeholder="Row name"
+                  maxLength={20}
+                  value={name}
+                  invalid={nameMissing}
+                  onChange={(e) => {
+                    setName(e.target.value);
+                    setNameMissing(false);
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") addRow();
+                  }}
+                />
+                <Select aria-label="New row aisle containment" value={aisle} onChange={(e) => setAisle(e.target.value)}>
+                  {AISLES.map((a) => (
+                    <option key={a.value} value={a.value}>
+                      {a.label}
+                    </option>
+                  ))}
+                </Select>
+                <Button variant="primary" size="sm" icon={mdiPlus} busy={add.isPending} onClick={addRow}>
+                  Add row
+                </Button>
+              </div>
             </td>
           </tr>
         </tfoot>
@@ -411,7 +446,7 @@ function RowsBox({ roomId }: { roomId: number }) {
         <dl className="props">
           <dt>Row</dt>
           <dd>{removing?.name}</dd>
-          <dt>Cabinets</dt>
+          <dt>Racks</dt>
           <dd>{removing?.cabinetCount}</dd>
         </dl>
       </ConfirmDialog>
@@ -443,7 +478,13 @@ export function LocationsPage() {
   });
   const detail = detailQuery.data ?? null;
 
-  const refresh = () => queryClient.invalidateQueries({ queryKey: ["locations"] });
+  // a saved room may have gained or resized its floor plan, so the plan and the floor map are read again too
+  const refresh = () =>
+    Promise.all([
+      queryClient.invalidateQueries({ queryKey: ["locations"] }),
+      queryClient.invalidateQueries({ queryKey: ["floorplan"] }),
+      queryClient.invalidateQueries({ queryKey: ["scene"] }),
+    ]);
   const remove = useMutation({
     mutationFn: () => deleteLocation(selectedId),
     onSuccess: async () => {
@@ -463,7 +504,7 @@ export function LocationsPage() {
       if (!next.delete(id)) next.add(id);
       return next;
     });
-  const addLevels = childLevels(selected);
+  const choices = addChoices(selected);
 
   return (
     <SettingsFrame crumbs={[{ label: "Locations" }, ...(selected && !draft ? [{ label: selected.name }] : [])]} fill>
@@ -473,19 +514,23 @@ export function LocationsPage() {
           flush
           className="flex min-h-0 flex-col"
           bodyClassName="min-h-0 flex-1 overflow-auto"
+          footer={
+            <ul className="tree-legend" aria-label="Level icons">
+              {LEVELS.map((l) => (
+                <li key={l}>
+                  <Icon path={levelIcon(l)} size={16} className="tree-icon" />
+                  {LEVEL_NAMES[l]}
+                </li>
+              ))}
+            </ul>
+          }
           tools={
             <>
-              <Button size="sm" icon={mdiPlus} onClick={() => setDraft({ parentId: null, level: "site" })}>
-                Site
-              </Button>
-              <Button
-                size="sm"
-                icon={mdiPlus}
-                disabled={!selected || addLevels.length === 0}
-                onClick={() => selected && addLevels[0] && setDraft({ parentId: selected.id, level: addLevels[0] })}
-              >
-                {addLevels[0] ? humanize(addLevels[0]) : "Child"}
-              </Button>
+              {choices.map((c) => (
+                <Button key={c.level} size="sm" icon={mdiPlus} onClick={() => setDraft(c)}>
+                  {levelName(c.level)}
+                </Button>
+              ))}
               <Button size="sm" icon={mdiDeleteOutline} disabled={!selected || Boolean(draft)} onClick={() => setRemoving(true)}>
                 Delete
               </Button>
@@ -523,11 +568,12 @@ export function LocationsPage() {
                       ) : (
                         <span className="tree-toggle" />
                       )}
+                      <Icon path={levelIcon(l.level)} size={16} className="tree-icon" />
                       {l.name}
                       {l.status !== "active" ? <span className="label label-off ml-2">Inactive</span> : null}
                     </span>
                   </td>
-                  <td>{humanize(l.level)}</td>
+                  <td>{levelName(l.level)}</td>
                   <td>{l.code}</td>
                   <td>{l.spaceType === "other" ? "—" : humanize(l.spaceType)}</td>
                   <td className="num">{l.itemCount.toLocaleString("en-GB")}</td>
@@ -575,7 +621,7 @@ export function LocationsPage() {
           <dt>Location</dt>
           <dd>{selected?.path}</dd>
           <dt>Level</dt>
-          <dd>{humanize(selected?.level)}</dd>
+          <dd>{levelName(selected?.level)}</dd>
           <dt>Child locations</dt>
           <dd>{selected?.children.length ?? 0}</dd>
           <dt>Items</dt>

@@ -1,3 +1,5 @@
+import { configure } from "@testing-library/react";
+
 import { beforeEach } from "vitest";
 
 import { setSession } from "@/shared/api/session";
@@ -18,3 +20,6 @@ export function testSession(role: Role = "admin", mustChangePassword = false): S
 
 // Every test starts as the administrator; auth tests sign out or switch role themselves.
 beforeEach(() => setSession(testSession()));
+
+// Pages load on demand: with all test files running at once the first one can take over a second to appear.
+configure({ asyncUtilTimeout: 4000 });

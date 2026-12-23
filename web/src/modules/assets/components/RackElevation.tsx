@@ -36,8 +36,11 @@ export function uAt(totalU: number, y: number, h: number): number {
   return Math.min(Math.max(topU - h + 1, 1), totalU - h + 1);
 }
 
+/** What the position checks need to know about an item. */
+export type Placeable = Pick<RackItem, "id" | "ruHeight" | "mounting" | "face" | "rails">;
+
 /** What a move of `item` to `u` would hit, as the server checks it: another rackable item on a shared face, or a live reservation. */
-export function conflictAt(data: Elevation, item: RackItem, u: number): string | null {
+export function conflictAt(data: Elevation, item: Placeable, u: number): string | null {
   const top = u + item.ruHeight - 1;
   if (top > data.totalU) return `Reaches U${top}`;
   const faces = blockedFaces(item);
@@ -52,11 +55,37 @@ export function conflictAt(data: Elevation, item: RackItem, u: number): string |
   return r ? `Reserved U${r.uFrom}–${r.uTo}` : null;
 }
 
+/** Lowest U where the item fits, or null when the rack has no gap tall enough. Shelves look for an empty space too. */
+export function firstFreeU(data: Elevation, item: Placeable): number | null {
+  for (let u = 1; u + item.ruHeight - 1 <= data.totalU; u++) if (!conflictAt(data, { ...item, mounting: "rackable" }, u)) return u;
+  return null;
+}
+
+/** Position for a click on row `row`: up from that row, or lower when only that makes the item fit. */
+export function placeAt(data: Elevation, item: Placeable, row: number): { u: number; conflict: string | null } {
+  const highest = Math.max(1, Math.min(row, data.totalU - item.ruHeight + 1));
+  for (let u = highest; u >= 1 && u + item.ruHeight - 1 >= row; u--) if (!conflictAt(data, item, u)) return { u, conflict: null };
+  return { u: highest, conflict: conflictAt(data, item, highest) };
+}
+
+/** An item being placed from its form: drawn at `u`, follows the pointer, and a click puts it there. */
+export interface Placing extends Placeable {
+  name: string;
+  itemClass: string;
+  u: number | null;
+  onPlace: (u: number, face: "front" | "back") => void;
+}
+
 interface RackElevationProps {
   data: Elevation;
   face: "front" | "back";
   /** Outlined in blue (the item whose page this is). */
   highlightId?: number | null;
+  /** Draws every item but the outlined one pale. */
+  paleOthers?: boolean;
+  /** Item pointed at, here or in the 3D view. */
+  activeId?: number | null;
+  onActive?: (id: number | null) => void;
   /** Model pictures where the model has one for this face. */
   images?: boolean;
   /** Items can be dragged (or moved with ↑ ↓) to another U. */
@@ -65,7 +94,13 @@ interface RackElevationProps {
   onOpen?: (item: RackItem) => void;
   /** Click on a free U (editable only). */
   onFreeU?: (u: number) => void;
+  placing?: Placing | null;
+  /** Size of the drawing; 1 is 14 px for each U. */
+  scale?: number;
 }
+
+/** Height of the drawing at scale 1. */
+export const elevationHeight = (totalU: number) => totalU * U_PX + TOP * 2;
 
 interface Drag {
   item: RackItem;
@@ -103,13 +138,23 @@ function ReservationBlock({ r, totalU }: { r: Reservation; totalU: number }) {
 }
 
 /** Rack elevation (one face): U numbers, items by class colour, planned items outlined red, zero-U strips, hatched reservations. */
-export function RackElevation({ data, face, highlightId, images, editable, onMove, onOpen, onFreeU }: RackElevationProps) {
+export function RackElevation({ data, face, highlightId, paleOthers, activeId, onActive, images, editable, onMove, onOpen, onFreeU, placing, scale = 1 }: RackElevationProps) {
   const svgRef = useRef<SVGSVGElement>(null);
   const [drag, setDrag] = useState<Drag | null>(null);
+  const pale = (id: number) => paleOthers && id !== highlightId && id !== activeId;
+  const hoverOn = (id: number) => (onActive ? { onPointerEnter: () => onActive(id), onPointerLeave: () => onActive(null) } : undefined);
+  const [hoverRow, setHoverRow] = useState<number | null>(null);
   const totalU = data.totalU;
   const height = totalU * U_PX;
 
-  const localY = (e: PointerEvent) => e.clientY - (svgRef.current?.getBoundingClientRect().top ?? 0);
+  const localY = (e: { clientY: number }) => (e.clientY - (svgRef.current?.getBoundingClientRect().top ?? 0)) / scale;
+  const rowAt = (e: { clientY: number }) => Math.min(Math.max(totalU - Math.floor((localY(e) - TOP) / U_PX), 1), totalU);
+
+  // the item being placed, as it would sit on the face in view
+  const candidate = placing ? { ...placing, face: placing.rails === "both" ? placing.face : face } : null;
+  const hover = candidate && hoverRow !== null ? placeAt(data, candidate, hoverRow) : null;
+  const placedU = placing?.u && blockedFaces(placing).includes(face) ? placing.u : null;
+  const placedConflict = placing && placedU ? conflictAt(data, placing, placedU) : null;
 
   const startDrag = (e: PointerEvent<SVGGElement>, item: RackItem) => {
     if (e.button !== 0) return;
@@ -158,8 +203,9 @@ export function RackElevation({ data, face, highlightId, images, editable, onMov
   return (
     <svg
       ref={svgRef}
-      width={ELEVATION_WIDTH}
-      height={height + TOP * 2}
+      width={ELEVATION_WIDTH * scale}
+      height={elevationHeight(totalU) * scale}
+      viewBox={`0 0 ${ELEVATION_WIDTH} ${elevationHeight(totalU)}`}
       role="group"
       aria-label={`${data.name} ${face} elevation`}
       className="block select-none"
@@ -176,15 +222,16 @@ export function RackElevation({ data, face, highlightId, images, editable, onMov
         width={SLOT}
         height={height}
         fill="#f3f4f6"
-        onClick={
-          editable && onFreeU
-            ? (e) => {
-                const y = e.clientY - (svgRef.current?.getBoundingClientRect().top ?? 0);
-                onFreeU(Math.min(Math.max(totalU - Math.floor((y - TOP) / U_PX), 1), totalU));
-              }
-            : undefined
-        }
-        style={editable && onFreeU ? { cursor: "copy" } : undefined}
+        data-slot="free"
+        onClick={(e) => {
+          if (candidate) {
+            const spot = placeAt(data, candidate, rowAt(e));
+            if (!spot.conflict) candidate.onPlace(spot.u, face);
+          } else if (editable) onFreeU?.(rowAt(e));
+        }}
+        onPointerMove={candidate ? (e) => setHoverRow(rowAt(e)) : undefined}
+        onPointerLeave={candidate ? () => setHoverRow(null) : undefined}
+        style={candidate ? { cursor: "pointer" } : editable && onFreeU ? { cursor: "copy" } : undefined}
       />
       <g stroke="#dfe3e8" shapeRendering="crispEdges" pointerEvents="none">
         {Array.from({ length: totalU - 1 }, (_, i) => (
@@ -226,7 +273,7 @@ export function RackElevation({ data, face, highlightId, images, editable, onMov
           const y = uTop(totalU, i.uPosition! + i.ruHeight - 1);
           const h = i.ruHeight * U_PX;
           const image = images && facing && i.modelId !== null && (face === "front" ? i.hasFrontImage : i.hasRearImage);
-          const highlighted = i.id === highlightId;
+          const highlighted = i.id === highlightId || i.id === activeId;
           const planned = i.status === "planned";
           const draggable = editable && facing && canDrag(i);
           return (
@@ -235,8 +282,10 @@ export function RackElevation({ data, face, highlightId, images, editable, onMov
               role="link"
               tabIndex={facing ? 0 : -1}
               aria-label={`${i.name}, U${i.uPosition}${i.ruHeight > 1 ? `–${i.uPosition! + i.ruHeight - 1}` : ""}`}
-              opacity={dragging ? 0.35 : facing ? 1 : 0.28}
+              opacity={dragging || (placing?.id === i.id && placing.u !== i.uPosition) ? 0.35 : !facing ? 0.28 : pale(i.id) ? 0.4 : 1}
+              pointerEvents={placing && !facing ? "none" : undefined}
               style={{ cursor: draggable ? "grab" : facing ? "pointer" : "default" }}
+              {...hoverOn(i.id)}
               onPointerDown={facing ? (e) => startDrag(e, i) : undefined}
               onKeyDown={(e) => onKey(e, i)}
             >
@@ -269,6 +318,41 @@ export function RackElevation({ data, face, highlightId, images, editable, onMov
           );
         })}
 
+      {placing && placedU && (placedConflict || !data.items.some((i) => i.id === placing.id && i.uPosition === placedU)) ? (
+        <g pointerEvents="none" data-slot="placed">
+          <rect
+            x={SLOT_X + 2}
+            y={uTop(totalU, placedU + placing.ruHeight - 1) + 1.5}
+            width={SLOT - 4}
+            height={placing.ruHeight * U_PX - 3}
+            fill={placedConflict ? "#fbe3e0" : classColor(placing.itemClass)}
+            stroke={placedConflict ? LEVEL_COLOR.crit : PRIMARY}
+            strokeWidth={3}
+          />
+          <text x={SLOT_X + 8} y={uTop(totalU, placedU + placing.ruHeight - 1) + U_PX / 2 + 3.5} fontSize={10} fill={placedConflict ? "#8f1f12" : "#ffffff"}>
+            {placing.name}
+          </text>
+        </g>
+      ) : null}
+
+      {hover && placing && hover.u !== placedU ? (
+        <g pointerEvents="none">
+          <rect
+            x={SLOT_X + 1}
+            y={uTop(totalU, hover.u + placing.ruHeight - 1) + 0.5}
+            width={SLOT - 2}
+            height={placing.ruHeight * U_PX - 1}
+            fill={hover.conflict ? "rgb(211 55 36 / 0.25)" : "rgb(0 128 74 / 0.22)"}
+            stroke={hover.conflict ? LEVEL_COLOR.crit : LEVEL_COLOR.ok}
+            strokeWidth={2}
+            strokeDasharray="4 3"
+          />
+          <text x={SLOT_X + 8} y={uTop(totalU, hover.u + placing.ruHeight - 1) + U_PX / 2 + 3.5} fontSize={10} fontWeight={700} fill={hover.conflict ? "#8f1f12" : "#00502e"}>
+            {hover.conflict ?? (placing.ruHeight > 1 ? `U${hover.u}–${hover.u + placing.ruHeight - 1}` : `U${hover.u}`)}
+          </text>
+        </g>
+      ) : null}
+
       {ghost ? (
         <g pointerEvents="none">
           <rect
@@ -291,7 +375,7 @@ export function RackElevation({ data, face, highlightId, images, editable, onMov
         const x0 = s === "left" ? NUM + 2 : ELEVATION_WIDTH - NUM - 2 - STRIP;
         const w = items.length ? STRIP / items.length : STRIP;
         return items.map((i, n) => (
-          <g key={i.id} role="link" tabIndex={0} aria-label={`${i.name}, zero-U ${i.zeroUSide ?? "left"}`} style={{ cursor: "pointer" }} onClick={() => onOpen?.(i)} onKeyDown={(e) => e.key === "Enter" && onOpen?.(i)}>
+          <g key={i.id} role="link" tabIndex={0} aria-label={`${i.name}, zero-U ${i.zeroUSide ?? "left"}`} opacity={pale(i.id) ? 0.4 : 1} {...hoverOn(i.id)} style={{ cursor: "pointer" }} onClick={() => onOpen?.(i)} onKeyDown={(e) => e.key === "Enter" && onOpen?.(i)}>
             <title>{`${i.name}  ${classLabel(i.itemClass)}  zero-U ${i.zeroUSide ?? "left"}`}</title>
             <rect
               x={x0 + n * w + 1}

@@ -6,6 +6,7 @@
 --     Data Hall 1    white, 12 × 9 m (20 × 15 tiles of 0.6 m)
 --                    Row A (A01–A10, fronts face down) | cold aisle | Row B (B01–B10, fronts face up)
 --                    2 CRACs on the left wall, 1 temperature/humidity sensor on each rack front, 4 room sensors,
+--                    A02, A06, A09, B03, B06 and B10 also carry a sensor at the foot and at the top of the front door,
 --                    2 planned cabinets C01/C02 not on the plan yet (for Edit layout)
 --     UPS Room       grey, 6 × 6 m: UPS-1, UPS-2, FPDU-1, FPDU-2, 1 room sensor
 --     Generator Yard grey, 8 × 5 m: GEN-1
@@ -18,7 +19,8 @@
 --
 --   Devices point at the device simulator (phase 4) on 127.0.0.1:
 --     SNMP v2c :16100, community NULL = "public" (enterprise OID 1.3.6.1.4.1.55555, fictional)
---       rack/room sensors   .1.<n>.1 temperature (0.1 °C)   .1.<n>.2 humidity (0.1 %)    n = 1–20 racks, 21–24 hall, 25 UPS room
+--       rack/room sensors   .1.<n>.1 temperature (0.1 °C)   .1.<n>.2 humidity (0.1 %)    n = 1–20 racks, 21–24 hall, 25 UPS room,
+--                                                                                        100 + r rack foot, 200 + r rack top
 --       rack PDUs           .2.<n>.1 kW (0.01)  .2 A (0.01)  .3 V (0.1)  .4 kWh (0.1)      n = 2r−1 (PDU-A), 2r (PDU-B), r = 1–20
 --       floor PDUs          .3.<n>.1 kW (0.01)  .2 A (0.01)  .3 V (0.1)  .4 kWh (0.1)      n = 1–2
 --     Modbus TCP :1502 holding registers (4xxxx): unit 1 UPS-1, 2 UPS-2, 3 GEN-1, 4 CRAC-1 (map in the model templates below)
@@ -43,8 +45,8 @@ BEGIN
   INSERT INTO makes (name) VALUES (p_make) ON CONFLICT (name) DO NOTHING;
   SELECT id INTO v_make FROM makes WHERE name = p_make;
   INSERT INTO models (make_id, name, item_class, mounting, ru_height, height_mm, width_mm, depth_mm, weight_kg,
-                      nameplate_w, typical_w, psu_count, total_u, is_company_standard)
-  VALUES (v_make, p_name, p_class, p_mounting, p_ru, p_h, p_w, p_d, p_kg, p_nameplate, p_typical, p_psu, p_total_u, true)
+                      nameplate_w, typical_w, psu_count, total_u)
+  VALUES (v_make, p_name, p_class, p_mounting, p_ru, p_h, p_w, p_d, p_kg, p_nameplate, p_typical, p_psu, p_total_u)
   RETURNING id INTO v_id;
   RETURN v_id;
 END $$;
@@ -94,12 +96,12 @@ $$;
 
 -- Device on the simulator + its points copied from the model templates ({n} in an address = device index).
 CREATE FUNCTION pg_temp.device(p_item bigint, p_protocol text, p_port integer, p_n integer, p_unit integer DEFAULT NULL,
-                               p_bacnet integer DEFAULT NULL) RETURNS bigint
+                               p_bacnet integer DEFAULT NULL, p_interval integer DEFAULT 30) RETURNS bigint
 LANGUAGE plpgsql AS $$
 DECLARE v_dev bigint;
 BEGIN
   INSERT INTO device_connections (item_id, protocol, host, port, snmp_version, modbus_unit_id, bacnet_device_instance, poll_interval_s)
-  VALUES (p_item, p_protocol, '127.0.0.1', p_port, CASE WHEN p_protocol = 'snmp' THEN 'v2c' END, p_unit, p_bacnet, 30)
+  VALUES (p_item, p_protocol, '127.0.0.1', p_port, CASE WHEN p_protocol = 'snmp' THEN 'v2c' END, p_unit, p_bacnet, p_interval)
   RETURNING id INTO v_dev;
   INSERT INTO points (device_connection_id, item_id, name, role, address, data_type, scale, "offset", unit)
   SELECT v_dev, p_item, t.name, t.role, replace(t.address, '{n}', p_n::text), t.data_type, t.scale, t."offset", t.unit
@@ -179,6 +181,7 @@ BEGIN
   PERFORM pg_temp.tpl(m_ups, 'Frequency', 'ups_frequency', '40008', 'uint16', 0.01, 'Hz');
   PERFORM pg_temp.tpl(m_ups, 'Output power', 'ups_output_kw', '40009', 'uint16', 0.1, 'kW');
   PERFORM pg_temp.tpl(m_ups, 'Alarm', 'ups_alarm', '40010', 'enum', 1, NULL, NULL, 0.5, 'critical');
+  PERFORM pg_temp.tpl(m_ups, 'Battery temperature', 'ups_battery_temp', '40011', 'int16', 0.1, '°C', NULL, 30, 'warning');
 
   PERFORM pg_temp.tpl(m_gen, 'Status', 'gen_status', '40001', 'enum', 1, NULL);
   PERFORM pg_temp.tpl(m_gen, 'Mode', 'gen_mode', '40002', 'enum', 1, NULL);
@@ -206,6 +209,13 @@ BEGIN
   PERFORM pg_temp.tpl(m_rpdu, 'Inlet current', 'pdu_inlet_a', '1.3.6.1.4.1.55555.2.{n}.2', 'gauge', 0.01, 'A', NULL, 25.6, 'warning');
   PERFORM pg_temp.tpl(m_rpdu, 'Voltage', 'pdu_voltage', '1.3.6.1.4.1.55555.2.{n}.3', 'gauge', 0.1, 'V');
   PERFORM pg_temp.tpl(m_rpdu, 'Energy', 'pdu_kwh', '1.3.6.1.4.1.55555.2.{n}.4', 'counter', 0.1, 'kWh');
+
+  FOREACH v_m IN ARRAY ARRAY[m_r750, m_r650, m_dl380] LOOP
+    PERFORM pg_temp.tpl(v_m, 'Inlet temperature', 'server_inlet_temp', '1.3.6.1.4.1.55555.4.{n}.1', 'int32', 0.1, '°C', NULL, 35, 'warning');
+    PERFORM pg_temp.tpl(v_m, 'CPU temperature', 'server_cpu_temp', '1.3.6.1.4.1.55555.4.{n}.2', 'int32', 0.1, '°C', NULL, 85, 'warning');
+    PERFORM pg_temp.tpl(v_m, 'Power', 'server_power_w', '1.3.6.1.4.1.55555.4.{n}.3', 'gauge', 1, 'W');
+    PERFORM pg_temp.tpl(v_m, 'Alarm', 'server_alarm', '1.3.6.1.4.1.55555.4.{n}.4', 'enum', 1, NULL, NULL, 0.5, 'critical');
+  END LOOP;
 
   PERFORM pg_temp.tpl(m_fpdu, 'Power', 'pdu_kw', '1.3.6.1.4.1.55555.3.{n}.1', 'gauge', 0.01, 'kW');
   PERFORM pg_temp.tpl(m_fpdu, 'Input current', 'pdu_inlet_a', '1.3.6.1.4.1.55555.3.{n}.2', 'gauge', 0.01, 'A', NULL, 172, 'warning');
@@ -291,6 +301,13 @@ BEGIN
 
     v_sensor := pg_temp.item(v_name || '-TH', 'sensor', m_th, v_dh, v_rack, p_sensor => 'front_mid');
     PERFORM pg_temp.device(v_sensor, 'snmp', 16100, r);
+    -- six racks are measured at three heights, so the 3D heat map can grade them from foot to top
+    IF v_name IN ('A02', 'A06', 'A09', 'B03', 'B06', 'B10') THEN
+      v_sensor := pg_temp.item(v_name || '-TH-BTM', 'sensor', m_th, v_dh, v_rack, p_sensor => 'front_bottom');
+      PERFORM pg_temp.device(v_sensor, 'snmp', 16100, 100 + r);
+      v_sensor := pg_temp.item(v_name || '-TH-TOP', 'sensor', m_th, v_dh, v_rack, p_sensor => 'front_top');
+      PERFORM pg_temp.device(v_sensor, 'snmp', 16100, 200 + r);
+    END IF;
 
     -- top of rack: switch, patch panel, cable manager
     v_outlet := 1;
@@ -314,6 +331,7 @@ BEGIN
                            p_serial => 'SN' || lpad((r * 100 + k)::text, 7, '0'));
       PERFORM pg_temp.link(v_pdu_a, v_outlet, v_it, 1, 'A');
       PERFORM pg_temp.link(v_pdu_b, v_outlet, v_it, 2, 'B');
+      PERFORM pg_temp.device(v_it, 'snmp', 16100, r * 100 + k, p_interval => 60);
       v_outlet := v_outlet + 1;
       u := u + v_h;
     END LOOP;

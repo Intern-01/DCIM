@@ -60,6 +60,22 @@ public class Row : Entity
     public string AisleType { get; set; } = "none";        // hot | cold | none
 }
 
+/// <summary>A part of a room on its floor plan (a hall, a UPS room, a yard), in metres from the top-left corner.</summary>
+[Table("floor_areas")]
+public class FloorArea : Entity
+{
+    public long FloorPlanId { get; set; }
+    public string Name { get; set; } = "";
+    public double LeftM { get; set; }
+    public double TopM { get; set; }
+    public double LengthM { get; set; }
+    public double WidthM { get; set; }
+    public string Boundary { get; set; } = "wall";         // wall | fence | none
+    public string? DoorSide { get; set; }                  // top | bottom | left | right
+    /// <summary>Centre of the door, in metres along its side from the left or top.</summary>
+    public double? DoorAtM { get; set; }
+}
+
 [Table("floor_plans")]
 public class FloorPlan : Entity
 {
@@ -78,4 +94,6 @@ public class FloorPlan : Entity
     public double? CalibDistanceM { get; set; }
     public double BackgroundOpacity { get; set; } = 0.5;
     public bool ShowBackground { get; set; } = true;
+    /// <summary>Tiles that are floor vents (cold air), as column, row pairs counted from the top-left corner.</summary>
+    public int[] VentTiles { get; set; } = [];
 }

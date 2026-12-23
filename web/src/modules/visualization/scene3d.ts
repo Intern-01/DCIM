@@ -15,7 +15,28 @@ export interface Box3 {
   rotationY: number;
 }
 
-const DEFAULT_HEIGHT_M: Record<string, number> = { cabinet: 2, ups: 1.95, floor_pdu: 1.97, crac: 1.95, generator: 2.2 };
+/** Side of the rack a vertical PDU hangs on, seen from the front: -1 left, 1 right. PDUs without a side take turns. */
+export function stripSide(item: { zeroUSide: string | null }, index: number): -1 | 1 {
+  return item.zeroUSide === "right" || (item.zeroUSide === null && index % 2 === 1) ? 1 : -1;
+}
+
+/** Classes that stand on the floor and have a drawing and a pop-up of their own. */
+export const FLOOR_UNITS: ReadonlyArray<string> = ["ups", "crac", "floor_pdu", "generator"];
+
+/** Whether a click on the object opens a pop-up with everything about it. */
+export const hasPopup = (o: SceneObject): boolean => Boolean(o.rack) || FLOOR_UNITS.includes(o.itemClass);
+
+/** Value of a state reading when all is well. */
+const GOOD_STATE: Record<string, number> = { ups_mode: 1, gen_mode: 2, crac_status: 1, ups_alarm: 0, gen_alarm: 0, crac_alarm: 0 };
+
+/** Lamp of a state reading (mode, alarm); null for measurements and for a value that is not known. */
+export function stateLevel(v: LiveValue): "ok" | "crit" | null {
+  const good = GOOD_STATE[v.role];
+  return good === undefined || v.value === null ? null : v.value === good ? "ok" : "crit";
+}
+
+/** Height of equipment whose model gives none. */
+export const DEFAULT_HEIGHT_M: Record<string, number> = { cabinet: 2, ups: 1.95, floor_pdu: 1.97, crac: 1.95, generator: 2.2 };
 
 export function floorSize(grid: Pick<SceneGrid, "cols" | "rows" | "tileSizeM">): { width: number; depth: number } {
   return { width: grid.cols * grid.tileSizeM, depth: grid.rows * grid.tileSizeM };
@@ -127,12 +148,14 @@ export function liveLines(o: SceneObject): LiveLine[] {
       add("Mode", v.get("ups_mode")?.text, v.get("ups_mode")?.value !== 1);
       add("Load", num(v.get("ups_load_pct"), 0, " %"), false, "Load");
       add("Battery", num(v.get("ups_battery_pct"), 0, " %"), false, "Batt");
+      add("Battery temp", num(v.get("ups_battery_temp"), 1, " °C"), false, "Batt");
       add("Runtime", num(v.get("ups_runtime_min"), 0, " min"));
       break;
     case "generator":
       add("Status", v.get("gen_status")?.text);
       add("Mode", v.get("gen_mode")?.text, v.get("gen_mode")?.value !== 2);
       add("Fuel", num(v.get("gen_fuel_pct"), 0, " %"), false, "Fuel");
+      add("Engine", num(v.get("gen_engine_temp"), 0, " °C"), false, "Eng");
       add("Output", num(v.get("gen_output_kw"), 0, " kW"));
       break;
     case "crac":
@@ -174,3 +197,18 @@ export function rackRows(objects: ReadonlyArray<SceneObject>): string[] {
 
 /** One rack unit in metres. */
 export const U_HEIGHT_M = 0.04445;
+
+/** Nearest the camera's depth range starts, for a view from inside the room. */
+const NEAR_MIN_M = 0.2;
+/** Room for what stands round the floor and above it: edge labels, signs, the exhaust of a generator. */
+const AROUND_M = 3;
+const ABOVE_M = 5;
+
+/** Where the camera's depth range starts and ends so that it just holds the room, with some to spare. */
+export function depthRange(from: { x: number; y: number; z: number }, width: number, depth: number): { near: number; far: number } {
+  const [halfX, halfZ] = [width / 2 + AROUND_M, depth / 2 + AROUND_M];
+  const nearest = Math.hypot(Math.max(0, Math.abs(from.x) - halfX), Math.max(0, from.y - ABOVE_M, -1 - from.y), Math.max(0, Math.abs(from.z) - halfZ));
+  const farthest = Math.hypot(Math.abs(from.x) + halfX, Math.max(Math.abs(from.y - ABOVE_M), Math.abs(from.y + 1)), Math.abs(from.z) + halfZ);
+  // the range is measured straight ahead and the distance along the line of sight: at the edge of the picture that is less
+  return { near: Math.max(NEAR_MIN_M, nearest * 0.6), far: farthest * 1.05 };
+}

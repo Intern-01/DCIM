@@ -46,7 +46,7 @@ const COLUMNS: ReadonlyArray<DataColumn<ItemRow>> = [
   { id: "status", header: "Status", sortable: true, cell: (r) => <StatusBadge status={r.status} /> },
   { id: "makeName", header: "Make", cell: (r) => r.makeName ?? "" },
   { id: "modelName", header: "Model", cell: (r) => r.modelName ?? "" },
-  { id: "cabinetName", header: "Cabinet", cell: (r) => r.cabinetName ?? "" },
+  { id: "cabinetName", header: "Rack", cell: (r) => r.cabinetName ?? "" },
   { id: "uPosition", header: "U", numeric: true, sortable: true, cell: (r) => r.uPosition ?? "" },
   { id: "ruHeight", header: "Height (U)", numeric: true, cell: (r) => r.ruHeight ?? "" },
   { id: "serialNo", header: "Serial no.", sortable: true, cell: (r) => r.serialNo ?? "" },
@@ -246,7 +246,7 @@ export function KitPage() {
             <dd>{selected.makeName ?? "—"}</dd>
             <dt>Model</dt>
             <dd>{selected.modelName ?? "—"}</dd>
-            <dt>Cabinet</dt>
+            <dt>Rack</dt>
             <dd>{selected.cabinetName ?? "—"}</dd>
             <dt>U position</dt>
             <dd>{selected.uPosition ?? "—"}</dd>

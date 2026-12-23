@@ -1,10 +1,10 @@
 import { apiFetch, apiUrl } from "@/shared/api/apiFetch";
 import type { Paged } from "@/shared/api/apiFetch";
+import type { Size } from "@/shared/ui/SizeInputs";
 
 // ---------------------------------------------------------------- items
 export const STATUSES = ["planned", "installed", "powered_off", "storage", "archived"] as const;
 export const FACES = ["front", "back"] as const;
-export const RAILS = ["front", "back", "both"] as const;
 export const SENSOR_POSITIONS = ["front_top", "front_mid", "front_bottom", "rear_top", "rear_mid", "rear_bottom", "room"] as const;
 export const ATTACHMENT_KINDS = ["photo", "datasheet", "manual", "warranty", "other"] as const;
 /** Classes with power details (rating, voltages, phase…). */
@@ -22,6 +22,11 @@ export interface ItemRow {
   locationPath: string;
   cabinetId: number | null;
   cabinetName: string | null;
+  /** Row of the cabinet: its own for a cabinet, the holding cabinet's for an item in one. */
+  rowName: string | null;
+  /** Cabinets, in the by-location list only: U that hold an item, and the height of the cabinet. */
+  usedU?: number | null;
+  totalU?: number | null;
   uPosition: number | null;
   face: string | null;
   serialNo: string | null;
@@ -77,6 +82,12 @@ export interface Item {
   makeName: string | null;
   mounting: string | null;
   ruHeight: number | null;
+  /** Size in effect: the own size, else the model's. */
+  widthMm: number | null;
+  heightMm: number | null;
+  depthMm: number | null;
+  /** Own size; an empty part follows the model. */
+  size?: Size;
   locationId: number;
   locationPath: string;
   cabinetId: number | null;
@@ -141,6 +152,7 @@ export interface ItemWrite {
   installDate: string | null;
   warrantyExpiry: string | null;
   vendor: string | null;
+  size: Size | null;
   customFields: CustomValues;
   cabinet: { rowId: number | null; maxWeightKg: number | null; powerLimitKw: number | null } | null;
   power: PowerDetails | null;
@@ -153,7 +165,7 @@ export function toWrite(i: Item): ItemWrite {
     cabinetId: i.cabinetId, uPosition: i.uPosition, face: i.face, rails: i.rails, zeroUSide: i.zeroUSide, sensorPosition: i.sensorPosition,
     serialNo: i.serialNo, assetTag: i.assetTag, function: i.function, owner: i.owner, department: i.department, customer: i.customer,
     hostname: i.hostname, mgmtIp: i.mgmtIp, budgetedW: i.budgetedW, status: i.status, poNo: i.poNo, purchaseDate: i.purchaseDate,
-    installDate: i.installDate, warrantyExpiry: i.warrantyExpiry, vendor: i.vendor, customFields: i.customFields ?? {},
+    installDate: i.installDate, warrantyExpiry: i.warrantyExpiry, vendor: i.vendor, size: i.size ?? null, customFields: i.customFields ?? {},
     cabinet: i.itemClass === "cabinet" ? { rowId: i.cabinet?.rowId ?? null, maxWeightKg: i.cabinet?.maxWeightKg ?? null, powerLimitKw: i.cabinet?.powerLimitKw ?? null } : null,
     power: POWER_CLASSES.includes(i.itemClass) ? i.power : null,
   };
@@ -217,6 +229,9 @@ const listQuery = (q: Omit<ItemQuery, "page" | "pageSize" | "sort">) => ({
 
 export const getItems = (q: ItemQuery, signal?: AbortSignal) =>
   apiFetch<Paged<ItemRow>>("/api/items", { query: { ...listQuery(q), page: q.page, pageSize: q.pageSize, sort: q.sort }, signal });
+/** Every match at once (the server stops at 5,000; `total` is the full number). */
+export const getPlacedItems = (q: Omit<ItemQuery, "page" | "pageSize" | "sort" | "cabinetId">, signal?: AbortSignal) =>
+  apiFetch<{ items: ItemRow[]; total: number }>("/api/items/by-location", { query: listQuery(q), signal });
 export const getItem = (id: number, signal?: AbortSignal) => apiFetch<Item>(`/api/items/${id}`, { signal });
 export const createItem = (body: ItemWrite) => apiFetch<Item>("/api/items", { method: "POST", body, toastError: false });
 export const updateItem = (id: number, body: ItemWrite) => apiFetch<Item>(`/api/items/${id}`, { method: "PUT", body, toastError: false });
@@ -318,6 +333,9 @@ export interface RackElevation {
   unpositioned: RackItem[];
   reservations: Reservation[];
   summary: RackSummary;
+  /** Outside size from the cabinet's model. */
+  widthMm?: number | null;
+  depthMm?: number | null;
 }
 
 export const elevationKey = (cabinetId: number) => ["elevation", cabinetId] as const;
@@ -348,22 +366,7 @@ export interface ItemPoint {
   quality: string;
 }
 
-export interface Device {
-  id: number;
-  itemId: number;
-  protocol: string;
-  host: string;
-  port: number;
-  pollIntervalS: number;
-  enabled: boolean;
-  commStatus: string;
-  lastSuccessAt: string | null;
-  lastError: string | null;
-  pointCount: number;
-}
-
 export const getItemPoints = (itemId: number, signal?: AbortSignal) => apiFetch<ItemPoint[]>("/api/points", { query: { itemId }, signal });
-export const getItemDevices = (itemId: number, signal?: AbortSignal) => apiFetch<Device[]>("/api/devices", { query: { itemId }, signal });
 
 // ---------------------------------------------------------------- pick-lists by type
 export interface PicklistValue {

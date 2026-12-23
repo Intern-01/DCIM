@@ -100,8 +100,8 @@ const renderAt = (path: string) => {
   return router;
 };
 
-test("the landing page is Dashboard › Overview: UPS and generator first, then totals and rooms", async () => {
-  const router = renderAt("/");
+test("Dashboard opens on Overview: UPS and generator first, then totals and rooms", async () => {
+  const router = renderAt("/dashboard");
   expect(await screen.findByRole("link", { name: "UPS-1" })).toBeTruthy();
   expect(router.state.location.pathname).toBe("/dashboard/overview");
   expect(screen.getByRole("link", { name: "GEN-1" })).toBeTruthy();

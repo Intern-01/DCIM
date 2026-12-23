@@ -1,23 +1,28 @@
-import { useMemo } from "react";
-import type { MouseEvent } from "react";
+import { useImperativeHandle, useMemo, useRef } from "react";
+import type { MouseEvent, PointerEvent, Ref } from "react";
 
 import { classColor } from "@/shared/itemClasses";
-import { LEVEL_COLOR, LEVEL_TEXT, levelFor } from "@/shared/thresholds";
+import { LEVEL_COLOR, LEVEL_TEXT } from "@/shared/thresholds";
 import { useElementSize } from "@/shared/useElementSize";
 
-import type { Scene, SceneObject } from "../api";
+import { aislesOf } from "../aisles";
+import type { Scene, SceneObject, Tile } from "../api";
 import { backgroundSizeM, useImageSize } from "../background";
 import { liveLines } from "../scene3d";
-import { alarmLevel, objectLevel, rackValueText } from "../colours";
+import { alarmLevel, objectLevel, rackValueText, sensorLevel } from "../colours";
 import type { ColourMode, ModeThresholds } from "../colours";
+import { AISLE_COLOR } from "../colours";
 import { frontEdge, rectOf } from "../geometry";
 import type { PlacementCheck, TileRect } from "../geometry";
-import { heatmapCanvas } from "../heatmap";
-import type { HeatPoint, HeatmapKind } from "../heatmap";
+import { areaNameSpot, areaWalls } from "../areas";
+import { heatmapCanvas, heatPoints, heatZones } from "../heatmap";
+import type { HeatmapKind } from "../heatmap";
 
-export interface Tile {
-  col: number;
-  row: number;
+/** Outline of a drag with the Floor vent tool. */
+export interface VentDraft {
+  rect: TileRect;
+  label: string;
+  remove: boolean;
 }
 
 export interface Ghost {
@@ -27,7 +32,14 @@ export interface Ghost {
   check: PlacementCheck;
 }
 
+/** Lets a drag that started outside the map find the point of the grid under the pointer. */
+export interface FloorMapApi {
+  /** Point of the grid under a point of the browser window; null outside the visible grid. */
+  tileAt: (clientX: number, clientY: number) => Tile | null;
+}
+
 interface FloorMap2DProps {
+  ref?: Ref<FloorMapApi>;
   scene: Scene;
   mode: ColourMode;
   thresholds: ModeThresholds;
@@ -40,11 +52,16 @@ interface FloorMap2DProps {
   onSelect: (object: SceneObject | null) => void;
   /** Edit mode: outline of the object being placed or moved. */
   ghost?: Ghost | null;
+  /** Edit mode: a press on a placed object, which may become a drag. */
+  onGrab?: (object: SceneObject, e: PointerEvent) => void;
   /** Object drawn faint while it is being moved. */
   movingId?: number | null;
   /** Set while a tool is active: tiles react instead of objects. */
   onTileHover?: (tile: Tile | null) => void;
   onTileClick?: (tile: Tile) => void;
+  /** Floor vent tool: a press on the floor, which may become a drag. */
+  onFloorPress?: (e: PointerEvent) => void;
+  ventDraft?: VentDraft | null;
   /** Calibration: clicks report a point in metres from the room's top-left corner. */
   onPointClick?: (xM: number, yM: number) => void;
   /** Calibration points (metres), drawn as markers joined by a line. */
@@ -56,11 +73,12 @@ interface FloorMap2DProps {
 const LABEL_MARGIN = 24;
 const GRID_LINE = "#dfe3e8";
 const INK = "#1d2327";
+const AISLE = { cold: { fill: AISLE_COLOR.cold, ink: "#174a72", label: "Cold aisle" }, hot: { fill: AISLE_COLOR.hot, ink: "#8c2a20", label: "Hot aisle" } } as const;
 const FED = "#2b78b0";
 
 /** 2D floor map: tile grid with column letters and row numbers, room drawing, heatmap, objects, sensor pins and the edit ghost. */
 export function FloorMap2D({
-  scene, mode, thresholds, heatmap, showSensors, backgroundUrl, zoom, selectedId, onSelect, ghost, movingId, onTileHover, onTileClick, onPointClick, marks, fed,
+  ref, scene, mode, thresholds, heatmap, showSensors, backgroundUrl, zoom, selectedId, onSelect, ghost, onGrab, movingId, onTileHover, onTileClick, onFloorPress, ventDraft, onPointClick, marks, fed,
 }: FloorMap2DProps) {
   const [boxRef, box] = useElementSize<HTMLDivElement>();
   const { grid } = scene;
@@ -75,13 +93,23 @@ export function FloorMap2D({
 
   const heatUrl = useMemo(() => {
     if (heatmap === "off") return null;
-    const points: HeatPoint[] = [];
-    for (const o of sensors) {
-      const value = heatmap === "temperature" ? o.sensor!.temperatureC : o.sensor!.humidityPct;
-      if (value !== null && value !== undefined) points.push({ x: o.sensor!.x, y: o.sensor!.y, value });
-    }
-    return heatmapCanvas(points, grid.cols, grid.rows, heatmap)?.toDataURL() ?? null;
-  }, [heatmap, sensors, grid.cols, grid.rows]);
+    return heatmapCanvas(heatPoints(scene.objects, heatmap), grid.cols, grid.rows, heatmap, heatZones({ areas: scene.areas, grid }))?.toDataURL() ?? null;
+  }, [heatmap, scene.objects, scene.areas, grid]);
+  const walls = useMemo(() => areaWalls(scene.areas ?? []), [scene.areas]);
+  // The heat map has its own colours, so the aisles are left out while it is on.
+  const aisles = useMemo(() => (heatmap === "off" ? aislesOf({ objects: scene.objects, areas: scene.areas, grid, vents: scene.vents }) : []), [heatmap, scene.objects, scene.areas, grid, scene.vents]);
+  const ventPath = useMemo(() => {
+    const at = (v: number) => (v * tile).toFixed(1);
+    const inset = 0.12;
+    return (scene.vents ?? [])
+      .map(({ col, row }) => {
+        const slots = [0.3, 0.5, 0.7].map((y) => `M${at(col + 0.24)} ${at(row + y)}H${at(col + 0.76)}`).join("");
+        return `M${at(col + inset)} ${at(row + inset)}H${at(col + 1 - inset)}V${at(row + 1 - inset)}H${at(col + inset)}Z${slots}`;
+      })
+      .join("");
+  }, [scene.vents, tile]);
+  // small tiles have room for every second letter and number only
+  const every = tile < 20 ? 2 : 1;
 
   const bgSize = useImageSize(backgroundUrl);
   const pxPerM = tile / grid.tileSizeM;
@@ -90,21 +118,32 @@ export function FloorMap2D({
     return { width: size.widthM * pxPerM, height: size.heightM * pxPerM };
   }, [pxPerM, grid, scene.background, bgSize]);
 
-  const tileAt = (e: MouseEvent<SVGSVGElement>): Tile | null => {
-    const bounds = e.currentTarget.getBoundingClientRect();
-    const col = Math.floor((e.clientX - bounds.left - LABEL_MARGIN) / tile);
-    const row = Math.floor((e.clientY - bounds.top - LABEL_MARGIN) / tile);
+  const svgRef = useRef<SVGSVGElement>(null);
+  const tileIn = (bounds: DOMRect, clientX: number, clientY: number): Tile | null => {
+    const col = (clientX - bounds.left - LABEL_MARGIN) / tile;
+    const row = (clientY - bounds.top - LABEL_MARGIN) / tile;
     return col >= 0 && row >= 0 && col < grid.cols && row < grid.rows ? { col, row } : null;
   };
+  const tileAt = (e: MouseEvent<SVGSVGElement>) => tileIn(e.currentTarget.getBoundingClientRect(), e.clientX, e.clientY);
+  useImperativeHandle(ref, () => ({
+    tileAt: (clientX, clientY) => {
+      // A zoomed map is larger than its box: the part scrolled out of sight takes no drops.
+      const view = boxRef.current?.getBoundingClientRect();
+      if (!svgRef.current || !view || clientX < view.left || clientX > view.right || clientY < view.top || clientY > view.bottom) return null;
+      return tileIn(svgRef.current.getBoundingClientRect(), clientX, clientY);
+    },
+  }));
 
   return (
     <div ref={boxRef} className="h-full w-full overflow-auto bg-[#f7f8fa]">
       <svg
+        ref={svgRef}
         width={width + LABEL_MARGIN + 12}
         height={height + LABEL_MARGIN + 12}
         role="group"
         aria-label={`${scene.roomName} floor map`}
-        style={{ display: "block", margin: "0 auto", cursor: toolActive ? "crosshair" : "default", userSelect: "none" }}
+        onPointerDown={onFloorPress}
+        style={{ display: "block", margin: "0 auto", touchAction: onFloorPress ? "none" : undefined, cursor: toolActive ? "crosshair" : "default", userSelect: "none" }}
         onMouseMove={onTileHover ? (e) => onTileHover(tileAt(e)) : undefined}
         onMouseLeave={onTileHover ? () => onTileHover(null) : undefined}
         onClick={(e) => {
@@ -118,12 +157,12 @@ export function FloorMap2D({
         }}
       >
         <g fontSize={10.5} fill="#646b72" textAnchor="middle">
-          {grid.columnLabels.map((label, c) => (
+          {grid.columnLabels.map((label, c) => c % every ? null : (
             <text key={`c${c}`} x={LABEL_MARGIN + (c + 0.5) * tile} y={LABEL_MARGIN - 8}>
               {label}
             </text>
           ))}
-          {grid.rowLabels.map((label, r) => (
+          {grid.rowLabels.map((label, r) => r % every ? null : (
             <text key={`r${r}`} x={LABEL_MARGIN - 11} y={LABEL_MARGIN + (r + 0.5) * tile + 3.5}>
               {label}
             </text>
@@ -137,6 +176,9 @@ export function FloorMap2D({
               <image href={backgroundUrl} width={bgBox.width} height={bgBox.height} preserveAspectRatio="none" opacity={scene.background?.opacity ?? 0.5} />
             </svg>
           ) : null}
+          {aisles.map((a) => (
+            <path key={`${a.kind}${a.box.col},${a.box.row}`} d={a.tiles.map((t) => `M${t.col * tile} ${t.row * tile}h${tile}v${tile}h${-tile}z`).join("")} fill={AISLE[a.kind].fill} fillOpacity={0.42} pointerEvents="none" />
+          ))}
           {heatUrl ? <image href={heatUrl} width={width} height={height} preserveAspectRatio="none" opacity={0.62} pointerEvents="none" /> : null}
 
           <g stroke={GRID_LINE} strokeWidth={1} shapeRendering="crispEdges" pointerEvents="none">
@@ -147,7 +189,52 @@ export function FloorMap2D({
               <line key={`h${r}`} x1={0} y1={r * tile} x2={width} y2={r * tile} />
             ))}
           </g>
+          <path d={ventPath} fill="#ffffff" fillOpacity={0.55} stroke="#2b78b0" strokeWidth={1} pointerEvents="none" />
+          <g fontSize={11} fontWeight={700} textAnchor="middle" dominantBaseline="central" stroke="#ffffff" strokeWidth={3} paintOrder="stroke" pointerEvents="none">
+            {aisles.map((a) => {
+              const upright = a.box.rows > a.box.cols;
+              if (Math.max(a.box.cols, a.box.rows) * tile < 80 || Math.min(a.box.cols, a.box.rows) * tile < 14) return null;
+              const x = (a.box.col + a.box.cols / 2) * tile;
+              const middle = (a.box.row + a.box.rows / 2) * tile;
+              // over the name of the area where that stands on the same spot
+              const named = (scene.areas ?? []).some((area) => {
+                const spot = areaNameSpot(area);
+                return Math.abs(spot.x * pxPerM - x) < 70 && Math.abs(spot.y * pxPerM - middle) < 13;
+              });
+              const y = named ? middle - 13 : middle;
+              return (
+                <text key={`${a.kind}${a.box.col},${a.box.row}`} x={x} y={y} transform={upright ? `rotate(-90 ${x} ${y})` : undefined} fill={AISLE[a.kind].ink}>
+                  {AISLE[a.kind].label}
+                </text>
+              );
+            })}
+          </g>
           <rect width={width} height={height} fill="none" stroke="#8a939c" strokeWidth={1.5} pointerEvents="none" />
+          <g pointerEvents="none">
+            {(scene.areas ?? []).map((a) => {
+              const spot = areaNameSpot(a);
+              const x = spot.x * pxPerM;
+              const y = spot.y * pxPerM;
+              return (
+                <text key={a.id} x={x} y={y} transform={spot.upright ? `rotate(-90 ${x} ${y})` : undefined} fontSize={Math.max(11, Math.min(20, tile * 0.75))} fontWeight={700} fill="#4b545c" textAnchor="middle" dominantBaseline="central">
+                  {a.name}
+                </text>
+              );
+            })}
+            {walls.pieces.map((p) => (
+              <line
+                key={`${p.across}${p.at}${p.from}`}
+                x1={(p.across ? p.from : p.at) * pxPerM}
+                y1={(p.across ? p.at : p.from) * pxPerM}
+                x2={(p.across ? p.to : p.at) * pxPerM}
+                y2={(p.across ? p.at : p.to) * pxPerM}
+                stroke="#3d464e"
+                strokeWidth={p.kind === "wall" ? 4 : 1.5}
+                strokeDasharray={p.kind === "fence" ? "7 4" : undefined}
+                strokeLinecap={p.kind === "wall" ? "square" : undefined}
+              />
+            ))}
+          </g>
 
           {placed.map((o) => {
             const r = rectOf(o)!;
@@ -184,7 +271,8 @@ export function FloorMap2D({
               <g
                 key={o.id}
                 opacity={o.id === movingId ? 0.3 : faint ? 0.28 : 1}
-                style={{ cursor: toolActive ? "crosshair" : "pointer" }}
+                style={{ cursor: toolActive ? "crosshair" : onGrab ? "grab" : "pointer", touchAction: onGrab ? "none" : undefined }}
+                onPointerDown={onGrab ? (e) => onGrab(o, e) : undefined}
                 pointerEvents={toolActive ? "none" : undefined}
                 role="button"
                 tabIndex={toolActive ? -1 : 0}
@@ -206,8 +294,8 @@ export function FloorMap2D({
                 <rect
                   x={x + 1.5}
                   y={y + 1.5}
-                  width={w - 3}
-                  height={h - 3}
+                  width={Math.max(1, w - 3)}
+                  height={Math.max(1, h - 3)}
                   fill={fill}
                   fillOpacity={planned ? 0.45 : 1}
                   stroke={selected ? INK : fedRack ? FED : alarm && mode !== "status" ? LEVEL_COLOR[alarm] : "rgb(0 0 0 / 0.35)"}
@@ -244,13 +332,14 @@ export function FloorMap2D({
             ? sensors.map((o) => {
                 const s = o.sensor!;
                 const alarm = alarmLevel(o);
-                const level = alarm ?? levelFor(s.temperatureC, thresholds.temperature);
+                const level = alarm ?? sensorLevel(o, thresholds.temperature, scene);
                 const selected = o.id === selectedId;
                 return (
                   <g
                     key={o.id}
                     pointerEvents={toolActive ? "none" : undefined}
-                    style={{ cursor: "pointer" }}
+                    style={{ cursor: onGrab && o.gridCol !== null ? "grab" : "pointer", touchAction: onGrab ? "none" : undefined }}
+                    onPointerDown={onGrab ? (e) => onGrab(o, e) : undefined}
                     role="button"
                     tabIndex={toolActive ? -1 : 0}
                     aria-label={`${o.name} sensor`}
@@ -290,13 +379,41 @@ export function FloorMap2D({
             </g>
           ) : null}
 
+          {ventDraft ? (
+            <g pointerEvents="none">
+              <rect
+                x={ventDraft.rect.col * tile + 1}
+                y={ventDraft.rect.row * tile + 1}
+                width={ventDraft.rect.cols * tile - 2}
+                height={ventDraft.rect.rows * tile - 2}
+                fill={ventDraft.remove ? "rgb(211 55 36 / 0.14)" : "rgb(43 120 176 / 0.22)"}
+                stroke={ventDraft.remove ? "#d33724" : "#2b78b0"}
+                strokeWidth={2}
+                strokeDasharray="6 4"
+              />
+              <text
+                x={(ventDraft.rect.col + ventDraft.rect.cols / 2) * tile}
+                y={ventDraft.rect.row * tile - 5}
+                textAnchor="middle"
+                fontSize={11.5}
+                fontWeight={700}
+                fill={ventDraft.remove ? "#b52d1d" : "#236492"}
+                stroke="#ffffff"
+                strokeWidth={3}
+                paintOrder="stroke"
+              >
+                {ventDraft.label}
+              </text>
+            </g>
+          ) : null}
+
           {ghost ? (
             <g pointerEvents="none">
               <rect
                 x={ghost.rect.col * tile + 1}
                 y={ghost.rect.row * tile + 1}
-                width={ghost.rect.cols * tile - 2}
-                height={ghost.rect.rows * tile - 2}
+                width={Math.max(1, ghost.rect.cols * tile - 2)}
+                height={Math.max(1, ghost.rect.rows * tile - 2)}
                 fill={ghost.check.ok ? "rgb(43 120 176 / 0.18)" : "rgb(211 55 36 / 0.14)"}
                 stroke={ghost.check.ok ? "#2b78b0" : "#d33724"}
                 strokeWidth={2}

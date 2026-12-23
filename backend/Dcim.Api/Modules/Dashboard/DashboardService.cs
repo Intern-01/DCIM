@@ -133,10 +133,11 @@ public sealed class DashboardService(DcimDbContext db, LatestValueCache cache, D
                           where ids.Contains(c.ItemId)
                           select new { c.ItemId, RowName = r.Name }).ToDictionaryAsync(x => x.ItemId, x => x.RowName, ct);
         var live = await derived.RacksAsync(ids, ct);
+        var summaries = await racks.SummariesAsync(ids, live, ct);
         var list = new List<RackRowDto>();
         foreach (var c in cabinets)
         {
-            var m = await racks.SummaryAsync(c.Id, live.GetValueOrDefault(c.Id), ct);
+            var m = summaries[c.Id];
             list.Add(new RackRowDto(c.Id, m.Name, c.LocationId, Room(s, c.LocationId), rows.GetValueOrDefault(c.Id),
                 m.TotalU, m.UsedU, m.ReservedU, m.FreeU, m.LargestFreeBlockU, m.UsedPct,
                 Math.Round(m.BudgetedW / 1000, 2), m.MeasuredKw, m.PowerLimitKw, m.BudgetPct,
@@ -279,7 +280,7 @@ public sealed class DashboardService(DcimDbContext db, LatestValueCache cache, D
             rackRows, warnings.Count);
     }
 
-    /// <summary>Room temperature / humidity now, rack inlets, cooling units, and per-room trends (average of the room's sensors).</summary>
+    /// <summary>Room temperature / humidity now, rack inlets, cooling units, and per-room trends (average of the room's sensors, rack rears and fenced yards left out).</summary>
     public async Task<EnvironmentDto> EnvironmentAsync(long? locationId, int hours, CancellationToken ct)
     {
         if (hours is < 1 or > 24 * 31) throw ApiException.Invalid("hours", "Hours must be 1–744.");
@@ -291,7 +292,10 @@ public sealed class DashboardService(DcimDbContext db, LatestValueCache cache, D
         var bucket = TrendBuckets.For(to - from);
 
         var roomIds = env.Select(e => e.LocationId).ToList();
-        var sensors = await db.Items.AsNoTracking().Where(i => i.ItemClass == ItemClasses.Sensor && roomIds.Contains(i.LocationId) && i.Status != ItemStatuses.Archived)
+        var rear = SensorPlaces.RearIds(db);
+        var outdoors = SensorPlaces.OutdoorIds(db);
+        var sensors = await db.Items.AsNoTracking().Where(i => i.ItemClass == ItemClasses.Sensor && roomIds.Contains(i.LocationId) && i.Status != ItemStatuses.Archived
+                && !rear.Contains(i.Id) && !outdoors.Contains(i.Id))
             .Select(i => new { i.Id, i.LocationId }).ToListAsync(ct);
         var sensorIds = sensors.Select(x => x.Id).ToList();
         var points = await db.Points.AsNoTracking().Where(p => p.Enabled && sensorIds.Contains(p.ItemId) && (p.Role == "temperature" || p.Role == "humidity"))

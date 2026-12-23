@@ -11,8 +11,8 @@ import { userStatus } from "../settings/pages/UsersPage";
 
 const TREE = [
   {
-    id: 1, code: "HQ", name: "HQ Data Centre", level: "site", spaceType: "other", canContainAssets: false, status: "active", itemCount: 0,
-    children: [{ id: 4, code: "DH1", name: "Data Hall 1", level: "room", spaceType: "white", canContainAssets: true, status: "active", itemCount: 271, children: [] }],
+    id: 1, code: "HQ", name: "HQ Data Centre", level: "site", spaceType: "other", canContainAssets: false, status: "active", itemCount: 0, rackCount: 0,
+    children: [{ id: 4, code: "DH1", name: "Data Hall 1", level: "room", spaceType: "white", canContainAssets: true, status: "active", itemCount: 271, rackCount: 20, children: [] }],
   },
 ];
 const USERS = [
@@ -151,7 +151,8 @@ test("user status order: locked, disabled, must change, active", () => {
 test("a viewer sees the asset list without Add item, Bulk edit or Import; an editor sees them", async () => {
   setSession(testSession("viewer"));
   renderAt("/assets");
-  expect(await screen.findByRole("button", { name: "Export" }, { timeout: 5000 })).toBeTruthy();
+  fireEvent.click(await screen.findByRole("button", { name: "More" }, { timeout: 5000 }));
+  expect(screen.getByRole("link", { name: "Export to Excel" })).toBeTruthy();
   expect(screen.queryByRole("link", { name: "Add item" })).toBeNull();
   expect(screen.queryByRole("button", { name: "Bulk edit" })).toBeNull();
   expect(screen.queryByRole("button", { name: "Import" })).toBeNull();
@@ -160,5 +161,7 @@ test("a viewer sees the asset list without Add item, Bulk edit or Import; an edi
   setSession(testSession("editor"));
   renderAt("/assets");
   expect(await screen.findByRole("link", { name: "Add item" }, { timeout: 5000 })).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "More" }));
+  expect(screen.getByRole("button", { name: "Bulk edit" })).toBeTruthy();
   expect(screen.getByRole("button", { name: "Import" })).toBeTruthy();
 });

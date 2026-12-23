@@ -55,7 +55,10 @@ const POINTS = [
   { id: 22, deviceConnectionId: 2, itemId: 20, itemName: "UPS-1", name: "Output power", role: "ups_output_kw", address: "40010", dataType: "uint16", scale: 0.1, offset: 0, unit: "kW", logIntervalS: 60, enabled: true, lastValue: 41.2, lastText: null, lastTs: "2026-12-22T01:00:00Z", quality: "good" },
 ];
 
+let devices = DEVICES;
+
 beforeEach(() => {
+  devices = DEVICES;
   HTMLDialogElement.prototype.showModal ??= function (this: HTMLDialogElement) {
     this.setAttribute("open", "");
   };
@@ -73,7 +76,7 @@ beforeEach(() => {
       const body = typeof init?.body === "string" ? JSON.parse(init.body) : undefined;
       if (method !== "GET") calls.push({ method, url: full, body });
 
-      if (url === "/api/devices" && method === "GET") return json(DEVICES);
+      if (url === "/api/devices" && method === "GET") return json(devices);
       if (url === "/api/devices/2" && method === "GET") return json(DEVICES[1]);
       if (url === "/api/devices/2" && method === "PUT") return json({ ...DEVICES[1], ...body });
       if (url === "/api/devices/2/test") {
@@ -83,6 +86,9 @@ beforeEach(() => {
         ] });
       }
       if (url === "/api/points") return json(POINTS);
+      if (url === "/api/devices/template") return json({ protocols: ["modbus"], needsIndex: false, readings: ["Mode", "Load"] });
+      if (url === "/api/devices" && method === "POST") return json({ ...DEVICES[1], ...body, id: 2, pointCount: 2 }, 201);
+      if (url === "/api/items/20") return json({ id: 20, name: "UPS-1", itemClass: "ups" });
       if (url === "/api/locations/tree") return json([]);
       if (url === "/api/settings/display") return json({});
       if (url === "/api/health") return json({ status: "Healthy", checks: [] });
@@ -114,6 +120,20 @@ test("monitoring page lists devices with comm status and counts; filters narrow 
   expect(screen.getByText("1 of 4 devices")).toBeTruthy();
 });
 
+test("monitoring page shows a long list in pages of 100; a search starts at the first page", async () => {
+  devices = Array.from({ length: 250 }, (_, i) => ({ ...DEVICES[0]!, id: 1000 + i, itemName: `SRV-${String(i + 1).padStart(3, "0")}` }));
+  renderAt("/monitoring");
+  const table = await screen.findByRole("table", { name: "Devices" });
+  expect(await within(table).findByRole("link", { name: "SRV-001" })).toBeTruthy();
+  expect(within(table).getAllByRole("row")).toHaveLength(101);
+  fireEvent.click(screen.getByRole("button", { name: "3" }));
+  expect(await within(table).findByRole("link", { name: "SRV-250" })).toBeTruthy();
+  expect(within(table).getAllByRole("row")).toHaveLength(51);
+  fireEvent.change(screen.getByLabelText("Search devices"), { target: { value: "SRV-00" } });
+  expect(await within(table).findByRole("link", { name: "SRV-001" })).toBeTruthy();
+  expect(screen.queryByRole("navigation", { name: "Pages" })).toBeNull();
+});
+
 test("device page: live points, test read column and errors, edit + save sends the connection", async () => {
   renderAt("/monitoring/devices/2");
   const points = await screen.findByRole("table", { name: "Points" });
@@ -134,4 +154,18 @@ test("device page: live points, test read column and errors, edit + save sends t
   expect(calls.find((c) => c.method === "PUT")?.body).toMatchObject({
     itemId: 20, protocol: "modbus", host: "10.0.0.2", port: 502, modbusUnitId: 7, pollIntervalS: 15, snmpVersion: null, community: "", bacnetDeviceInstance: null,
   });
+});
+
+test("+ Device: the protocol follows the model, and saving asks for its readings in the same step", async () => {
+  renderAt("/monitoring/devices/new?itemId=20");
+  expect(await screen.findByText("Mode, Load")).toBeTruthy();
+  expect((screen.getByLabelText("Protocol") as HTMLSelectElement).value).toBe("modbus");
+  expect((screen.getByLabelText("Port") as HTMLInputElement).value).toBe("502");
+  expect((screen.getByLabelText("Number {n}") as HTMLInputElement).disabled).toBe(true);
+  fireEvent.change(screen.getByLabelText("Host"), { target: { value: "10.0.0.21" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(calls.some((c) => c.method === "POST")).toBe(true));
+  const post = calls.find((c) => c.method === "POST")!;
+  expect(post.url).toContain("applyTemplate=true");
+  expect(post.body).toMatchObject({ itemId: 20, protocol: "modbus", host: "10.0.0.21", port: 502, modbusUnitId: 1 });
 });

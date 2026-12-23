@@ -65,11 +65,12 @@ public sealed class PollingService(
                 reloadAt = now + ReloadEvery;
             }
 
+            var added = 0;
             for (var i = 0; i < devices.Count; i++)
             {
                 var (id, interval) = devices[i];
-                // Spread the first polls over one second so 70 devices do not all fire in the same tick.
-                if (!due.TryGetValue(id, out var at)) due[id] = at = now + TimeSpan.FromMilliseconds(i * 1000.0 / Math.Max(1, devices.Count));
+                // First polls start 10 ms apart, so a large site is read evenly over the interval and not in one burst.
+                if (!due.TryGetValue(id, out var at)) due[id] = at = now + TimeSpan.FromMilliseconds(added++ * 10 % (interval * 1000));
                 if (now < at || !running.TryAdd(id, true)) continue;
                 due[id] = at + TimeSpan.FromSeconds(interval) > now ? at + TimeSpan.FromSeconds(interval) : now + TimeSpan.FromSeconds(interval);
                 _ = Task.Run(async () =>

@@ -8,10 +8,10 @@ import { routes } from "./routes";
 
 const TREE = [
   {
-    id: 1, code: "HQ", name: "HQ Data Centre", level: "site", spaceType: "other", canContainAssets: false, status: "active", itemCount: 0,
+    id: 1, code: "HQ", name: "HQ Data Centre", level: "site", spaceType: "other", canContainAssets: false, status: "active", itemCount: 0, rackCount: 0,
     children: [
-      { id: 4, code: "DH1", name: "Data Hall 1", level: "room", spaceType: "white", canContainAssets: true, status: "active", itemCount: 271, children: [] },
-      { id: 5, code: "UPS", name: "UPS Room", level: "room", spaceType: "grey", canContainAssets: true, status: "active", itemCount: 5, children: [] },
+      { id: 4, code: "DH1", name: "Data Hall 1", level: "room", spaceType: "white", canContainAssets: true, status: "active", itemCount: 271, rackCount: 20, children: [] },
+      { id: 5, code: "UPS", name: "UPS Room", level: "room", spaceType: "grey", canContainAssets: true, status: "active", itemCount: 5, rackCount: 0, children: [] },
     ],
   },
 ];
@@ -28,7 +28,7 @@ beforeEach(() => {
       const url = String(input);
       if (url.includes("/api/locations/tree")) return json(TREE);
       if (url.includes("/api/health")) return json({ status: "Healthy", durationMs: 1, checks: [{ name: "postgres", status: "Healthy" }] });
-      if (url.includes("/api/devices")) return json([{ enabled: true, commStatus: "online" }, { enabled: true, commStatus: "offline" }]);
+      if (url.includes("/api/devices")) return json({ enabled: 2, online: 1 });
       return json({ title: "Not Found", status: 404 }, 404);
     }),
   );
@@ -43,11 +43,12 @@ function renderAt(path: string) {
   return render(<App router={createMemoryRouter(routes, { initialEntries: [path] })} />);
 }
 
-test("the landing page is the dashboard (phase 13)", async () => {
+test("the landing page is the floor map, the first tab", async () => {
   renderAt("/");
-  expect(await screen.findByRole("heading", { level: 1, name: "Dashboard" }, { timeout: 5000 })).toBeTruthy();
-  expect(await screen.findByRole("navigation", { name: "Dashboard sections" })).toBeTruthy();
-  expect(screen.getByRole("link", { name: "DCIM" })).toBeTruthy();
+  expect(await screen.findByRole("heading", { level: 1, name: "Floor map" }, { timeout: 5000 })).toBeTruthy();
+  const nav = screen.getByRole("navigation", { name: "Main" });
+  expect(within(nav).getAllByRole("link")[0]?.textContent).toBe("Visualization");
+  expect(screen.getByRole("link", { name: "RoyceDC" })).toBeTruthy();
 });
 
 test("the top bar has the eight tabs and each one navigates", async () => {
@@ -61,10 +62,10 @@ test("the top bar has the eight tabs and each one navigates", async () => {
   };
   for (const tab of NAV_TABS) {
     fireEvent.click(within(nav).getByRole("link", { name: tab.label }));
-    expect(await screen.findByRole("heading", { level: 1, name: titles[tab.label] })).toBeTruthy();
+    expect(await screen.findByRole("heading", { level: 1, name: titles[tab.label] }, { timeout: 5000 })).toBeTruthy();
     expect(within(nav).getByRole("link", { name: tab.label }).className).toContain("active");
   }
-});
+}, 20_000); // loads every screen of the app: about 4 s alone, more beside the other test files
 
 test("sub-tabs switch the settings section", async () => {
   renderAt("/settings");

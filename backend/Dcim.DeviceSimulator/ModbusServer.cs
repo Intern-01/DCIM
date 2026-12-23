@@ -6,7 +6,7 @@ namespace Dcim.DeviceSimulator;
 
 /// <summary>
 /// Minimal Modbus TCP slave: function 3 (holding) and 4 (input) read the same map, starting at 40001 / 30001.
-/// Unit 1 = UPS-1, 2 = UPS-2, 3 = GEN-1, 4 = CRAC-1. Values are scaled integers as in the model point templates.
+/// Unit 1 = UPS-1, 2 = UPS-2, 3 = GEN-1, 4 = CRAC-1, 5 = UPS-3, 6 = UPS-4, 7 = GEN-2, 13–22 = CRAC-3 … CRAC-12. Values are scaled integers as in the model point templates.
 /// </summary>
 public sealed class ModbusServer(World world, IPAddress bind, int port)
 {
@@ -21,6 +21,9 @@ public sealed class ModbusServer(World world, IPAddress bind, int port)
         1 or 2 => Ups(unit),
         3 => Generator(),
         4 => Crac(1),
+        5 or 6 => Ups(unit - 2),
+        7 => Generator(),
+        >= 13 and <= 10 + World.Cracs => Crac(unit - 10),
         _ => null,
     };
 
@@ -36,6 +39,7 @@ public sealed class ModbusServer(World world, IPAddress bind, int port)
         U16(world.UpsFrequency(u) * 100),               // 40008 Hz ×100
         U16(world.UpsOutputKw(u) * 10),                 // 40009 kW ×10
         (ushort)world.UpsAlarm(u),                      // 40010 alarm
+        U16(world.UpsBatteryC(u) * 10),                 // 40011 battery °C ×10
     ];
 
     private ushort[] Generator()

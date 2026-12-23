@@ -5,6 +5,7 @@ using ClosedXML.Excel;
 using Dcim.Api.Common.Errors;
 using Dcim.Api.Database;
 using Dcim.Api.Database.Entities;
+using Dcim.Api.Modules.FloorPlans;
 using Microsoft.EntityFrameworkCore;
 
 namespace Dcim.Api.Modules.Assets;
@@ -22,7 +23,7 @@ public sealed class ImportExportService(DcimDbContext db, ItemService items)
 
     private static readonly (string Sheet, string[] Classes)[] Groups =
     [
-        ("Cabinets", [ItemClasses.Cabinet]),
+        ("Racks", [ItemClasses.Cabinet]),
         ("IT equipment", [ItemClasses.Server, ItemClasses.Network, ItemClasses.Storage, ItemClasses.Passive]),
         ("Power", [ItemClasses.RackPdu, ItemClasses.FloorPdu, ItemClasses.Ups, ItemClasses.Generator]),
         ("Cooling and sensors", [ItemClasses.Crac, ItemClasses.Sensor]),
@@ -31,12 +32,16 @@ public sealed class ImportExportService(DcimDbContext db, ItemService items)
     /// <summary>Column headers. A trailing * marks a required column.</summary>
     private static readonly string[] Columns =
     [
-        "Name*", "Class*", "Make*", "Model*", "Location*", "Cabinet", "U position", "Face", "Rails", "Zero-U side", "Status",
+        "Name*", "Class*", "Make*", "Model*", "Location*", "Rack", "U position", "Face", "Rails", "Zero-U side", "Status",
         "Alias", "Serial no", "Asset tag", "Hostname", "Mgmt IP", "Function", "Owner", "Department", "Customer", "Vendor",
         "PO no", "Purchase date", "Install date", "Warranty expiry", "Budgeted W", "Row", "Power limit kW", "Max weight kg",
+        "Width mm", "Depth mm", "Height mm",
     ];
 
     private const string CustomPrefix = "CF: ";
+
+    /// <summary>Class as written in files: a cabinet is a "rack" on every screen. Import also takes the stored name, used by older files.</summary>
+    private static string FileClass(string itemClass) => itemClass == ItemClasses.Cabinet ? "rack" : itemClass;
 
     // ================================================================ template
     public async Task<byte[]> TemplateAsync(CancellationToken ct)
@@ -52,7 +57,8 @@ public sealed class ImportExportService(DcimDbContext db, ItemService items)
         [
             "Fill one row per item on the sheet for its class group. Columns marked * are required.",
             "Make and Model must exist in the models library; Location is the exact location name (a room).",
-            "Cabinet = name of a cabinet in the same location (it can be created earlier in this file). U position = lowest U the item uses.",
+            "Rack = name of a rack in the same location (it can be created earlier in this file). U position = lowest U the item uses.",
+            "Width, depth and height: floor equipment only (racks, UPS, floor PDUs, CRACs, generators), when it differs from its model. Leave empty to use the size of the model.",
             "Dates as yyyy-MM-dd. Status: planned, installed, powered_off, storage, archived (default planned).",
             "Upload with 'Check only' first: nothing is saved and every problem is listed with its sheet and row.",
             "A real import saves all rows or none: if any row has an error, nothing is saved.",
@@ -66,7 +72,7 @@ public sealed class ImportExportService(DcimDbContext db, ItemService items)
             var headers = Columns.Concat(defs.Where(d => d.ItemClasses.Length == 0 || d.ItemClasses.Intersect(classes).Any())
                 .Select(d => CustomPrefix + d.Label + (d.IsRequired ? "*" : ""))).ToList();
             WriteHeader(ws, headers);
-            ws.Range(2, 2, 1000, 2).CreateDataValidation().List(string.Join(",", classes));
+            ws.Range(2, 2, 1000, 2).CreateDataValidation().List(string.Join(",", classes.Select(FileClass)));
             ws.Range(2, 11, 1000, 11).CreateDataValidation().List(string.Join(",", ItemStatuses.All));
             ws.Range(2, 8, 1000, 8).CreateDataValidation().List("front,back");
         }
@@ -77,7 +83,7 @@ public sealed class ImportExportService(DcimDbContext db, ItemService items)
         {
             lw.Cell(i + 2, 1).Value = lists.Models[i].Make;
             lw.Cell(i + 2, 2).Value = lists.Models[i].Model;
-            lw.Cell(i + 2, 3).Value = lists.Models[i].Class;
+            lw.Cell(i + 2, 3).Value = FileClass(lists.Models[i].Class);
         }
         for (var i = 0; i < lists.Locations.Count; i++) lw.Cell(i + 2, 4).Value = lists.Locations[i];
         lw.Columns().AdjustToContents();
@@ -110,9 +116,10 @@ public sealed class ImportExportService(DcimDbContext db, ItemService items)
             var custom = JsonDocument.Parse(i.CustomFields).RootElement;
             var cells = new List<object?>
             {
-                i.Id, i.Name, i.ItemClass, l.MakeName, l.ModelName, locNames.GetValueOrDefault(i.LocationId), l.CabinetName, i.UPosition, i.Face,
+                i.Id, i.Name, FileClass(i.ItemClass), l.MakeName, l.ModelName, locNames.GetValueOrDefault(i.LocationId), l.CabinetName, i.UPosition, i.Face,
                 i.Rails, i.ZeroUSide, i.Status, i.Alias, i.SerialNo, i.AssetTag, i.Hostname, i.MgmtIp, i.Function, i.Owner, i.Department,
                 i.Customer, i.Vendor, i.PoNo, i.PurchaseDate, i.InstallDate, i.WarrantyExpiry, i.BudgetedW, cab?.RowName, cab?.PowerLimitKw, cab?.MaxWeightKg,
+                i.WidthMm, i.DepthMm, i.HeightMm,
             };
             foreach (var d in defs)
                 cells.Add(custom.TryGetProperty(d.Id.ToString(CultureInfo.InvariantCulture), out var v)
@@ -197,7 +204,8 @@ public sealed class ImportExportService(DcimDbContext db, ItemService items)
         string? Get(string col) => row.Values.TryGetValue(col, out var v) && !string.IsNullOrWhiteSpace(v) ? v.Trim() : null;
         void Err(string col, string msg) => errs[col] = [msg];
 
-        var cls = Get("Class") ?? (row.Sheet == "Cabinets" ? ItemClasses.Cabinet : null);
+        var cls = Get("Class") ?? (row.Sheet is "Racks" or "Cabinets" ? ItemClasses.Cabinet : null);
+        if (string.Equals(cls, "rack", StringComparison.OrdinalIgnoreCase)) cls = ItemClasses.Cabinet;
         if (cls is null) Err("Class", "Class is required.");
         long? modelId = null;
         if (Get("Make") is not { } make || Get("Model") is not { } modelName) Err("Model", "Make and Model are required.");
@@ -210,11 +218,11 @@ public sealed class ImportExportService(DcimDbContext db, ItemService items)
         else locationId = lid;
 
         long? cabinetId = null;
-        if (Get("Cabinet") is { } cabName && locationId is not null)
+        if (Get("Rack") is { } cabName && locationId is not null)
         {
             cabinetId = await db.Items.Where(i => i.LocationId == locationId && i.ItemClass == ItemClasses.Cabinet && i.Name.ToLower() == cabName.ToLower())
                 .Select(i => (long?)i.Id).FirstOrDefaultAsync(ct);
-            if (cabinetId is null) Err("Cabinet", $"Cabinet '{cabName}' was not found in {Get("Location")}.");
+            if (cabinetId is null) Err("Rack", $"Rack '{cabName}' was not found in {Get("Location")}.");
         }
 
         long? rowId = null;
@@ -249,6 +257,7 @@ public sealed class ImportExportService(DcimDbContext db, ItemService items)
 
         var isCabinet = cls == ItemClasses.Cabinet;
         var limit = Num("Power limit kW");
+        var size = new SizeDto(Num("Width mm"), Num("Depth mm"), Num("Height mm"));
         var weight = Num("Max weight kg");
         var dto = new ItemWriteDto
         {
@@ -258,10 +267,12 @@ public sealed class ImportExportService(DcimDbContext db, ItemService items)
             Alias = Get("Alias"), SerialNo = Get("Serial no"), AssetTag = Get("Asset tag"), Hostname = Get("Hostname"), MgmtIp = Get("Mgmt IP"),
             Function = Get("Function"), Owner = Get("Owner"), Department = Get("Department"), Customer = Get("Customer"), Vendor = Get("Vendor"),
             PoNo = Get("PO no"), PurchaseDate = Date("Purchase date"), InstallDate = Date("Install date"), WarrantyExpiry = Date("Warranty expiry"),
-            BudgetedW = Num("Budgeted W"), CustomFields = custom,
+            BudgetedW = Num("Budgeted W"), CustomFields = custom, Size = size,
             Cabinet = isCabinet ? new CabinetWriteDto(rowId, weight, limit) : null,
         };
-        if (!isCabinet && (rowId is not null || limit is not null || weight is not null)) Err("Row", "Row, power limit and max weight only apply to cabinets.");
+        if (!isCabinet && (rowId is not null || limit is not null || weight is not null)) Err("Row", "Row, power limit and max weight only apply to racks.");
+        if (cls is not null && !(FloorPlanGeometry.IsPlaceable(cls) && FloorPlanGeometry.TakesTiles(cls)) && size != new SizeDto())
+            Err("Width mm", "Only floor equipment can have its own size. For other items set it on the model.");
         if (errs.Count > 0) throw ApiException.Invalid(errs);
         return dto;
     }
@@ -270,9 +281,22 @@ public sealed class ImportExportService(DcimDbContext db, ItemService items)
     {
         if (e.Errors is { Count: > 0 })
             foreach (var (field, msgs) in e.Errors)
-                foreach (var m in msgs) errors.Add(new ImportErrorDto(row.Sheet, row.Number, field, m));
+                foreach (var m in msgs) errors.Add(new ImportErrorDto(row.Sheet, row.Number, ColumnOf(field), m));
         else errors.Add(new ImportErrorDto(row.Sheet, row.Number, null, e.Detail ?? e.Title));
     }
+
+    /// <summary>File column of a field the item rules refused.</summary>
+    private static string ColumnOf(string field) => field switch
+    {
+        "cabinetId" => "Rack",
+        "cabinet.rowId" => "Row",
+        "cabinet.powerLimitKw" => "Power limit kW",
+        "cabinet.maxWeightKg" => "Max weight kg",
+        "size.widthMm" => "Width mm",
+        "size.depthMm" => "Depth mm",
+        "size.heightMm" => "Height mm",
+        _ => field,
+    };
 
     // ================================================================ readers
     private sealed record ImportRow(string Sheet, int Number, Dictionary<string, string> Values);
@@ -362,7 +386,12 @@ public sealed class ImportExportService(DcimDbContext db, ItemService items)
         return (models.Select(m => (m.Make, m.Model, m.Class)).ToList(), locations);
     }
 
-    private static string NormalizeHeader(string h) => h.Trim().TrimEnd('*').Trim();
+    /// <summary>Header without the required mark; "Cabinet" is the name older files use for "Rack".</summary>
+    private static string NormalizeHeader(string h)
+    {
+        var name = h.Trim().TrimEnd('*').Trim();
+        return name.Equals("Cabinet", StringComparison.OrdinalIgnoreCase) ? "Rack" : name;
+    }
 
     private static void WriteHeader(IXLWorksheet ws, IList<string> headers)
     {

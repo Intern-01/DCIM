@@ -40,7 +40,7 @@ public sealed class TestApi(HttpClient http)
         var site = Id(await Post("/api/locations", new { code = U("S"), name = U("Site"), level = "site" }));
         var building = Id(await Post("/api/locations", new { code = "B", name = U("Building"), level = "building", parentId = site }));
         var floor = Id(await Post("/api/locations", new { code = "L1", name = U("Level"), level = "floor", parentId = building }));
-        var room = Id(await Post("/api/locations", new { code = "DH1", name = U("Data Hall"), level = "room", parentId = floor, spaceType = "white", canContainAssets = true }));
+        var room = Id(await Post("/api/locations", new { code = "DH1", name = U("Data Hall"), level = "room", parentId = floor, spaceType = "white", canContainAssets = true, lengthM = 12, widthM = 9 }));
         return (site, room);
     }
 

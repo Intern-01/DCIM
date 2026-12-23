@@ -3,13 +3,14 @@ using Dcim.Api.Common.Files;
 using Dcim.Api.Common.Paging;
 using Dcim.Api.Database;
 using Dcim.Api.Database.Entities;
+using Dcim.Api.Modules.FloorPlans;
 using FluentValidation;
 using Microsoft.EntityFrameworkCore;
 
 namespace Dcim.Api.Modules.Models;
 
 public sealed class ModelService(
-    DcimDbContext db, IFileStorage files,
+    DcimDbContext db, IFileStorage files, FloorPlanRules floorRules,
     IValidator<MakeWriteDto> makeValidator, IValidator<ModelWriteDto> modelValidator,
     IValidator<PointTemplateDto> pointValidator, IValidator<PowerPortTemplateDto> portValidator)
 {
@@ -59,7 +60,9 @@ public sealed class ModelService(
     {
         var model = await db.Models.FirstOrDefaultAsync(m => m.Id == id, ct) ?? throw ApiException.NotFound("Model", id);
         await ValidateAsync(dto, model, ct);
+        var size = (model.WidthMm, model.DepthMm);
         Apply(model, dto);
+        if ((model.WidthMm, model.DepthMm) != size) await floorRules.CheckModelSizeAsync(model, ct);
         await db.SaveChangesAsync(ct);
         return await GetAsync(id, ct);
     }
@@ -170,7 +173,7 @@ public sealed class ModelService(
             RuHeight = m.RuHeight, HeightMm = m.HeightMm, WidthMm = m.WidthMm, DepthMm = m.DepthMm, WeightKg = m.WeightKg,
             NameplateW = m.NameplateW, TypicalW = m.TypicalW, PsuCount = m.PsuCount, TotalU = m.TotalU,
             HasFrontImage = m.FrontImagePath != null, HasRearImage = m.RearImagePath != null,
-            IsCompanyStandard = m.IsCompanyStandard, ItemCount = db.Items.Count(i => i.ModelId == m.Id),
+            ItemCount = db.Items.Count(i => i.ModelId == m.Id),
         };
 
     private async Task ValidateAsync(ModelWriteDto dto, ItemModel? current, CancellationToken ct)
@@ -191,7 +194,7 @@ public sealed class ModelService(
         m.MakeId = d.MakeId; m.Name = d.Name.Trim(); m.ItemClass = d.ItemClass; m.Mounting = d.Mounting;
         m.RuHeight = d.Mounting is "rackable" or "shelf" ? d.RuHeight : d.Mounting == "zero_u" ? 0 : d.RuHeight;
         m.HeightMm = d.HeightMm; m.WidthMm = d.WidthMm; m.DepthMm = d.DepthMm; m.WeightKg = d.WeightKg;
-        m.NameplateW = d.NameplateW; m.TypicalW = d.TypicalW; m.PsuCount = d.PsuCount; m.IsCompanyStandard = d.IsCompanyStandard;
+        m.NameplateW = d.NameplateW; m.TypicalW = d.TypicalW; m.PsuCount = d.PsuCount;
         m.TotalU = d.ItemClass == ItemClasses.Cabinet ? d.TotalU ?? ModelRules.DefaultCabinetU : null;
     }
 
@@ -238,6 +241,5 @@ public sealed class ModelDto
     public int? TotalU { get; set; }
     public bool HasFrontImage { get; set; }
     public bool HasRearImage { get; set; }
-    public bool IsCompanyStandard { get; set; }
     public int ItemCount { get; set; }
 }

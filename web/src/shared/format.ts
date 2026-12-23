@@ -24,6 +24,9 @@ export function formatDateTime(value: string | Date | null | undefined, withSeco
   return d.isValid() ? d.format(withSeconds ? "DD-MMM-YYYY HH:mm:ss" : "DD-MMM-YYYY HH:mm") : EMPTY;
 }
 
+/** "2025-03-01" → "01-Mar-2025", "—" when empty. */
+export const formatDate = (iso: string | null | undefined) => (iso ? dayjs(iso).format("DD-MMM-YYYY") : "—");
+
 export function formatTime(value: string | Date | null | undefined): string {
   if (!value) return EMPTY;
   const d = dayjs(value);
@@ -39,8 +42,8 @@ export function utcOffsetLabel(date = new Date()): string {
   return `UTC${sign}${h}${m ? `:${String(m).padStart(2, "0")}` : ""}`;
 }
 
-/** "rack_pdu" → "Rack PDU", "powered_off" → "Powered off". */
-const WORDS: Record<string, string> = { pdu: "PDU", ups: "UPS", crac: "CRAC", u: "U" };
+/** "rack_pdu" → "Rack PDU", "powered_off" → "Powered off". A cabinet is called a rack on every screen. */
+const WORDS: Record<string, string> = { pdu: "PDU", ups: "UPS", crac: "CRAC", u: "U", cabinet: "rack" };
 export function humanize(code: string | null | undefined): string {
   if (!code) return EMPTY;
   const words = code.split("_").map((w) => WORDS[w] ?? w);

@@ -26,8 +26,8 @@ public class ImportExportTests(DcimApiFactory factory)
         var bytes = await api.Http.GetByteArrayAsync("/api/items/import-template", TestApi.Ct);
         using var wb = new XLWorkbook(new MemoryStream(bytes));
         var names = wb.Worksheets.Select(w => w.Name).ToList();
-        Assert.Equal(["Read me", "Cabinets", "IT equipment", "Power", "Cooling and sensors", "Lists"], names);
-        Assert.Equal("Name*", wb.Worksheet("Cabinets").Cell(1, 1).GetString());
+        Assert.Equal(["Read me", "Racks", "IT equipment", "Power", "Cooling and sensors", "Lists"], names);
+        Assert.Equal("Name*", wb.Worksheet("Racks").Cell(1, 1).GetString());
     }
 
     [Fact]
@@ -75,6 +75,35 @@ public class ImportExportTests(DcimApiFactory factory)
         Assert.Equal("R1", list["items"]![0]!["cabinetName"]!.GetValue<string>());
     }
 
+    /// <summary>The other tests use the older names "Cabinets", "Cabinet" and "cabinet", which are still read.</summary>
+    [Fact]
+    public async Task Files_name_a_cabinet_rack()
+    {
+        var (room, roomName, make, cabModel, srvModel) = await SetupAsync();
+        const string head = "Name*,Class*,Make*,Model*,Location*,Rack,U position,Face\n";
+        var missing = await Import(Encoding.UTF8.GetBytes($"{head}S1,server,{make},{srvModel},{roomName},R9,1,front\n"), "items.csv", dryRun: true);
+        Assert.Equal(("Rack", $"Rack 'R9' was not found in {roomName}."), (missing["errors"]![0]!["field"]!.GetValue<string>(), missing["errors"]![0]!["message"]!.GetValue<string>()));
+
+        var r = await Import(Encoding.UTF8.GetBytes($"{head}R1,rack,{make},{cabModel},{roomName},,,\nS1,server,{make},{srvModel},{roomName},R1,1,front\n"), "items.csv", dryRun: false);
+        Assert.True(r["committed"]!.GetValue<bool>(), r.ToJsonString());
+        Assert.Equal(1, (await api.Get($"/api/items?locationId={room}&class=cabinet"))["total"]!.GetValue<int>());
+        Assert.Equal("R1", (await api.Get($"/api/items?locationId={room}&class=server"))["items"]![0]!["cabinetName"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public async Task Own_sizes_are_read_for_floor_equipment_only()
+    {
+        var (room, roomName, make, cabModel, srvModel) = await SetupAsync();
+        const string head = "Name*,Class*,Make*,Model*,Location*,Width mm,Depth mm\n";
+        var refused = await Import(Encoding.UTF8.GetBytes($"{head}S1,server,{make},{srvModel},{roomName},,790\n"), "items.csv", dryRun: true);
+        Assert.Equal("Only floor equipment can have its own size. For other items set it on the model.", refused["errors"]![0]!["message"]!.GetValue<string>());
+
+        var r = await Import(Encoding.UTF8.GetBytes($"{head}R1,rack,{make},{cabModel},{roomName},800,\n"), "items.csv", dryRun: false);
+        Assert.True(r["committed"]!.GetValue<bool>(), r.ToJsonString());
+        var id = TestApi.Id((await api.Get($"/api/items?locationId={room}&class=cabinet"))["items"]![0]!);
+        Assert.Equal(800, (await api.Get($"/api/items/{id}"))["size"]!["widthMm"]!.GetValue<double>());
+    }
+
     [Fact]
     public async Task Csv_import_and_export_round_trip()
     {
@@ -90,6 +119,8 @@ public class ImportExportTests(DcimApiFactory factory)
         var xlsx = await api.Http.GetByteArrayAsync($"/api/items/export?format=xlsx&locationId={room}", TestApi.Ct);
         using var wb = new XLWorkbook(new MemoryStream(xlsx));
         Assert.Equal("R, quoted", wb.Worksheet("Items").Cell(2, 2).GetString());
+        Assert.Equal("rack", wb.Worksheet("Items").Cell(2, 3).GetString());
+        Assert.Equal("Rack", wb.Worksheet("Items").Cell(1, 7).GetString());
     }
 
     [Fact]

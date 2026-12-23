@@ -23,6 +23,10 @@ public class FloorPlansController(FloorPlanService service, SceneService scene) 
     [HttpGet("floorplans/{roomId:long}/scene")]
     public Task<SceneDto> Scene(long roomId, CancellationToken ct) => scene.GetAsync(roomId, ct);
 
+    /// <summary>What is mounted in every rack on the plan, for the rack fronts of the 3D view.</summary>
+    [HttpGet("floorplans/{roomId:long}/rack-fronts")]
+    public Task<List<RackFrontDto>> RackFronts(long roomId, CancellationToken ct) => scene.RackFrontsAsync(roomId, ct);
+
     /// <summary>Racks and floor equipment in this room that are not on the plan yet.</summary>
     [HttpGet("floorplans/{roomId:long}/unplaced")]
     public Task<List<UnplacedItemDto>> Unplaced(long roomId, CancellationToken ct) => service.UnplacedAsync(roomId, ct);
@@ -41,6 +45,11 @@ public class FloorPlansController(FloorPlanService service, SceneService scene) 
     [Authorize(Policy = Policies.Editor)]
     public Task<PlacementDto> Move(long roomId, long itemId, PlacementPatchDto dto, CancellationToken ct) => service.MoveAsync(roomId, itemId, dto, ct);
 
+    /// <summary>Set the own size of an object on the plan; an empty part follows the model.</summary>
+    [HttpPut("floorplans/{roomId:long}/placements/{itemId:long}/size")]
+    [Authorize(Policy = Policies.Editor)]
+    public Task<PlacementDto> Resize(long roomId, long itemId, SizeDto dto, CancellationToken ct) => service.ResizeAsync(roomId, itemId, dto, ct);
+
     /// <summary>Remove an object from the plan. The asset is kept and goes back to the unplaced list.</summary>
     [HttpDelete("floorplans/{roomId:long}/placements/{itemId:long}")]
     [Authorize(Policy = Policies.Editor)]
@@ -49,6 +58,11 @@ public class FloorPlansController(FloorPlanService service, SceneService scene) 
         await service.RemoveAsync(roomId, itemId, ct);
         return NoContent();
     }
+
+    /// <summary>Add and remove floor vents. Returns every vent on the plan.</summary>
+    [HttpPatch("floorplans/{roomId:long}/vents")]
+    [Authorize(Policy = Policies.Editor)]
+    public Task<List<TileDto>> Vents(long roomId, VentsPatchDto dto, CancellationToken ct) => service.PatchVentsAsync(roomId, dto, ct);
 
     /// <summary>Place, move or (with null column/row) remove an item in its own room.</summary>
     [HttpPut("items/{id:long}/placement")]

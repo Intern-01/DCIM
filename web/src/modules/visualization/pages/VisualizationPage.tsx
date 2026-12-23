@@ -1,6 +1,7 @@
-import { mdiChartLine, mdiClose, mdiCubeOutline, mdiFitToPageOutline, mdiFullscreen, mdiMagnifyMinusOutline, mdiMagnifyPlusOutline, mdiPencil, mdiRedo, mdiRefresh, mdiUndo } from "@mdi/js";
+import { mdiChartLine, mdiClose, mdiFitToPageOutline, mdiFullscreen, mdiMagnifyMinusOutline, mdiMagnifyPlusOutline, mdiPencil, mdiRedo, mdiRefresh, mdiUndo } from "@mdi/js";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { Link, useSearchParams } from "react-router";
 import { toast } from "sonner";
 
@@ -13,27 +14,34 @@ import { Box } from "@/shared/ui/Box";
 import { Button, ButtonGroup, ToolButton } from "@/shared/ui/Button";
 import { Select } from "@/shared/ui/Field";
 import { PageHeader } from "@/shared/ui/PageHeader";
+import { NO_SIZE, parseSize } from "@/shared/ui/SizeInputs";
+import type { Size } from "@/shared/ui/SizeInputs";
 import { useStoredState } from "@/shared/useStoredState";
 
-import { deleteItem, getModels, getScene, getUnplaced, movePlacement, placeItem, removePlacement, sceneKey, unplacedKey } from "../api";
-import type { PlacementWrite, SceneObject, UnplacedItem } from "../api";
+import { discardCreatedItem, getModels, getScene, getUnplaced, movePlacement, patchVents, placeItem, removePlacement, resizePlacement, sceneKey, unplacedKey } from "../api";
+import type { PlacementWrite, SceneObject, Tile, UnplacedItem } from "../api";
+import { ventChange } from "../aisles";
 import type { ColourMode, ModeThresholds } from "../colours";
 import { DisplayPanel } from "../components/DisplayPanel";
 import { useSystemThresholds } from "../useSystemThresholds";
 import { POWER_KEY, getDownstream, isSource } from "@/modules/power/api";
 import { EditPalette } from "../components/EditPalette";
 import { FloorMap2D } from "../components/FloorMap2D";
-import type { Ghost, Tile } from "../components/FloorMap2D";
+import type { FloorMapApi, Ghost } from "../components/FloorMap2D";
 import { ObjectPanel } from "../components/ObjectPanel";
 import { EMPTY_DRAFT, PlacePanel } from "../components/PlacePanel";
 import type { NewAssetDraft } from "../components/PlacePanel";
-import { RackPanel } from "../components/RackPanel";
+import { RackList } from "../components/RackList";
+import { defaultRoom } from "../rooms";
 import { EMPTY_HISTORY, pushStep, redoStep, undoAll, undoStep } from "../editHistory";
 import type { EditHistory, EditStep } from "../editHistory";
-import { baseFootprint, checkPlacement, nextRotation, rangeLabel, rotated } from "../geometry";
+import { baseFootprint, checkPlacement, nextRotation, rangeLabel, rotated, snap } from "../geometry";
 import type { TileRect } from "../geometry";
+import { heatPoints, heatStops } from "../heatmap";
 import type { HeatmapKind } from "../heatmap";
-import { presetAngles } from "../scene3d";
+import { usePointerDrag } from "../usePointerDrag";
+import type { PressEvent } from "../usePointerDrag";
+import { hasPopup, presetAngles } from "../scene3d";
 import type { RigApi } from "../three/OrbitRig";
 import { webglAvailable } from "../three/webgl";
 
@@ -42,6 +50,7 @@ const DownstreamTables = lazy(() => import("@/modules/power/components/PowerView
 // three.js is only downloaded when the 3D view or the rack pop-up is opened.
 const Floor3D = lazy(() => import("../components/Floor3D"));
 const RackPopup = lazy(() => import("../components/RackPopup"));
+const EquipmentPopup = lazy(() => import("../components/EquipmentPopup"));
 // The chart library likewise loads with the first trend.
 const SensorTrendModal = lazy(() => import("../components/SensorTrendModal").then((m) => ({ default: m.SensorTrendModal })));
 
@@ -54,9 +63,36 @@ const VIEWS: ReadonlyArray<{ value: View; label: string }> = [
 type Tool =
   | { kind: "none" }
   | { kind: "place"; itemClass: string; source: "existing" | "new"; itemId: number | null; draft: NewAssetDraft; rotation: number; pinned: Tile | null }
-  | { kind: "move"; objectId: number; rotation: number };
+  /** Floor vents: `from` is where a drag started and `to` where the pointer is; both null between drags. */
+  | { kind: "vents"; from: Tile | null; to: Tile | null }
+  | DragTool;
+
+/** An asset being dragged on the map, or onto it from the "Not on the plan" list. */
+interface DragTool {
+  kind: "drag";
+  itemId: number;
+  itemClass: string;
+  label: string;
+  /** Tiles taken at rotation 0. */
+  base: { cols: number; rows: number };
+  rotation: number;
+  /** Point of the object under the pointer, in tiles from its top-left corner. */
+  grab: Tile;
+  /** Where it stood before; null when it comes from the list. */
+  from: Position | null;
+  /** Where the pointer let it go: the outline stays there until the server has answered. */
+  dropped: Tile | null;
+}
+
+interface Position {
+  gridCol: number;
+  gridRow: number;
+  rotationDeg: number;
+}
 
 const NO_TOOL: Tool = { kind: "none" };
+/** What is not on the map yet is held by the middle of its first tile. */
+const FIRST_TILE: Tile = { col: 0.5, row: 0.5 };
 const REFRESH_OPTIONS = [
   { value: 0, label: "Off" },
   { value: 5, label: "5 seconds" },
@@ -82,7 +118,8 @@ export function VisualizationPage() {
     const scope = all.find((l) => l.id === locationId);
     return all.filter((l) => l.level === "room" && (!scope || l.path === scope.path || l.path.startsWith(`${scope.path} › `)));
   }, [tree, locationId]);
-  const room = rooms.find((r) => r.id === Number(params.get("room"))) ?? rooms[0];
+  const fallbackRoom = useMemo(() => defaultRoom(rooms), [rooms]);
+  const room = rooms.find((r) => r.id === Number(params.get("room"))) ?? fallbackRoom;
   const roomId = room?.id ?? 0;
 
   const [mode, setMode] = useStoredState<ColourMode>("viz.mode", "temperature");
@@ -94,10 +131,11 @@ export function VisualizationPage() {
   const [showSensors, setShowSensors] = useStoredState("viz.sensors", true);
   const [showBackground, setShowBackground] = useStoredState("viz.background", true);
   const [refreshS, setRefreshS] = useStoredState("viz.refresh", 10);
-  const [view, setView] = useStoredState<View>("viz.view", "3d");
+  // Always opens in 3D; the 2D/3D choice lasts until the page is left.
+  const [view, setView] = useState<View>("3d");
   const [zoom, setZoom] = useState(1);
   const [selectedId, setSelectedId] = useState<number | null>(null);
-  /** Rack shown in the pop-up and sensor shown in the trend dialog. */
+  /** Rack or floor unit shown in the pop-up and sensor shown in the trend dialog. */
   const [popupId, setPopupId] = useState<number | null>(null);
   const [trendId, setTrendId] = useState<number | null>(null);
   const rig = useRef<RigApi>(null);
@@ -108,9 +146,16 @@ export function VisualizationPage() {
   const [hover, setHover] = useState<Tile | null>(null);
   const [history, setHistory] = useState<EditHistory>(EMPTY_HISTORY);
   const [busy, setBusy] = useState(false);
+  /** The change on its way to the server, and the changes including it: Save and Cancel wait for it. */
+  const running = useRef<Promise<unknown>>(Promise.resolve());
+  const latestHistory = useRef(EMPTY_HISTORY);
   const [editError, setEditError] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string[]>>({});
   const mapBox = useRef<HTMLDivElement>(null);
+  const map = useRef<FloorMapApi>(null);
+  const { press, cancel: cancelDrag } = usePointerDrag();
+  /** Pointer position during a drag, for the name shown beside it outside the grid. */
+  const [pointer, setPointer] = useState<{ x: number; y: number } | null>(null);
 
   // A created asset gets a new id when its creation is undone and redone; later steps follow it through this map.
   const alias = useRef(new Map<number, number>());
@@ -129,6 +174,11 @@ export function VisualizationPage() {
     meta: { silent: true },
   });
   const scene = sceneQuery.data;
+  const heatKey = useMemo(() => {
+    if (!scene || heatmap === "off") return null;
+    const readings = heatPoints(scene.objects, heatmap);
+    return readings.length > 0 ? heatStops(heatmap, readings) : null;
+  }, [scene, heatmap]);
   const unplacedQuery = useQuery({
     queryKey: unplacedKey(roomId),
     queryFn: ({ signal }) => getUnplaced(roomId, signal),
@@ -151,19 +201,21 @@ export function VisualizationPage() {
   const objects = useMemo(() => scene?.objects ?? [], [scene]);
   const racks = useMemo(() => objects.filter((o) => o.rack && o.gridCol !== null), [objects]);
   const selected = objects.find((o) => o.id === selectedId) ?? null;
+  // What gets a details box beside the map. Racks and floor units have none outside Edit layout: everything about them is in their pop-up.
+  const detail = selected && (editing || !hasPopup(selected)) ? selected : null;
   // Power: a selected UPS, PDU or generator, or ?feeds= from the Power page, marks the racks it feeds.
   const feedsParam = Number(params.get("feeds")) || null;
   const powerSelected = selected && !editing && isSource(selected.itemClass) ? selected : null;
   const feedsId = powerSelected?.id ?? (editing ? null : feedsParam);
   const feeds = useQuery({ queryKey: [...POWER_KEY, "downstream", feedsId], queryFn: ({ signal }) => getDownstream(feedsId!, signal), enabled: feedsId !== null });
   const fed = useMemo(() => (feedsId !== null && feeds.data ? new Set(feeds.data.racks.map((r) => r.cabinetId)) : null), [feedsId, feeds.data]);
-  const popupRack = objects.find((o) => o.id === popupId && o.rack) ?? null;
+  const popup = objects.find((o) => o.id === popupId && hasPopup(o)) ?? null;
   const trendSensor = objects.find((o) => o.id === trendId && o.sensor) ?? null;
   // The layout is edited on the 2D map: Edit layout in 3D switches to it and comes back afterwards.
   const show3d = view === "3d" && can3d && !editing;
   const equipment = useMemo(() => objects.filter((o) => !o.rack && !o.sensor && o.gridCol !== null), [objects]);
   const openObject = useCallback((o: SceneObject) => {
-    if (o.rack) setPopupId(o.id);
+    if (hasPopup(o)) setPopupId(o.id);
     else if (o.sensor) setTrendId(o.id);
   }, []);
   const select3d = useCallback((o: SceneObject | null) => setSelectedId(o?.id ?? null), []);
@@ -187,15 +239,16 @@ export function VisualizationPage() {
     setTrendId(null);
     setTool(NO_TOOL);
     setHistory(EMPTY_HISTORY);
+    latestHistory.current = EMPTY_HISTORY;
     setEditError(null);
     alias.current.clear();
   };
 
   // ------------------------------------------------------------------ ghost outline
-  /** Outline of the object being placed or moved, with its top-left corner on `anchor`. */
+  /** Outline of the object being placed or dragged with the pointer at `anchor`: placing holds it by its first tile, dragging where it was grabbed. */
   const ghostAt = useCallback(
     (anchor: Tile | null): Ghost | null => {
-      if (!scene || tool.kind === "none" || !anchor) return null;
+      if (!scene || tool.kind === "none" || tool.kind === "vents" || !anchor) return null;
       let base: { cols: number; rows: number };
       let label: string;
       let itemClass: string;
@@ -203,32 +256,48 @@ export function VisualizationPage() {
       if (tool.kind === "place") {
         const existing = tool.source === "existing" ? unplaced.find((u) => u.id === tool.itemId) : undefined;
         itemClass = tool.itemClass;
-        base = existing ? existing.footprint : baseFootprint(tool.itemClass, placeModel, scene.grid.tileSizeM);
+        base = existing ? existing.footprint : baseFootprint(tool.itemClass, placeModel, scene.grid.tileSizeM, parseSize(tool.draft.size));
         label = existing?.name ?? (tool.draft.name.trim() || "New");
       } else {
-        const o = objects.find((x) => x.id === tool.objectId);
-        if (!o) return null;
-        itemClass = o.itemClass;
-        base = rotated({ cols: Math.max(1, o.footprintCols), rows: Math.max(1, o.footprintRows) }, o.rotationDeg);
-        label = o.name;
-        exceptId = o.id;
+        itemClass = tool.itemClass;
+        base = tool.base;
+        label = tool.label;
+        exceptId = tool.itemId;
       }
       const size = rotated(base, tool.rotation);
-      const rect: TileRect = { col: anchor.col, row: anchor.row, cols: size.cols, rows: size.rows };
+      const hold = tool.kind === "drag" ? tool.grab : FIRST_TILE;
+      const grab = { col: Math.min(hold.col, size.cols), row: Math.min(hold.row, size.rows) };
+      const rect: TileRect = snap({ col: anchor.col - grab.col, row: anchor.row - grab.row, cols: size.cols, rows: size.rows }, itemClass, scene.grid, objects, exceptId);
+      if (tool.kind === "drag") label = `${label}  ${rangeLabel(rect, scene.grid)}`;
       return { rect, rotationDeg: tool.rotation, label, check: checkPlacement(rect, itemClass, scene.grid, objects, exceptId) };
     },
     [scene, tool, unplaced, objects, placeModel],
   );
-  const ghost = useMemo(() => ghostAt(tool.kind === "place" ? (tool.pinned ?? hover) : hover), [ghostAt, tool, hover]);
+  const ghost = useMemo(() => ghostAt(tool.kind === "place" ? (tool.pinned ?? hover) : tool.kind === "drag" ? (tool.dropped ?? hover) : hover), [ghostAt, tool, hover]);
+
+  const ventDraft = useMemo(() => {
+    if (!scene || tool.kind !== "vents" || !tool.from || !tool.to) return null;
+    const { rect, add, remove } = ventChange(scene, tool.from, tool.to);
+    const count = add.length + remove.length;
+    return { rect, remove: remove.length > 0, label: `${remove.length > 0 ? "Remove" : "Add"} ${count} ${count === 1 ? "vent" : "vents"}` };
+  }, [scene, tool]);
 
   // ------------------------------------------------------------------ layout changes
-  const run = async (action: () => Promise<EditHistory | void>): Promise<boolean> => {
+  const run = (action: () => Promise<EditHistory | void>): Promise<boolean> => {
+    const done = perform(action);
+    running.current = done;
+    return done;
+  };
+  const perform = async (action: () => Promise<EditHistory | void>): Promise<boolean> => {
     setBusy(true);
     setEditError(null);
     setFieldErrors({});
     try {
       const next = await action();
-      if (next) setHistory(next);
+      if (next) {
+        latestHistory.current = next;
+        setHistory(next);
+      }
       return true;
     } catch (error) {
       setEditError(errorMessage(error));
@@ -240,22 +309,27 @@ export function VisualizationPage() {
     }
   };
 
+  /** Puts an asset that already exists on the plan. */
+  const placeExisting = async (item: { id: number; name: string }, position: Position): Promise<EditStep> => {
+    await placeItem(roomId, { itemId: item.id, ...position });
+    return {
+      label: `Place ${item.name}`,
+      undo: () => removePlacement(roomId, cur(item.id)),
+      redo: async () => void (await placeItem(roomId, { itemId: cur(item.id), ...position })),
+    };
+  };
+
   const place = () => {
-    if (tool.kind !== "place" || !tool.pinned) return;
-    const position = { gridCol: tool.pinned.col, gridRow: tool.pinned.row, rotationDeg: tool.rotation };
+    if (tool.kind !== "place" || !tool.pinned || !ghost) return;
+    const position = { gridCol: ghost.rect.col, gridRow: ghost.rect.row, rotationDeg: tool.rotation };
     void run(async () => {
       let step: EditStep;
       let placedId: number;
       if (tool.source === "existing") {
         const item = unplaced.find((u) => u.id === tool.itemId);
         if (!item) throw new Error("Pick an asset.");
-        await placeItem(roomId, { itemId: item.id, ...position });
         placedId = item.id;
-        step = {
-          label: `Place ${item.name}`,
-          undo: () => removePlacement(roomId, cur(item.id)),
-          redo: async () => void (await placeItem(roomId, { itemId: cur(item.id), ...position })),
-        };
+        step = await placeExisting(item, position);
       } else {
         const d = tool.draft;
         const body: PlacementWrite = {
@@ -266,6 +340,7 @@ export function VisualizationPage() {
             status: d.status,
             customer: d.customer.trim() || null,
             powerLimitKw: d.powerLimitKw === "" ? null : Number(d.powerLimitKw),
+            size: tool.itemClass === "sensor" ? null : parseSize(d.size),
           },
           ...position,
         };
@@ -273,7 +348,7 @@ export function VisualizationPage() {
         placedId = created.itemId;
         step = {
           label: `Add ${created.name}`,
-          undo: () => deleteItem(cur(created.itemId)),
+          undo: () => discardCreatedItem(cur(created.itemId)),
           redo: async () => {
             const again = await placeItem(roomId, body);
             rebind(cur(created.itemId), again.itemId);
@@ -286,9 +361,8 @@ export function VisualizationPage() {
     });
   };
 
-  const change = (o: SceneObject, to: { gridCol: number; gridRow: number; rotationDeg: number }, verb: string) =>
+  const change = (o: { id: number; name: string }, from: Position, to: Position, verb: string) =>
     run(async () => {
-      const from = { gridCol: o.gridCol!, gridRow: o.gridRow!, rotationDeg: o.rotationDeg };
       await movePlacement(roomId, o.id, to);
       return pushStep(history, {
         label: `${verb} ${o.name}`,
@@ -299,7 +373,23 @@ export function VisualizationPage() {
 
   const rotateSelected = () => {
     if (selected?.gridCol === null || selected?.gridRow === null || !selected) return;
-    void change(selected, { gridCol: selected.gridCol, gridRow: selected.gridRow, rotationDeg: nextRotation(selected.rotationDeg) }, "Rotate");
+    const from = { gridCol: selected.gridCol, gridRow: selected.gridRow, rotationDeg: selected.rotationDeg };
+    void change(selected, from, { ...from, rotationDeg: nextRotation(from.rotationDeg) }, "Rotate");
+  };
+
+  /** The size belongs to the asset: the Assets page and the rack drawings read it too. */
+  const resizeSelected = async (to: Size): Promise<boolean> => {
+    const o = selected;
+    if (!o) return false;
+    const from = o.size ?? NO_SIZE;
+    const resize = async (id: number, size: Size) => {
+      await resizePlacement(roomId, id, size);
+      await Promise.all([queryClient.invalidateQueries({ queryKey: ["items"] }), queryClient.invalidateQueries({ queryKey: ["elevation"] })]);
+    };
+    return run(async () => {
+      await resize(o.id, to);
+      return pushStep(history, { label: `Resize ${o.name}`, undo: () => resize(cur(o.id), from), redo: () => resize(cur(o.id), to) });
+    });
   };
 
   const removeSelected = () => {
@@ -317,21 +407,114 @@ export function VisualizationPage() {
     });
   };
 
-  const onTileClick = (tile: Tile) => {
-    if (tool.kind === "place") setTool((t) => (t.kind === "place" ? { ...t, pinned: tile } : t));
-    else if (tool.kind === "move") {
-      const o = objects.find((x) => x.id === tool.objectId);
-      const target = ghostAt(tile);
-      if (!o || !target || !scene) return;
-      if (!target.check.ok) {
-        setEditError(target.check.reason === "Taken" ? `${rangeLabel(target.rect, scene.grid)} is taken: it overlaps ${target.check.blocker}.` : `${o.name} would leave the room there.`);
-        return;
-      }
-      const rotation = tool.rotation;
-      setTool(NO_TOOL);
-      void change(o, { gridCol: tile.col, gridRow: tile.row, rotationDeg: rotation }, "Move");
-    }
+  // ------------------------------------------------------------------ floor vents
+  const toggleVents = () => {
+    setSelectedId(null);
+    setEditError(null);
+    setFieldErrors({});
+    setTool((t) => (t.kind === "vents" ? NO_TOOL : { kind: "vents", from: null, to: null }));
   };
+  const changeVents = async (from: Tile, to: Tile) => {
+    if (!scene || busy) return;
+    const { add, remove } = ventChange(scene, from, to);
+    const count = add.length + remove.length;
+    if (count > 0) {
+      const label = `${remove.length > 0 ? "Remove" : "Add"} ${count} floor ${count === 1 ? "vent" : "vents"}`;
+      await run(async () => {
+        await patchVents(roomId, { add, remove });
+        return pushStep(history, {
+          label,
+          undo: async () => void (await patchVents(roomId, { add: remove, remove: add })),
+          redo: async () => void (await patchVents(roomId, { add, remove })),
+        });
+      });
+    }
+    // The outline stays until the vents are drawn; the tool stays on for the next aisle.
+    setTool((t) => (t.kind === "vents" ? { ...t, from: null, to: null } : t));
+  };
+  const latestVents = useRef(changeVents);
+  useLayoutEffect(() => {
+    latestVents.current = changeVents;
+  });
+  const pressFloor = (e: PressEvent) => {
+    const from = map.current?.tileAt(e.clientX, e.clientY);
+    if (!from) return;
+    // Past the edge of the map the outline keeps the last tile it reached.
+    let to = from;
+    press(e, {
+      onStart: () => setTool({ kind: "vents", from, to }),
+      onMove: (x, y) => {
+        to = map.current?.tileAt(x, y) ?? to;
+        setTool({ kind: "vents", from, to });
+      },
+      onDrop: () => void latestVents.current(from, to),
+      onCancel: () => setTool({ kind: "vents", from: null, to: null }),
+    });
+  };
+
+  const onTileClick = (tile: Tile) => {
+    if (tool.kind === "vents") void changeVents(tile, tile);
+    else setTool((t) => (t.kind === "place" ? { ...t, pinned: tile } : t));
+  };
+
+  // ------------------------------------------------------------------ dragging
+  const drop = async (tile: Tile | null) => {
+    if (tool.kind !== "drag" || !scene) return;
+    const target = ghostAt(tile);
+    // Let go outside the grid: nothing changes.
+    if (!target) return setTool(NO_TOOL);
+    if (!target.check.ok) {
+      setEditError(target.check.reason === "Taken" ? `${rangeLabel(target.rect, scene.grid)} is taken: it overlaps ${target.check.blocker}.` : `${tool.label} would leave the room there.`);
+      return setTool(NO_TOOL);
+    }
+    const { from } = tool;
+    const item = { id: tool.itemId, name: tool.label };
+    const to = { gridCol: target.rect.col, gridRow: target.rect.row, rotationDeg: tool.rotation };
+    if (from && from.gridCol === to.gridCol && from.gridRow === to.gridRow && from.rotationDeg === to.rotationDeg) return setTool(NO_TOOL);
+    setTool({ ...tool, dropped: tile });
+    const ok = from ? await change(item, from, to, "Move") : await run(async () => pushStep(history, await placeExisting(item, to)));
+    setTool(NO_TOOL);
+    if (ok) setSelectedId(item.id);
+  };
+  const latestDrop = useRef(drop);
+  useLayoutEffect(() => {
+    latestDrop.current = drop;
+  });
+
+  const startDrag = (e: PressEvent, asset: Omit<DragTool, "kind" | "dropped">) =>
+    press(e, {
+      // Drawn at once, so that a quick drop already finds the drag.
+      onStart: () =>
+        flushSync(() => {
+          setEditError(null);
+          setFieldErrors({});
+          setSelectedId(asset.from ? asset.itemId : null);
+          setTool({ kind: "drag", dropped: null, ...asset });
+        }),
+      onMove: (x, y) => {
+        setPointer({ x, y });
+        setHover(map.current?.tileAt(x, y) ?? null);
+      },
+      onDrop: (x, y) => void latestDrop.current(map.current?.tileAt(x, y) ?? null),
+      onCancel: () => setTool(NO_TOOL),
+    });
+  const grabObject = (o: SceneObject, e: PressEvent) => {
+    // A sensor fixed to a rack moves with its rack.
+    if (o.gridCol === null || o.gridRow === null) return;
+    const at = map.current?.tileAt(e.clientX, e.clientY);
+    const size = { cols: o.footprintCols || 1, rows: o.footprintRows || 1 };
+    startDrag(e, {
+      itemId: o.id,
+      itemClass: o.itemClass,
+      label: o.name,
+      base: rotated(size, o.rotationDeg),
+      rotation: o.rotationDeg,
+      grab: { col: Math.max(0, (at?.col ?? o.gridCol) - o.gridCol), row: Math.max(0, (at?.row ?? o.gridRow) - o.gridRow) },
+      from: { gridCol: o.gridCol, gridRow: o.gridRow, rotationDeg: o.rotationDeg },
+    });
+  };
+  const grabItem = (item: UnplacedItem, e: PressEvent) =>
+    startDrag(e, { itemId: item.id, itemClass: item.itemClass, label: item.name, base: { cols: item.footprint.cols, rows: item.footprint.rows }, rotation: 0, grab: FIRST_TILE, from: null });
 
   const startPlaceClass = (itemClass: string) => {
     setSelectedId(null);
@@ -350,6 +533,7 @@ export function VisualizationPage() {
     setEditing(false);
     setTool(NO_TOOL);
     setHistory(EMPTY_HISTORY);
+    latestHistory.current = EMPTY_HISTORY;
     setEditError(null);
     alias.current.clear();
     if (params.has("edit") || params.has("place")) {
@@ -359,14 +543,17 @@ export function VisualizationPage() {
       setParams(next, { replace: true });
     }
   };
-  const saveLayout = () => {
-    const count = history.done.length;
+  // A click here right after typing a size also saves that size: it waits for it instead of being lost.
+  const saveLayout = async () => {
+    await running.current;
+    const count = latestHistory.current.done.length;
     finishEditing();
     toast.success(count === 0 ? "No changes" : `Layout saved (${count} ${count === 1 ? "change" : "changes"})`);
   };
   const cancelEditing = async () => {
-    if (history.done.length === 0) return finishEditing();
-    const ok = await run(async () => undoAll(history));
+    await running.current;
+    if (latestHistory.current.done.length === 0) return finishEditing();
+    const ok = await run(() => undoAll(latestHistory.current));
     if (ok) finishEditing();
   };
 
@@ -380,19 +567,23 @@ export function VisualizationPage() {
   }
 
   // ------------------------------------------------------------------ keyboard: R rotate, Esc cancel, Del remove
-  const keys = useRef({ tool, editing, busy, rotateSelected, removeSelected });
+  const keys = useRef({ tool, editing, busy, rotateSelected, removeSelected, cancelDrag });
   useEffect(() => {
-    keys.current = { tool, editing, busy, rotateSelected, removeSelected };
+    keys.current = { tool, editing, busy, rotateSelected, removeSelected, cancelDrag };
   });
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const k = keys.current;
       if (!k.editing || isTyping(e.target) || e.ctrlKey || e.metaKey || e.altKey) return;
+      // Let go already: the change is on its way to the server.
+      if (k.tool.kind === "drag" && k.tool.dropped) return;
       if (e.key === "Escape") {
-        if (k.tool.kind !== "none") setTool(NO_TOOL);
+        k.cancelDrag();
+        if (k.tool.kind === "vents" && k.tool.from) setTool({ kind: "vents", from: null, to: null });
+        else if (k.tool.kind !== "none") setTool(NO_TOOL);
         else setSelectedId(null);
       } else if (e.key === "r" || e.key === "R") {
-        if (k.tool.kind !== "none") setTool((t) => (t.kind === "none" ? t : { ...t, rotation: nextRotation(t.rotation) }));
+        if (k.tool.kind !== "none") setTool((t) => (t.kind === "none" || t.kind === "vents" ? t : { ...t, rotation: nextRotation(t.rotation) }));
         else if (!k.busy) k.rotateSelected();
       } else if ((e.key === "Delete" || e.key === "Backspace") && k.tool.kind === "none" && !k.busy) {
         k.removeSelected();
@@ -471,10 +662,10 @@ export function VisualizationPage() {
             </span>
           ) : null}
           <span className="ml-auto flex gap-2">
-            <Button size="sm" variant="primary" disabled={busy} onClick={saveLayout}>
+            <Button size="sm" variant="primary" onClick={() => void saveLayout()}>
               Save layout
             </Button>
-            <Button size="sm" disabled={busy} onClick={() => void cancelEditing()}>
+            <Button size="sm" onClick={() => void cancelEditing()}>
               Cancel
             </Button>
           </span>
@@ -489,8 +680,11 @@ export function VisualizationPage() {
             unplaced={unplaced}
             loading={unplacedQuery.isLoading}
             disabled={busy || !scene}
+            ventsActive={tool.kind === "vents"}
+            onVents={toggleVents}
             onPickClass={startPlaceClass}
             onPickItem={startPlaceItem}
+            onGrabItem={grabItem}
           />
         ) : (
           <DisplayPanel
@@ -501,16 +695,34 @@ export function VisualizationPage() {
             onResetThresholds={ownThresholds ? () => setThresholds(null) : undefined}
             heatmap={heatmap}
             onHeatmap={setHeatmap}
+            heatKey={heatKey}
             showSensors={showSensors}
             onShowSensors={setShowSensors}
             hasBackground={Boolean(background?.displayable)}
             showBackground={showBackground}
             onShowBackground={setShowBackground}
-            racks={racks}
-            equipment={equipment}
-            selectedId={selectedId}
-            onSelect={(o) => setSelectedId(o.id)}
-          />
+            hasVents={Boolean(scene?.vents?.length)}
+            hasAisles={!show3d && heatmap === "off"}
+          >
+            <Box title="Room">
+              <dl className="props">
+                <dt>Size</dt>
+                <dd>{scene ? `${formatNumber(scene.grid.lengthM, 1)} × ${formatNumber(scene.grid.widthM, 1)} m` : "—"}</dd>
+                <dt>Tiles</dt>
+                <dd>{scene ? `${scene.grid.cols} × ${scene.grid.rows} at ${scene.grid.tileSizeM} m` : "—"}</dd>
+                <dt>Racks</dt>
+                <dd>{scene ? racks.length : "—"}</dd>
+                <dt>Not on plan</dt>
+                <dd>{scene?.unplacedCount ?? "—"}</dd>
+                <dt>Sensors</dt>
+                <dd>{env?.sensorCount ?? "—"}</dd>
+                <dt>Temperature</dt>
+                <dd>{env?.avgTempC != null ? `${formatNumber(env.avgTempC, 1)} °C avg, ${formatNumber(env.maxTempC, 1)} °C max` : "—"}</dd>
+                <dt>Humidity</dt>
+                <dd>{env?.avgHumidityPct != null ? `${formatNumber(env.avgHumidityPct, 0)} % avg, ${formatNumber(env.maxHumidityPct, 0)} % max` : "—"}</dd>
+              </dl>
+            </Box>
+          </DisplayPanel>
         )}
 
         <div ref={mapBox} className="flex min-w-0 flex-1 bg-[var(--color-page)]">
@@ -556,6 +768,7 @@ export function VisualizationPage() {
                   mode={mode}
                   thresholds={thresholds}
                   heatmap={heatmap}
+                  onHeatmap={setHeatmap}
                   showSensors={showSensors}
                   backgroundUrl={backgroundUrl}
                   selectedId={selectedId}
@@ -566,6 +779,7 @@ export function VisualizationPage() {
               </Suspense>
             ) : scene ? (
               <FloorMap2D
+                ref={map}
                 scene={scene}
                 mode={mode}
                 thresholds={thresholds}
@@ -574,11 +788,17 @@ export function VisualizationPage() {
                 backgroundUrl={backgroundUrl}
                 zoom={zoom}
                 selectedId={selectedId}
-                onSelect={(o) => setSelectedId(o?.id ?? null)}
+                onSelect={(o) => {
+                  setSelectedId(o?.id ?? null);
+                  if (o && hasPopup(o) && !editing) setPopupId(o.id);
+                }}
                 ghost={ghost}
-                movingId={tool.kind === "move" ? tool.objectId : null}
-                onTileHover={tool.kind !== "none" ? setHover : undefined}
-                onTileClick={tool.kind !== "none" ? onTileClick : undefined}
+                onGrab={editing && !busy && tool.kind === "none" ? grabObject : undefined}
+                movingId={tool.kind === "drag" ? tool.itemId : null}
+                onTileHover={placing ? setHover : undefined}
+                onTileClick={placing || tool.kind === "vents" ? onTileClick : undefined}
+                onFloorPress={tool.kind === "vents" && !busy ? pressFloor : undefined}
+                ventDraft={ventDraft}
                 fed={fed}
               />
             ) : (
@@ -594,7 +814,7 @@ export function VisualizationPage() {
           </Box>
         </div>
 
-        <div className="w-[290px] flex-none overflow-auto">
+        <div className="flex min-h-0 w-[290px] flex-none flex-col gap-[15px] overflow-auto">
           {placing && scene ? (
             <Box title="Place">
               <PlacePanel
@@ -618,44 +838,30 @@ export function VisualizationPage() {
                 onCancel={() => setTool(NO_TOOL)}
               />
             </Box>
-          ) : selected ? (
-            <Box
-              title={selected.name}
-              tools={
-                editing ? undefined : selected.rack ? (
-                  <ToolButton icon={mdiCubeOutline} label="3D rack" onClick={() => setPopupId(selected.id)} />
-                ) : selected.sensor ? (
-                  <ToolButton icon={mdiChartLine} label="Trend" onClick={() => setTrendId(selected.id)} />
-                ) : undefined
-              }
-            >
-              {selected.rack && !editing ? (
-                <RackPanel rack={selected} thresholds={thresholds} />
-              ) : (
-                <ObjectPanel
-                  object={selected}
-                  editing={editing}
-                  busy={busy}
-                  moving={tool.kind === "move"}
-                  onMove={() => setTool(tool.kind === "move" ? NO_TOOL : { kind: "move", objectId: selected.id, rotation: selected.rotationDeg })}
-                  onRotate={rotateSelected}
-                  onRemove={removeSelected}
-                />
-              )}
+          ) : detail ? (
+            <Box title={detail.name} tools={!editing && detail.sensor ? <ToolButton icon={mdiChartLine} label="Trend" onClick={() => setTrendId(detail.id)} /> : undefined}>
+              <ObjectPanel
+                object={detail}
+                editing={editing}
+                busy={busy}
+                onRotate={rotateSelected}
+                onRemove={removeSelected}
+                onResize={resizeSelected}
+              />
             </Box>
           ) : null}
-          {powerSelected ? (
-            <Box title="Feeds" flush className="mt-[15px]">
-              <Suspense fallback={null}>
-                <DownstreamTables compact currentRoomId={roomId} itemId={powerSelected.id} onRoom={(r) => goRoom(r, powerSelected.id)} />
-              </Suspense>
+          {powerSelected && !popup ? (
+            <Box title={`Fed from ${powerSelected.name}`} tools={<ToolButton icon={mdiClose} label="Clear" onClick={() => setSelectedId(null)} />}>
+              <dl className="props">
+                <dt>Racks</dt>
+                <dd>{fed?.size ?? "—"}</dd>
+              </dl>
             </Box>
           ) : null}
           {!placing && !selected && feedsParam !== null && !editing ? (
             <Box
               title={`Fed from ${feeds.data?.name ?? ""}`}
               flush
-              className="mb-[15px]"
               tools={<ToolButton icon={mdiClose} label="Clear" onClick={clearFeeds} />}
             >
               <Suspense fallback={null}>
@@ -663,32 +869,34 @@ export function VisualizationPage() {
               </Suspense>
             </Box>
           ) : null}
-          {placing || selected ? null : (
-            <Box title="Room">
-              <dl className="props">
-                <dt>Size</dt>
-                <dd>{scene ? `${formatNumber(scene.grid.lengthM, 1)} × ${formatNumber(scene.grid.widthM, 1)} m` : "—"}</dd>
-                <dt>Tiles</dt>
-                <dd>{scene ? `${scene.grid.cols} × ${scene.grid.rows} at ${scene.grid.tileSizeM} m` : "—"}</dd>
-                <dt>Racks</dt>
-                <dd>{scene ? racks.length : "—"}</dd>
-                <dt>Not on plan</dt>
-                <dd>{scene?.unplacedCount ?? "—"}</dd>
-                <dt>Sensors</dt>
-                <dd>{env?.sensorCount ?? "—"}</dd>
-                <dt>Temperature</dt>
-                <dd>{env?.avgTempC != null ? `${formatNumber(env.avgTempC, 1)} °C avg, ${formatNumber(env.maxTempC, 1)} °C max` : "—"}</dd>
-                <dt>Humidity</dt>
-                <dd>{env?.avgHumidityPct != null ? `${formatNumber(env.avgHumidityPct, 0)} % avg, ${formatNumber(env.maxHumidityPct, 0)} % max` : "—"}</dd>
-              </dl>
-            </Box>
+          {editing ? null : (
+            <RackList
+              racks={racks}
+              equipment={equipment}
+              mode={mode}
+              selectedId={selectedId}
+              onSelect={(o) => {
+                setSelectedId(o.id);
+                if (hasPopup(o)) setPopupId(o.id);
+              }}
+            />
           )}
         </div>
       </Workspace>
 
-      {popupRack ? (
+      {tool.kind === "drag" && !tool.dropped && !hover && pointer ? (
+        <div className="drag-chip" style={{ left: pointer.x + 14, top: pointer.y + 10 }}>
+          {tool.label}
+        </div>
+      ) : null}
+
+      {popup ? (
         <Suspense fallback={null}>
-          <RackPopup rack={popupRack} thresholds={thresholds} onClose={() => setPopupId(null)} />
+          {popup.rack ? (
+            <RackPopup rack={popup} thresholds={thresholds} onClose={() => setPopupId(null)} />
+          ) : (
+            <EquipmentPopup unit={popup} roomId={roomId} onRoom={(r) => goRoom(r, popup.id)} onClose={() => setPopupId(null)} />
+          )}
         </Suspense>
       ) : null}
       {trendSensor ? (

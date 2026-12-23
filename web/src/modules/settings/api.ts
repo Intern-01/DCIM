@@ -81,7 +81,6 @@ export interface Model {
   totalU: number | null;
   hasFrontImage: boolean;
   hasRearImage: boolean;
-  isCompanyStandard: boolean;
   itemCount: number;
 }
 
