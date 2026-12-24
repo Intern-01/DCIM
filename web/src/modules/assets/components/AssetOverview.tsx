@@ -21,10 +21,13 @@ import { useAssetPath } from "../useAssetPath";
 import { uRange } from "./AssetTable";
 import { FactsTable } from "./FactsTable";
 import type { Fact } from "./FactsTable";
+import { PicturesButton } from "./devicePictures";
 import { RackDrawing } from "./RackDrawing";
 import type { Face } from "./RackDrawing";
 import { summaryRows } from "./RackSummaryTable";
 import { ReservationsTable } from "./ReservationsTable";
+
+const FACES: readonly Face[] = ["front", "back"];
 
 type View = Face | "side" | "angle";
 const VIEWS: ReadonlyArray<{ value: View; label: string }> = [
@@ -77,7 +80,7 @@ function Part({ title, tools, children }: { title: string; tools?: ReactNode; ch
   );
 }
 
-/** The asset in 3D, its rack's flat elevation and a short summary. A rack shows everything in it; an asset in a rack shows alone in its cabinet. */
+/** The asset in 3D, the front and back of its rack side by side and a short summary. A rack shows everything in it; an asset in a rack shows alone in its cabinet. */
 export default function AssetOverview({ item }: { item: Item }) {
   const navigate = useNavigate();
   const assetPath = useAssetPath();
@@ -146,35 +149,35 @@ export default function AssetOverview({ item }: { item: Item }) {
   }
   if (!data) return <div className="table-empty">{elevation.isError ? errorMessage(elevation.error) : "Loading…"}</div>;
   const in3d = isRack || Boolean(mounted ?? strip);
-  // one set of buttons turns both pictures
-  const views = <ButtonGroup size="sm" label="View" value={in3d ? view : face} onChange={turnTo} options={in3d ? VIEWS : VIEWS.slice(0, 2)} />;
   return (
     <div className={clsx("asset-views", !in3d && "asset-views-flat")}>
       {in3d ? (
-        <Part title="3D" tools={views}>
+        <Part title="3D" tools={<ButtonGroup size="sm" label="View" value={view} onChange={turnTo} options={VIEWS} />}>
           <div className="asset-3d">
             <Rack3D ref={rig} data={data} widthMm={data.widthMm} depthMm={data.depthMm} activeId={activeId ?? pickedId} onActive={setActiveId} onlyId={pickedId} onPick={open} startDeg={startDeg} />
           </div>
         </Part>
       ) : null}
-      <Part title={`Elevation, ${face}`} tools={in3d ? null : views}>
-        <RackDrawing
-          data={data}
-          face={face}
-          pickedId={pickedId}
-          activeId={activeId}
-          onActive={setActiveId}
-          onOpen={open}
-          onFreeU={(u) => void navigate(assetPath("new", { cabinetId: rackId, u, face }))}
-        />
-      </Part>
+      {FACES.map((f) => (
+        <Part key={f} title={humanize(f)} tools={f === "back" ? <PicturesButton /> : null}>
+          <RackDrawing
+            data={data}
+            face={f}
+            pickedId={pickedId}
+            activeId={activeId}
+            onActive={setActiveId}
+            onOpen={open}
+            onFreeU={(u) => void navigate(assetPath("new", { cabinetId: rackId, u, face: f }))}
+          />
+        </Part>
+      ))}
       <div className="asset-details">
         <Part title="Summary">
           <Summary item={item} rack={data.summary} />
         </Part>
         {isRack ? (
           <Part title="Reserved U">
-            <ReservationsTable data={data} face={face} onFace={turnTo} />
+            <ReservationsTable data={data} />
           </Part>
         ) : null}
       </div>

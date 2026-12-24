@@ -121,7 +121,7 @@ test("Dashboard opens on Overview: UPS and generator first, then totals and room
   expect(screen.getByRole("img", { name: /Hottest racks by inlet temperature/ })).toBeTruthy();
 });
 
-test("the dashboard asks for the top-bar location; the trend range carries from Power to Environment", async () => {
+test("the dashboard asks for the chosen location; the trend range carries from Power to Environment", async () => {
   sessionStorage.clear();
   localStorage.setItem("dcim.location", "5");
   renderAt("/dashboard/power");

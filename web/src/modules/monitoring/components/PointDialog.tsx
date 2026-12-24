@@ -134,7 +134,7 @@ export function PointDialog({ deviceId, protocol, point, onClose }: { deviceId: 
           {(id) => (
             <>
               <TextInput id={id} value={d.address} maxLength={200} onChange={(e) => set("address", e.target.value)} />
-              <div className="text-muted mt-1 text-[12px]">{ADDRESS_HINT[protocol]}</div>
+              <div className="text-muted mt-1 text-[13px]">{ADDRESS_HINT[protocol]}</div>
             </>
           )}
         </Field>

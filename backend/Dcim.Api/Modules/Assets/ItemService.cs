@@ -15,7 +15,7 @@ namespace Dcim.Api.Modules.Assets;
 
 public sealed class ItemService(
     DcimDbContext db, RackRules rackRules, FloorPlanRules floorRules, CustomFieldRules customFields, IFileStorage files,
-    IValidator<ItemWriteDto> validator, IValidator<RackPositionDto> positionValidator,
+    Dcim.Api.Modules.Telemetry.DerivedValues derived, IValidator<ItemWriteDto> validator, IValidator<RackPositionDto> positionValidator,
     IValidator<CloneDto> cloneValidator, IValidator<BulkPatchDto> bulkValidator, Dcim.Api.Common.Security.LocationScope scope)
 {
     // =========================================================== read
@@ -36,23 +36,33 @@ public sealed class ItemService(
         var query = Filtered(filter, index, await scope.AllowedAsync(ct));
         var rows = await query.OrderBy(i => i.LocationId).ThenBy(i => i.Name).ThenBy(i => i.Id).Take(MaxPlaced).ToListAsync(ct);
         foreach (var row in rows) row.LocationPath = index.Path(row.LocationId);
-        await FillSpaceAsync(rows.Where(r => r.ItemClass == ItemClasses.Cabinet).ToList(), ct);
+        await FillRackFiguresAsync(rows.Where(r => r.ItemClass == ItemClasses.Cabinet).ToList(), ct);
         return new PlacedItemsDto(rows, rows.Count < MaxPlaced ? rows.Count : await query.CountAsync(ct));
     }
 
-    /// <summary>Used and total U of many cabinets at once; whatever the filter left out still counts as used.</summary>
-    private async Task FillSpaceAsync(List<ItemListDto> cabinets, CancellationToken ct)
+    /// <summary>Space and power of many cabinets at once; whatever the filter left out still counts.</summary>
+    private async Task FillRackFiguresAsync(List<ItemListDto> cabinets, CancellationToken ct)
     {
         if (cabinets.Count == 0) return;
         var ids = cabinets.Select(c => c.Id).ToList();
-        var totals = await db.CabinetDetails.AsNoTracking().Where(d => ids.Contains(d.ItemId)).ToDictionaryAsync(d => d.ItemId, d => d.TotalU, ct);
+        var totals = await db.CabinetDetails.AsNoTracking().Where(d => ids.Contains(d.ItemId)).ToDictionaryAsync(d => d.ItemId, d => new { d.TotalU, d.PowerLimitKw }, ct);
+        var budgets = await (from i in db.Items.AsNoTracking()
+                             join m in db.Models on i.ModelId equals m.Id
+                             where i.CabinetId != null && ids.Contains(i.CabinetId.Value) && i.Status != ItemStatuses.Archived
+                             group i.BudgetedW ?? m.TypicalW ?? m.NameplateW ?? 0 by i.CabinetId!.Value)
+            .Select(g => new { g.Key, W = g.Sum() }).ToDictionaryAsync(g => g.Key, g => g.W, ct);
+        var live = await derived.RacksAsync(ids, ct);
         var contents = (await (from i in db.Items.AsNoTracking()
                                join m in db.Models on i.ModelId equals m.Id
                                where i.CabinetId != null && ids.Contains(i.CabinetId.Value) && i.UPosition != null && (m.Mounting == "rackable" || m.Mounting == "shelf")
                                select new { CabinetId = i.CabinetId!.Value, U = i.UPosition!.Value, m.RuHeight }).ToListAsync(ct)).ToLookup(c => c.CabinetId);
         foreach (var cabinet in cabinets)
         {
-            var totalU = totals.GetValueOrDefault(cabinet.Id, RackRules.DefaultTotalU);
+            var details = totals.GetValueOrDefault(cabinet.Id);
+            var totalU = details?.TotalU ?? RackRules.DefaultTotalU;
+            cabinet.PowerLimitKw = details?.PowerLimitKw;
+            cabinet.BudgetedKw = Math.Round(budgets.GetValueOrDefault(cabinet.Id) / 1000, 2);
+            cabinet.MeasuredKw = live.GetValueOrDefault(cabinet.Id)?.MeasuredKw;
             cabinet.TotalU = totalU;
             cabinet.UsedU = RackRules.UsedUnits(totalU, contents[cabinet.Id].Select(c => (c.U, Math.Max(1, c.RuHeight ?? 1)))).Count(x => x);
         }
@@ -71,7 +81,8 @@ public sealed class ItemService(
     {
         var q = db.Items.AsNoTracking();
         if (allowed is not null) { var visible = allowed.ToList(); q = q.Where(i => visible.Contains(i.LocationId)); }
-        if (!string.IsNullOrWhiteSpace(f.ItemClass)) q = q.Where(i => i.ItemClass == f.ItemClass);
+        if (f.ItemClass == ItemFilter.Devices) q = q.Where(i => i.ItemClass != ItemClasses.Cabinet);
+        else if (!string.IsNullOrWhiteSpace(f.ItemClass)) q = q.Where(i => i.ItemClass == f.ItemClass);
         if (!string.IsNullOrWhiteSpace(f.Status)) q = q.Where(i => i.Status == f.Status);
         if (f.CabinetId is not null) q = q.Where(i => i.CabinetId == f.CabinetId);
         if (f.LocationId is { } loc)
@@ -130,7 +141,7 @@ public sealed class ItemService(
             GridRow = i.GridRow, RotationDeg = i.RotationDeg, SerialNo = i.SerialNo, AssetTag = i.AssetTag, Function = i.Function,
             Owner = i.Owner, Department = i.Department, Customer = i.Customer, Hostname = i.Hostname, MgmtIp = i.MgmtIp,
             BudgetedW = i.BudgetedW, Status = i.Status, PoNo = i.PoNo, PurchaseDate = i.PurchaseDate, InstallDate = i.InstallDate,
-            WarrantyExpiry = i.WarrantyExpiry, Vendor = i.Vendor, CustomFields = JsonDocument.Parse(i.CustomFields).RootElement.Clone(),
+            WarrantyExpiry = i.WarrantyExpiry, Vendor = i.Vendor, Notes = i.Notes, CustomFields = JsonDocument.Parse(i.CustomFields).RootElement.Clone(),
             Cabinet = cab is null ? null : new CabinetDetailsDto(cab.TotalU, cab.RowId, rowName, cab.MaxWeightKg, cab.PowerLimitKw),
             Power = pwr is null ? null : new PowerDetailsDto(pwr.RatingKva, pwr.RatingKw, pwr.InputVoltage, pwr.OutputVoltage, pwr.Phase,
                 pwr.RedundancyGroup, pwr.FuelTankL, pwr.RatingA, pwr.Metered),
@@ -404,6 +415,19 @@ public sealed class ItemService(
         if (await db.Items.AnyAsync(i => i.LocationId == locationId && i.Name.ToLower() == name.ToLower() && i.Id != (current == null ? 0 : current.Id), ct))
             throw ApiException.Conflict($"An item named {name} already exists in this location.");
 
+        if (Clean(dto.AssetTag)?.ToLower() is { } tag)
+        {
+            var currentId = current?.Id ?? 0;
+            var holder = await db.Items.AsNoTracking().Where(i => i.AssetTag != null && i.AssetTag.ToLower() == tag && i.Id != currentId)
+                .Select(i => new { i.Name, i.LocationId }).FirstOrDefaultAsync(ct);
+            if (holder is not null)
+            {
+                var allowed = await scope.AllowedAsync(ct);
+                var who = allowed is null || allowed.Contains(holder.LocationId) ? holder.Name : "another asset";
+                throw ApiException.Invalid("assetTag", $"Asset tag {dto.AssetTag!.Trim()} is already used by {who}.");
+            }
+        }
+
         if (dto.Cabinet?.RowId is { } rowId && !await db.Rows.AnyAsync(r => r.Id == rowId && r.RoomId == locationId, ct))
             throw ApiException.Invalid("cabinet.rowId", "The row must belong to the rack's room.");
 
@@ -424,7 +448,7 @@ public sealed class ItemService(
         i.SensorPosition = d.SensorPosition; i.SerialNo = Clean(d.SerialNo); i.AssetTag = Clean(d.AssetTag); i.Function = Clean(d.Function);
         i.Owner = Clean(d.Owner); i.Department = Clean(d.Department); i.Customer = Clean(d.Customer); i.Hostname = Clean(d.Hostname);
         i.MgmtIp = Clean(d.MgmtIp); i.BudgetedW = d.BudgetedW; i.Status = d.Status; i.PoNo = Clean(d.PoNo); i.PurchaseDate = d.PurchaseDate;
-        i.InstallDate = d.InstallDate; i.WarrantyExpiry = d.WarrantyExpiry; i.Vendor = Clean(d.Vendor); i.CustomFields = customJson;
+        i.InstallDate = d.InstallDate; i.WarrantyExpiry = d.WarrantyExpiry; i.Vendor = Clean(d.Vendor); i.Notes = Clean(d.Notes); i.CustomFields = customJson;
         i.WidthMm = d.Size?.WidthMm; i.DepthMm = d.Size?.DepthMm; i.HeightMm = d.Size?.HeightMm;
         if (p is null) Unmount(i);
         else { i.CabinetId = p.CabinetId; i.UPosition = p.UPosition; i.Face = p.Face; i.Rails = p.Rails; i.ZeroUSide = p.ZeroUSide; }

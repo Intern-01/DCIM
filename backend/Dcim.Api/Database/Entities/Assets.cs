@@ -40,6 +40,7 @@ public class Item : Entity
     public DateOnly? InstallDate { get; set; }
     public DateOnly? WarrantyExpiry { get; set; }
     public string? Vendor { get; set; }
+    public string? Notes { get; set; }
     /// <summary>Admin-defined field values as a JSON object (jsonb).</summary>
     public string CustomFields { get; set; } = "{}";
 }

@@ -1,12 +1,13 @@
+import { mdiMinus, mdiPlus } from "@mdi/js";
 import type { ReactNode } from "react";
 
+import { useStoredState } from "@/shared/useStoredState";
 import { DEFAULT_THRESHOLDS, LEVEL_COLOR } from "@/shared/thresholds";
 import type { Thresholds } from "@/shared/thresholds";
 import { Box } from "@/shared/ui/Box";
-import { Button } from "@/shared/ui/Button";
+import { Button, ToolButton } from "@/shared/ui/Button";
 import { Checkbox, Select, TextInput } from "@/shared/ui/Field";
 import { Legend, ThresholdLegend } from "@/shared/ui/ThresholdLegend";
-
 
 import { AISLE_COLOR, COLOUR_MODES } from "../colours";
 import type { ColourMode, ModeThresholds } from "../colours";
@@ -53,6 +54,7 @@ export function DisplayPanel({
 }: DisplayPanelProps) {
   const info = COLOUR_MODES.find((m) => m.value === mode)!;
   const current: Thresholds | null = mode === "status" ? null : thresholds[mode];
+  const [shown, setShown] = useStoredState("viz.settings", true);
   const setLimit = (key: keyof Thresholds, text: string) => {
     if (mode === "status" || text === "") return;
     const n = Number(text);
@@ -60,9 +62,13 @@ export function DisplayPanel({
   };
 
   return (
-    <div className="flex min-h-0 w-[250px] flex-none flex-col gap-[15px] overflow-auto">
-      <Box title="Display">
-        <div className="grid grid-cols-[70px_minmax(0,1fr)] items-center gap-x-2 gap-y-2">
+    <div className="side-panel w-[300px]">
+      <Box
+        title="Display settings"
+        className={shown ? undefined : "box-closed"}
+        tools={<ToolButton icon={shown ? mdiMinus : mdiPlus} label={shown ? "Hide display settings" : "Show display settings"} aria-expanded={shown} onClick={() => setShown(!shown)} />}
+      >
+        <div className="grid grid-cols-[76px_minmax(0,1fr)] items-center gap-x-2 gap-y-2">
           <label htmlFor="viz-mode" className="control-label">
             Colour
           </label>
@@ -109,11 +115,14 @@ export function DisplayPanel({
             <option value="temperature">Temperature</option>
             <option value="humidity">Humidity</option>
           </Select>
-          <span className="control-label">Layers</span>
-          <div className="flex flex-col gap-1">
-            <Checkbox label="Sensors" checked={showSensors} onChange={(e) => onShowSensors(e.target.checked)} />
-            {hasBackground ? <Checkbox label="Drawing" checked={showBackground} onChange={(e) => onShowBackground(e.target.checked)} /> : null}
-          </div>
+          <span className="control-label">Sensors</span>
+          <Checkbox label="Sensors" checked={showSensors} onChange={(e) => onShowSensors(e.target.checked)} />
+          {hasBackground ? (
+            <>
+              <span className="control-label">Drawing</span>
+              <Checkbox label="Drawing" checked={showBackground} onChange={(e) => onShowBackground(e.target.checked)} />
+            </>
+          ) : null}
         </div>
         <div className="mt-3 border-t border-[var(--color-line-soft)] pt-3">
           {current ? (
@@ -121,6 +130,7 @@ export function DisplayPanel({
           ) : (
             <Legend
               label="Status"
+              columns
               items={[
                 { color: LEVEL_COLOR.ok, label: "Normal" },
                 { color: LEVEL_COLOR.warn, label: "Warning" },
@@ -130,7 +140,7 @@ export function DisplayPanel({
             />
           )}
           {hasVents ? (
-            <div className="mt-3">
+            <div className="mt-[6px]">
               <Legend
                 label="Floor"
                 items={[

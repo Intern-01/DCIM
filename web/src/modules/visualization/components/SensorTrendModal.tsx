@@ -88,6 +88,19 @@ export function SensorTrendModal({ sensor, limits, onClose }: SensorTrendModalPr
           </tr>
         </thead>
         <tbody>
+          {/* the lines are there from the start, so the pop-up keeps its height when the values arrive */}
+          {data
+            ? null
+            : pointIds.map((id) => (
+                <tr key={id}>
+                  <td>—</td>
+                  {["last", "min", "avg", "max", "count"].map((k) => (
+                    <td key={k} className="num">
+                      —
+                    </td>
+                  ))}
+                </tr>
+              ))}
           {(data?.series ?? []).map((s) => {
             const x = trendStats(s);
             const digits = s.unit === "%" ? 0 : 1;

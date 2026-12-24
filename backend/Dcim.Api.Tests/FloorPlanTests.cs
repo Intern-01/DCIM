@@ -232,6 +232,55 @@ public class FloorPlanTests(DcimApiFactory factory)
     }
 
     [Fact]
+    public async Task Areas_and_their_doors_are_added_changed_and_removed_on_the_plan()
+    {
+        var (room, _, _) = await RoomWithPlanAsync();                                                       // 6 × 3 m
+        var url = $"/api/floorplans/{room}/areas";
+        object Door(string side, double atM, double widthM = 1, string opens = "in") => new { side, atM, widthM, opens };
+        object Area(string name, double leftM, double lengthM, string boundary = "wall", params object[] doors) => new { name, leftM, topM = 0, lengthM, widthM = 3, boundary, doors };
+        async Task<string> Refused(object body, string field)
+        {
+            var problem = await api.Problem(await api.Http.PostAsync(url, Json(body), TestApi.Ct), HttpStatusCode.BadRequest);
+            return problem["errors"]![field]![0]!.GetValue<string>();
+        }
+
+        var hall = await api.Problem(await api.Http.PostAsync(url, Json(Area(" Hall ", 0, 4, "wall", Door("right", 1))), TestApi.Ct), HttpStatusCode.Created);
+        Assert.Equal("Hall", hall["name"]!.GetValue<string>());
+        var id = hall["id"]!.GetValue<long>();
+
+        // a second door, wider and opening outwards; the same request again changes nothing
+        var two = Area("Hall", 0, 4, "wall", Door("right", 1), Door("top", 2, 1.8, "out"));
+        for (var i = 0; i < 2; i++) Assert.Equal(2, (await api.Put($"{url}/{id}", two))["doors"]!.AsArray().Count);
+        var shown = (await api.Get($"/api/floorplans/{room}/scene"))["areas"]!.AsArray().Single()!;
+        Assert.Equal("top 2 1.8 out", $"{shown["doors"]![1]!["side"]} {shown["doors"]![1]!["atM"]} {shown["doors"]![1]!["widthM"]} {shown["doors"]![1]!["opens"]}");
+        {
+            var (scope, db) = factory.NewDb();
+            using var _ = scope;
+            Assert.Equal(1, await db.AuditLogs.CountAsync(a => a.EntityType == "floor_areas" && a.EntityId == id.ToString() && a.Action == "update", TestApi.Ct));
+        }
+
+        Assert.Contains("6 m long", await Refused(Area("Big", 3, 4), "lengthM"));
+        Assert.Equal("Name is required.", await Refused(Area(" ", 4, 2), "name"));
+        Assert.Contains("Border", await Refused(Area("X", 4, 2, "hedge"), "boundary"));
+        Assert.Contains("past the end", await Refused(Area("X", 4, 2, "wall", Door("left", 0.3)), "doors"));
+        Assert.Contains("opens", await Refused(Area("X", 4, 2, "wall", Door("left", 1, 1, "up")), "doors"));
+        Assert.Contains("overlap", await Refused(Area("X", 4, 2, "wall", Door("top", 1), Door("top", 1.5)), "doors"));
+        Assert.Contains("overlap", await Refused(Area("X", 4, 2, "wall", Door("left", 1.5)), "doors"));       // the wall it shares with the hall has a door there
+
+        // turned: kept as it is sent
+        Assert.Equal(0, hall["rotationDeg"]!.GetValue<int>());
+        Assert.Equal(270, (await api.Put($"{url}/{id}", new { name = "Hall", leftM = 0, topM = 0, lengthM = 4, widthM = 3, boundary = "wall", rotationDeg = 270, doors = new[] { Door("top", 2) } }))["rotationDeg"]!.GetValue<int>());
+        Assert.Contains("Rotation", await Refused(new { name = "X", leftM = 4, topM = 0, lengthM = 2, widthM = 3, boundary = "wall", rotationDeg = 45, doors = Array.Empty<object>() }, "rotationDeg"));
+
+        // a smaller room may not cut an area off
+        await api.Problem(await api.PutRaw($"/api/floorplans/{room}", new { lengthM = 3, widthM = 3, tileSizeM = 0.6 }), HttpStatusCode.Conflict);
+
+        await api.Problem(await api.PutRaw($"/api/floorplans/{room}/areas/{id + 999}", two), HttpStatusCode.NotFound);
+        Assert.Equal(HttpStatusCode.NoContent, (await api.Http.DeleteAsync($"{url}/{id}", TestApi.Ct)).StatusCode);
+        Assert.Empty((await api.Get($"/api/floorplans/{room}/scene"))["areas"]!.AsArray());
+    }
+
+    [Fact]
     public async Task Creating_a_new_rack_from_the_palette_creates_the_asset_and_row()
     {
         var (room, _, rackModel) = await RoomWithPlanAsync();

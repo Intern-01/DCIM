@@ -113,7 +113,7 @@ test("the user menu shows the role and logs out", async () => {
   setSession(testSession("viewer"));
   renderAt("/assets");
   fireEvent.click(await screen.findByRole("button", { name: /viewer/ }));
-  expect(screen.getByText("Viewer")).toBeTruthy();
+  expect(screen.getByText("Role: Viewer")).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Log out" }));
   expect(await screen.findByRole("button", { name: "Sign in" })).toBeTruthy();
   expect(getSession()).toBeNull();

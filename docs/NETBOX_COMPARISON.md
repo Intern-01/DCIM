@@ -39,10 +39,10 @@ Later, only if asked for: network ports and data cables (step 4).
 
 | Round | Items | What | Layout drawing first? |
 |---|---|---|---|
-| 1 | 4, 14, 12, 7 | Correct data and bars: full depth, unique asset tag, space and power bars | No |
-| 2 | 1, 2, 5, 6, 10, 11, 13, 16 | Small additions: counts, buttons, extra fields, search | No |
-| 3 | 3, 15 | Model catalogue and pictures | Yes |
-| 4 | 8, 9 | Front and back together, row view | Yes |
+| 1 (done, 23 December 2026) | 4, 14, 12, 7 | Correct data and bars: full depth, unique asset tag, space and power bars | No |
+| 2 (done, 24 December 2026) | 1, 2, 5, 6, 10, 11, 13, 16 | Small additions: counts, buttons, extra fields, search | No |
+| 3 (done, 24 December 2026) | 3, 15 | Model catalogue; devices in the rack drawing with the 3D look in place of downloaded pictures | Yes |
+| 4 (done, 24 December 2026) | 8, 9 | Front and back together, row view | Yes |
 
 Full depth is safe to switch on for the demo data: nothing is mounted at the back behind a server (checked in the database on 23 December 2026).
 

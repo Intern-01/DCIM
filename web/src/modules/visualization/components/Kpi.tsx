@@ -6,7 +6,7 @@ interface KpiProps {
   value: string;
   /** Small text at the right of the value, e.g. what is left. */
   note?: string;
-  /** Lamp before the value. */
+  /** Dot after the value, as in the summary of an asset. */
   led?: Level;
   /** Fill of the bar under the value, 0–100; no bar when undefined or null. */
   pct?: number | null;
@@ -23,8 +23,8 @@ export function Kpi({ label, value, note, led, pct, level, wide }: KpiProps) {
       <div className="kpi-label">{label}</div>
       <div className="kpi-row">
         <span className="kpi-value">
-          {led ? <Led level={led} /> : null}
           {value}
+          {led ? <Led level={led} /> : null}
         </span>
         {note ? <span className="kpi-note">{note}</span> : null}
       </div>

@@ -28,6 +28,7 @@ import { Box } from "@/shared/ui/Box";
 import { Button, ToolButton } from "@/shared/ui/Button";
 import { ConfirmDialog } from "@/shared/ui/ConfirmDialog";
 import { Field, TextInput } from "@/shared/ui/Field";
+import { InfoRow, InfoTable } from "@/shared/ui/InfoTable";
 import { Modal } from "@/shared/ui/Modal";
 import { PageHeader } from "@/shared/ui/PageHeader";
 import { StatusBadge } from "@/shared/ui/Status";
@@ -316,7 +317,7 @@ export function DevicePage() {
                             </button>
                           </td>
                           <td>{humanize(p.role)}</td>
-                          <td className="font-mono text-[12px]">{p.address}</td>
+                          <td className="font-mono text-[14px]">{p.address}</td>
                           <td>{p.dataType}</td>
                           <td className="num">
                             {p.scale === 1 && p.offset === 0
@@ -396,7 +397,7 @@ export function DevicePage() {
                         .map((p) => (
                           <tr key={p.pointId}>
                             <td>{p.name}</td>
-                            <td className="font-mono text-[12px]">
+                            <td className="font-mono text-[14px]">
                               {p.address}
                             </td>
                             <td>{p.error}</td>
@@ -412,24 +413,18 @@ export function DevicePage() {
           <div className="flex w-[320px] shrink-0 flex-col gap-[15px]">
             <Box title="Status">
               {d ? (
-                <dl className="props">
-                  <dt>Comm</dt>
-                  <dd>{commCell(d)}</dd>
-                  <dt>Last good read</dt>
-                  <dd>{formatDateTime(d.lastSuccessAt)}</dd>
-                  <dt>Last error</dt>
-                  <dd className="break-words">{d.lastError ?? "—"}</dd>
-                  <dt>Points</dt>
-                  <dd>{d.pointCount}</dd>
-                  <dt>Item</dt>
-                  <dd>
+                <InfoTable head={false}>
+                  <InfoRow label="Comm">{commCell(d)}</InfoRow>
+                  <InfoRow label="Last good read">{formatDateTime(d.lastSuccessAt)}</InfoRow>
+                  <InfoRow label="Last error">{d.lastError ?? "—"}</InfoRow>
+                  <InfoRow label="Points">{d.pointCount}</InfoRow>
+                  <InfoRow label="Item">
                     <Link className="link" to={`/assets/${d.itemId}`}>
                       {d.itemName}
                     </Link>
-                  </dd>
-                  <dt>Class</dt>
-                  <dd>{classLabel(d.itemClass)}</dd>
-                </dl>
+                  </InfoRow>
+                  <InfoRow label="Class">{classLabel(d.itemClass)}</InfoRow>
+                </InfoTable>
               ) : (
                 <div className="text-muted">
                   {isNew ? "Not saved" : "Loading…"}
@@ -438,9 +433,8 @@ export function DevicePage() {
             </Box>
             {test ? (
               <Box title="Test read">
-                <dl className="props">
-                  <dt>Result</dt>
-                  <dd>
+                <InfoTable head={false}>
+                  <InfoRow label="Result">
                     <StatusBadge
                       level={
                         !test.reached
@@ -456,21 +450,14 @@ export function DevicePage() {
                           ? "Partly read"
                           : "Read"}
                     </StatusBadge>
-                  </dd>
-                  <dt>Duration</dt>
-                  <dd>{test.durationMs} ms</dd>
-                  <dt>Points read</dt>
-                  <dd>
+                  </InfoRow>
+                  <InfoRow label="Duration">{test.durationMs} ms</InfoRow>
+                  <InfoRow label="Points read">
                     {test.points.filter((p) => !p.error).length} /{" "}
                     {test.points.length}
-                  </dd>
-                  {test.error ? (
-                    <>
-                      <dt>Error</dt>
-                      <dd className="break-words">{test.error}</dd>
-                    </>
-                  ) : null}
-                </dl>
+                  </InfoRow>
+                  {test.error ? <InfoRow label="Error">{test.error}</InfoRow> : null}
+                </InfoTable>
               </Box>
             ) : null}
           </div>
@@ -509,14 +496,11 @@ export function DevicePage() {
         onClose={() => setRemoving(null)}
       >
         {removing ? (
-          <dl className="props">
-            <dt>Point</dt>
-            <dd>{removing.name}</dd>
-            <dt>Address</dt>
-            <dd>{removing.address}</dd>
-            <dt>Role</dt>
-            <dd>{humanize(removing.role)}</dd>
-          </dl>
+          <InfoTable>
+            <InfoRow label="Point">{removing.name}</InfoRow>
+            <InfoRow label="Address">{removing.address}</InfoRow>
+            <InfoRow label="Role">{humanize(removing.role)}</InfoRow>
+          </InfoTable>
         ) : null}
       </ConfirmDialog>
       <ConfirmDialog
@@ -527,18 +511,14 @@ export function DevicePage() {
         onClose={() => setDeleting(false)}
       >
         {d ? (
-          <dl className="props">
-            <dt>Item</dt>
-            <dd>{d.itemName}</dd>
-            <dt>Protocol</dt>
-            <dd>{protocolLabel(d.protocol)}</dd>
-            <dt>Address</dt>
-            <dd>
+          <InfoTable>
+            <InfoRow label="Item">{d.itemName}</InfoRow>
+            <InfoRow label="Protocol">{protocolLabel(d.protocol)}</InfoRow>
+            <InfoRow label="Address">
               {d.host}:{d.port}
-            </dd>
-            <dt>Points</dt>
-            <dd>{d.pointCount} (deleted with the device)</dd>
-          </dl>
+            </InfoRow>
+            <InfoRow label="Points">{d.pointCount} (deleted with the device)</InfoRow>
+          </InfoTable>
         ) : null}
       </ConfirmDialog>
     </>

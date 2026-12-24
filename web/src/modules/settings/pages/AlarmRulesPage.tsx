@@ -5,6 +5,7 @@ import type { CSSProperties, FormEvent } from "react";
 import { Link } from "react-router";
 import { toast } from "sonner";
 
+import { LocationPicker } from "@/app/layout/LocationPicker";
 import { useLocationScope } from "@/app/layout/locations";
 import {
   ALARMS_KEY, CONDITIONS, RULES_KEY, SEVERITIES, SEVERITY_LEVEL, createAlarmRule, createDefaultRules, deleteAlarmRule, getAlarmRules, ruleText, updateAlarmRule,
@@ -17,6 +18,7 @@ import { Box } from "@/shared/ui/Box";
 import { Button, ToolButton } from "@/shared/ui/Button";
 import { ConfirmDialog } from "@/shared/ui/ConfirmDialog";
 import { Checkbox, Field, Select, TextInput } from "@/shared/ui/Field";
+import { InfoRow, InfoTable } from "@/shared/ui/InfoTable";
 import { Modal } from "@/shared/ui/Modal";
 import { StatusBadge } from "@/shared/ui/Status";
 
@@ -197,7 +199,7 @@ function RuleDialog({ rule, onClose }: { rule: AlarmRule | null; onClose: () => 
 /** Settings › Alarm rules: one row per rule; the evaluator raises after the delay and clears when the condition is false. */
 export function AlarmRulesPage() {
   const queryClient = useQueryClient();
-  const { locationId } = useLocationScope();
+  const { locationId, setLocationId } = useLocationScope();
   const rules = useQuery({ queryKey: [...RULES_KEY, locationId], queryFn: ({ signal }) => getAlarmRules(locationId, signal), meta: { silent: true } });
   const [search, setSearch] = useState("");
   const [severity, setSeverity] = useState("");
@@ -257,7 +259,11 @@ export function AlarmRulesPage() {
         }
       >
         <div className="flex flex-wrap items-center gap-2 border-b border-[var(--color-line-soft)] px-[10px] py-2">
-          <label className="control-label" htmlFor="rules-severity">
+          <label className="control-label" htmlFor="rules-location">
+            Location
+          </label>
+          <LocationPicker id="rules-location" className="w-[210px]" pick="filter" value={locationId} onChange={setLocationId} />
+          <label className="control-label ml-1" htmlFor="rules-severity">
             Severity
           </label>
           <Select id="rules-severity" className="auto" value={severity} onChange={(e) => setSeverity(e.target.value)}>
@@ -325,16 +331,12 @@ export function AlarmRulesPage() {
 
       {editing ? <RuleDialog key={editing === "new" ? "new" : editing.id} rule={editing === "new" ? null : editing} onClose={() => setEditing(null)} /> : null}
       <ConfirmDialog open={removing !== null} title="Delete alarm rule" busy={remove.isPending} onClose={() => setRemoving(null)} onConfirm={() => removing && remove.mutate(removing.id)}>
-        <dl className="props">
-          <dt>Item</dt>
-          <dd>{removing?.itemName}</dd>
-          <dt>Point</dt>
-          <dd>{removing?.pointName}</dd>
-          <dt>Rule</dt>
-          <dd>{removing ? ruleText(removing) : ""}</dd>
-          <dt>Active alarm</dt>
-          <dd>{removing?.active ? "Cleared on delete" : "—"}</dd>
-        </dl>
+        <InfoTable>
+          <InfoRow label="Item">{removing?.itemName}</InfoRow>
+          <InfoRow label="Point">{removing?.pointName}</InfoRow>
+          <InfoRow label="Rule">{removing ? ruleText(removing) : ""}</InfoRow>
+          <InfoRow label="Active alarm">{removing?.active ? "Cleared on delete" : "—"}</InfoRow>
+        </InfoTable>
       </ConfirmDialog>
     </SettingsFrame>
   );

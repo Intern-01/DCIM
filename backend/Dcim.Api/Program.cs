@@ -80,6 +80,8 @@ services.AddScoped<Dcim.Api.Modules.Admin.AdminService>();
 services.AddScoped<Dcim.Api.Modules.Admin.SettingsService>();
 services.AddScoped<Dcim.Api.Modules.Locations.LocationService>();
 services.AddScoped<Dcim.Api.Modules.Models.ModelService>();
+services.AddSingleton<Dcim.Api.Modules.Models.ModelCatalogue>();
+services.AddScoped<Dcim.Api.Modules.Models.CatalogueService>();
 services.AddScoped<Dcim.Api.Modules.Racks.RackRules>();
 services.AddScoped<Dcim.Api.Modules.Racks.RackService>();
 services.AddScoped<Dcim.Api.Modules.Power.PowerService>();
@@ -97,6 +99,7 @@ services.AddScoped<Dcim.Api.Modules.Assets.ImportExportService>();
 services.AddScoped<Dcim.Api.Modules.FloorPlans.FloorPlanRules>();
 services.AddScoped<Dcim.Api.Modules.FloorPlans.FloorPlanService>();
 services.AddScoped<Dcim.Api.Modules.FloorPlans.SceneService>();
+services.AddScoped<Dcim.Api.Modules.FloorPlans.FloorAreaService>();
 
 // ---- Collection + telemetry (phase 4) ----
 services.Configure<Dcim.Api.Modules.Collection.CollectionOptions>(config.GetSection("Collection"));

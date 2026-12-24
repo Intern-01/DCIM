@@ -38,6 +38,24 @@
         ],
         "createdAt": "2026-12-23T08:16:11.347Z",
         "reason": "Agent: same file as web/src/index.css, seen from the web folder. .view3d-slate is the backdrop of the 3D canvases only; the developer's reference picture has this grid"
+      },
+      {
+        "rule": "side-tab",
+        "value": "*",
+        "files": [
+          "web/src/index.css"
+        ],
+        "createdAt": "2026-12-24T02:27:38.179Z",
+        "reason": "Developer's own toast picture (24-Dec-2026) has the coloured strip at the left; used on the corner messages only"
+      },
+      {
+        "rule": "side-tab",
+        "value": "*",
+        "files": [
+          "src/index.css"
+        ],
+        "createdAt": "2026-12-24T02:27:38.347Z",
+        "reason": "Developer's own toast picture (24-Dec-2026) has the coloured strip at the left; used on the corner messages only"
       }
     ]
   }

@@ -24,10 +24,12 @@ export interface HeatZone {
   rows: number;
 }
 
-/** Areas of a scene as heat zones. */
+/** Areas of a scene as heat zones, small ones first: an area inside another one is a zone of its own. */
 export function heatZones(scene: Pick<Scene, "areas" | "grid">): HeatZone[] {
   const t = scene.grid.tileSizeM;
-  return (scene.areas ?? []).map((a) => ({ col: a.leftM / t, row: a.topM / t, cols: a.lengthM / t, rows: a.widthM / t }));
+  return [...(scene.areas ?? [])]
+    .sort((a, b) => a.lengthM * a.widthM - b.lengthM * b.widthM)
+    .map((a) => ({ col: a.leftM / t, row: a.topM / t, cols: a.lengthM / t, rows: a.widthM / t }));
 }
 
 /** Index of the zone a spot lies in; −1 outside every zone. */

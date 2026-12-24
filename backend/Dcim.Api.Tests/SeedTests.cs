@@ -146,7 +146,8 @@ public class SeedTests(DcimApiFactory factory)
         Assert.All(links, l => Assert.True(l.SourcePortId is not null && l.LoadPortId is not null));
         var racksWithPower = await db.Items.Where(i => i.LocationId == hall && i.ItemClass == "rack_pdu").GroupBy(i => i.CabinetId).CountAsync(g => g.Count() == 2, TestApi.Ct);
         Assert.Equal(198, racksWithPower);                           // C01 and C02 of the seed stay planned
-        Assert.Equal(5, await db.FloorAreas.CountAsync(TestApi.Ct));
+        var areas = (await db.FloorAreas.AsNoTracking().OrderBy(a => a.Id).ToListAsync(TestApi.Ct)).ConvertAll(FloorAreaService.ToDto);
+        Assert.Equal(["Data hall 1", "Corridor 0", "UPS room 1", "Battery room 1", "Generator yard 1"], areas.Select(a => $"{a.Name} {a.Doors.Count}"));
         // 200 floor vents, none of them under equipment
         var vents = FloorPlanGeometry.Tiles(await db.FloorPlans.Where(p => p.RoomId == hall).Select(p => p.VentTiles).SingleAsync(TestApi.Ct));
         Assert.Equal(200, vents.Distinct().Count());

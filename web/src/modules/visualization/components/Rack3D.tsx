@@ -79,7 +79,7 @@ const Device = memo(function Device({ item, depth, active, onActive, onPick }: D
     >
       <mesh position={[0, 0, railFace - deep / 2]}>
         <boxGeometry args={[CHASSIS_WIDTH, height - 0.002, deep]} />
-        <meshStandardMaterial key={planned ? "clear" : "solid"} color="#8d949b" roughness={0.42} metalness={0.85} transparent={planned} opacity={opacity} />
+        <meshStandardMaterial key={planned ? "clear" : "solid"} color="#3c4147" roughness={0.95} metalness={0.2} transparent={planned} opacity={opacity} />
       </mesh>
       <mesh position={[0, 0, railFace + BEZEL / 2]}>
         <boxGeometry args={[PANEL_WIDTH_M, height, BEZEL]} />
@@ -88,7 +88,7 @@ const Device = memo(function Device({ item, depth, active, onActive, onPick }: D
       </mesh>
       <mesh position={[0, 0, railFace + BEZEL + 0.0006]}>
         <planeGeometry args={[PANEL_WIDTH_M, height]} />
-        <meshStandardMaterial key={planned ? "clear" : "solid"} map={front} emissiveMap={front} emissive="#ffffff" emissiveIntensity={active ? 0.7 : 0.22} roughness={0.5} metalness={0.25} transparent={planned} opacity={opacity} />
+        <meshStandardMaterial key={planned ? "clear" : "solid"} color="#9a9a9a" map={front} emissiveMap={front} emissive="#ffffff" emissiveIntensity={active ? 0.7 : 0.22} roughness={0.92} metalness={0} transparent={planned} opacity={opacity} />
       </mesh>
       <mesh position={[0, 0, railFace - deep - 0.0006]} rotation={[0, Math.PI, 0]}>
         <planeGeometry args={[CHASSIS_WIDTH, height - 0.002]} />
@@ -112,7 +112,7 @@ interface StripProps {
 
 /** Vertical power strip (0U) at a rear corner, outlets facing the back of the rack. */
 const PowerStrip = memo(function PowerStrip({ item, side, x, y, z, length, active, onActive, onPick }: StripProps) {
-  const face = useDisposable(useMemo(() => powerStripTexture(length, 0.052, item.id), [length, item.id]));
+  const face = useDisposable(useMemo(() => powerStripTexture(length, 0.052), [length]));
   return (
     <group
       position={[side * x, y, z]}
@@ -196,7 +196,7 @@ function RackModel({ ref, data, width, depth, azimuthDeg, activeId, onActive, on
       )}
       <mesh position={[0, FOOT + (BASE - FOOT) / 2, 0]}>
         <boxGeometry args={[width, BASE - FOOT, depth]} />
-        <meshStandardMaterial color={PAINT} roughness={0.62} metalness={0.15} />
+        <meshStandardMaterial color={PAINT} roughness={1} metalness={0} envMapIntensity={0.4} />
       </mesh>
       <mesh position={[0, height - BASE / 2, 0]}>
         <boxGeometry args={[width, BASE, depth]} />

@@ -23,13 +23,36 @@ public sealed class RackService(DcimDbContext db, TimeProvider clock, Dcim.Api.M
         var summary = Summarize(cabinet, details, contents, reservations, live);
         var index = await LocationIndex.LoadAsync(db, ct);
         var size = await db.Models.AsNoTracking().Where(m => m.Id == cabinet.ModelId).Select(m => new { m.WidthMm, m.DepthMm }).FirstOrDefaultAsync(ct);
+        return Elevation(cabinet, index.Path(cabinet.LocationId), rowName, contents, reservations, summary) with
+            { WidthMm = cabinet.WidthMm ?? size?.WidthMm, DepthMm = cabinet.DepthMm ?? size?.DepthMm };
+    }
 
-        return new ElevationDto(cabinet.Id, cabinet.Name, index.Path(cabinet.LocationId), rowName, summary.TotalU,
+    /// <summary>The racks beside this one, itself included, in a fixed number of queries.</summary>
+    public async Task<RackRowDto> RowAsync(long cabinetId, CancellationToken ct)
+    {
+        var (cabinet, details, rowName) = await LoadCabinetAsync(cabinetId, ct);
+        var rowId = details?.RowId;
+        var cabinets = await (rowId is null
+            ? db.Items.AsNoTracking().Where(i => i.ItemClass == ItemClasses.Cabinet && i.LocationId == cabinet.LocationId && !db.CabinetDetails.Any(d => d.ItemId == i.Id && d.RowId != null))
+            : db.Items.AsNoTracking().Where(i => i.ItemClass == ItemClasses.Cabinet && db.CabinetDetails.Any(d => d.ItemId == i.Id && d.RowId == rowId))).ToListAsync(ct);
+        var ids = cabinets.Select(c => c.Id).ToList();
+        var path = (await LocationIndex.LoadAsync(db, ct)).Path(cabinet.LocationId);
+        var all = await LoadManyAsync(ids, ct);
+        var live = await derived.RacksAsync(ids, ct);
+        return new RackRowDto(rowName, path, [.. cabinets.OrderBy(c => c.Name).Select(c =>
+        {
+            var contents = all.Contents[c.Id].ToList();
+            var reservations = all.Reservations[c.Id].ToList();
+            return Elevation(c, path, rowName, contents, reservations, Summarize(c, all.Details.GetValueOrDefault(c.Id), contents, reservations, live.GetValueOrDefault(c.Id)));
+        })]);
+    }
+
+    private static ElevationDto Elevation(Item cabinet, string path, string? rowName, List<ElevationItemDto> contents, List<ReservationDto> reservations, RackSummaryDto summary) =>
+        new(cabinet.Id, cabinet.Name, path, rowName, summary.TotalU,
             contents.Where(c => c.UPosition is not null && c.Mounting != "zero_u").OrderByDescending(c => c.UPosition).ToList(),
             contents.Where(c => c.Mounting == "zero_u").OrderBy(c => c.ZeroUSide).ThenBy(c => c.Name).ToList(),
             contents.Where(c => c.UPosition is null && c.Mounting != "zero_u").OrderBy(c => c.Name).ToList(),
-            reservations, summary) { WidthMm = cabinet.WidthMm ?? size?.WidthMm, DepthMm = cabinet.DepthMm ?? size?.DepthMm };
-    }
+            reservations, summary) { Status = cabinet.Status };
 
     public async Task<RackSummaryDto> SummaryAsync(long cabinetId, CancellationToken ct)
     {
@@ -43,15 +66,23 @@ public sealed class RackService(DcimDbContext db, TimeProvider clock, Dcim.Api.M
         IReadOnlyDictionary<long, Dcim.Api.Modules.Telemetry.RackLive> live, CancellationToken ct)
     {
         if (cabinetIds.Count == 0) return [];
-        var now = clock.GetUtcNow().UtcDateTime;
         var cabinets = await db.Items.AsNoTracking().Where(i => cabinetIds.Contains(i.Id)).ToListAsync(ct);
+        var all = await LoadManyAsync(cabinetIds, ct);
+        return cabinets.ToDictionary(c => c.Id, c => Summarize(c, all.Details.GetValueOrDefault(c.Id), all.Contents[c.Id].ToList(), all.Reservations[c.Id].ToList(),
+            live.GetValueOrDefault(c.Id)));
+    }
+
+    private sealed record Many(Dictionary<long, CabinetDetail> Details, ILookup<long, ElevationItemDto> Contents, ILookup<long, ReservationDto> Reservations);
+
+    private async Task<Many> LoadManyAsync(IReadOnlyCollection<long> cabinetIds, CancellationToken ct)
+    {
+        var now = clock.GetUtcNow().UtcDateTime;
         var details = await db.CabinetDetails.AsNoTracking().Where(c => cabinetIds.Contains(c.ItemId)).ToDictionaryAsync(c => c.ItemId, ct);
         var contents = (await ContentsQuery(i => i.CabinetId != null && cabinetIds.Contains(i.CabinetId.Value)).ToListAsync(ct)).ToLookup(c => c.CabinetId, c => c.Item);
         var reservations = (await db.Reservations.AsNoTracking().Where(r => cabinetIds.Contains(r.CabinetId))
                 .Select(r => new { r.CabinetId, Dto = new ReservationDto(r.Id, r.UFrom, r.UTo, r.Face, r.ReservedFor, r.RequestedBy, r.ExpiresAt, r.ExpiresAt != null && r.ExpiresAt <= now) })
                 .ToListAsync(ct)).ToLookup(r => r.CabinetId, r => r.Dto);
-        return cabinets.ToDictionary(c => c.Id, c => Summarize(c, details.GetValueOrDefault(c.Id), contents[c.Id].ToList(), reservations[c.Id].ToList(),
-            live.GetValueOrDefault(c.Id)));
+        return new Many(details, contents, reservations);
     }
 
     public async Task<List<ReservationDto>> ReservationsAsync(long cabinetId, CancellationToken ct)
@@ -75,7 +106,7 @@ public sealed class RackService(DcimDbContext db, TimeProvider clock, Dcim.Api.M
         foreach (var c in (await ContentsAsync(cabinetId, ct)).Where(c => c.UPosition is not null && c.Mounting == "rackable"))
         {
             var top = c.UPosition!.Value + c.RuHeight - 1;
-            if (c.UPosition <= dto.UTo && top >= dto.UFrom && RackRules.Faces(c.Face, c.Rails).Overlaps(face))
+            if (c.UPosition <= dto.UTo && top >= dto.UFrom && RackRules.Faces(c.Face, c.Rails, c.FullDepth).Overlaps(face))
                 throw ApiException.Conflict($"U{dto.UFrom}–U{dto.UTo} overlaps {c.Name} (U{c.UPosition}–U{top}).");
         }
         var now = clock.GetUtcNow().UtcDateTime;
@@ -124,7 +155,7 @@ public sealed class RackService(DcimDbContext db, TimeProvider clock, Dcim.Api.M
          select new Content(i.CabinetId!.Value, new ElevationItemDto(i.Id, i.Name, i.ItemClass, i.Status, k.Name, m.Name, m.Mounting ?? "rackable", i.UPosition,
              m.RuHeight == null || m.RuHeight < 1 ? 1 : m.RuHeight.Value, i.Face, i.Rails, i.ZeroUSide,
              i.BudgetedW ?? m.TypicalW ?? m.NameplateW, m.WeightKg,
-             i.ModelId, m.FrontImagePath != null, m.RearImagePath != null, i.DepthMm ?? m.DepthMm));
+             i.ModelId, m.FrontImagePath != null, m.RearImagePath != null, i.DepthMm ?? m.DepthMm, m != null && m.FullDepth));
 
     private static RackSummaryDto Summarize(Item cabinet, CabinetDetail? details, List<ElevationItemDto> contents, List<ReservationDto> reservations,
         Dcim.Api.Modules.Telemetry.RackLive? live)
@@ -171,5 +202,6 @@ public sealed class ReservationWriteValidator : AbstractValidator<ReservationWri
         RuleFor(x => x.UFrom).GreaterThanOrEqualTo(1);
         RuleFor(x => x.UTo).GreaterThanOrEqualTo(x => x.UFrom).WithMessage("The last U must not be below the first U.");
         RuleFor(x => x.Face).Must(f => f is "front" or "back").WithMessage("Face must be front or back.");
+        RuleFor(x => x.ExpiresAt).Must(d => d is null || d.Value.ToUniversalTime() > DateTime.UtcNow).WithMessage("The last day must not be in the past.");
     }
 }

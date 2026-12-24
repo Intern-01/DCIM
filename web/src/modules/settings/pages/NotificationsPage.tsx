@@ -1,10 +1,10 @@
 import { mdiDeleteOutline, mdiPencil, mdiPlus, mdiSend } from "@mdi/js";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useMemo, useState } from "react";
+import { useState } from "react";
 import type { CSSProperties, FormEvent, ReactNode } from "react";
 import { toast } from "sonner";
 
-import { flattenLocations, useLocationTree } from "@/app/layout/locations";
+import { LocationPicker } from "@/app/layout/LocationPicker";
 import { RECIPIENTS_KEY, SEVERITIES, SEVERITY_LEVEL, createRecipient, deleteRecipient, getRecipients, testNotification, updateRecipient } from "@/modules/events/api";
 import type { ChannelResult, Recipient, RecipientWrite } from "@/modules/events/api";
 import { ApiError, errorMessage } from "@/shared/api/apiFetch";
@@ -12,6 +12,7 @@ import { Box } from "@/shared/ui/Box";
 import { Button, ToolButton } from "@/shared/ui/Button";
 import { ConfirmDialog } from "@/shared/ui/ConfirmDialog";
 import { Checkbox, Field, Select, TextInput } from "@/shared/ui/Field";
+import { InfoRow, InfoTable } from "@/shared/ui/InfoTable";
 import { Modal } from "@/shared/ui/Modal";
 import { StatusBadge } from "@/shared/ui/Status";
 
@@ -103,8 +104,6 @@ const severityText = (s: string) => (s === "critical" ? "Critical only" : "Warni
 
 function RecipientDialog({ recipient, onClose }: { recipient: Recipient | null; onClose: () => void }) {
   const queryClient = useQueryClient();
-  const tree = useLocationTree();
-  const locations = useMemo(() => flattenLocations(tree.data ?? []), [tree.data]);
   const [form, setForm] = useState<RecipientWrite>({
     name: recipient?.name ?? "", email: recipient?.email ?? "", mobile: recipient?.mobile ?? "", locationId: recipient?.locationId ?? null,
     minSeverity: recipient?.minSeverity ?? "warning", emailEnabled: recipient?.emailEnabled ?? true, smsEnabled: recipient?.smsEnabled ?? false,
@@ -179,17 +178,7 @@ function RecipientDialog({ recipient, onClose }: { recipient: Recipient | null; 
           )}
         </Field>
         <Field label="Location" error={err("locationId")}>
-          {(id) => (
-            <Select id={id} value={form.locationId ?? ""} onChange={(e) => set("locationId", Number(e.target.value) || null)}>
-              <option value="">All locations</option>
-              {locations.map((l) => (
-                <option key={l.id} value={l.id}>
-                  {"\u00a0\u00a0".repeat(l.depth)}
-                  {l.name}
-                </option>
-              ))}
-            </Select>
-          )}
+          {(id) => <LocationPicker id={id} pick="filter" value={form.locationId ?? null} invalid={Boolean(err("locationId"))} onChange={(next) => set("locationId", next)} />}
         </Field>
         <Field label="Alarms" error={err("minSeverity")}>
           {(id) => (
@@ -277,14 +266,11 @@ function RecipientsBox() {
       </table>
       {editing ? <RecipientDialog key={editing === "new" ? "new" : editing.id} recipient={editing === "new" ? null : editing} onClose={() => setEditing(null)} /> : null}
       <ConfirmDialog open={removing !== null} title="Delete recipient" busy={remove.isPending} onClose={() => setRemoving(null)} onConfirm={() => removing && remove.mutate(removing.id)}>
-        <dl className="props">
-          <dt>Name</dt>
-          <dd>{removing?.name}</dd>
-          <dt>Email</dt>
-          <dd>{removing?.email ?? "—"}</dd>
-          <dt>Mobile</dt>
-          <dd>{removing?.mobile ?? "—"}</dd>
-        </dl>
+        <InfoTable>
+          <InfoRow label="Name">{removing?.name}</InfoRow>
+          <InfoRow label="Email">{removing?.email ?? "—"}</InfoRow>
+          <InfoRow label="Mobile">{removing?.mobile ?? "—"}</InfoRow>
+        </InfoTable>
       </ConfirmDialog>
     </Box>
   );

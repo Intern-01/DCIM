@@ -23,6 +23,6 @@
     <PackageReference Include="Npgsql" Version="11.0.0" />
   </ItemGroup>
   <ItemGroup>
-    <None Update="Database\*.sql" CopyToOutputDirectory="PreserveNewest" />
+    <None Update="Database\*.sql;Database\*.tsv" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

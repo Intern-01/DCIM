@@ -1,7 +1,10 @@
 import { useQuery } from "@tanstack/react-query";
 import { useMemo, useRef, useState } from "react";
-import { Link } from "react-router";
+import { Link, useNavigate } from "react-router";
 
+import { elevationKey, getRackElevation } from "@/modules/assets/api";
+import { PicturesButton } from "@/modules/assets/components/devicePictures";
+import { RackDrawing } from "@/modules/assets/components/RackDrawing";
 import { errorMessage } from "@/shared/api/apiFetch";
 import { formatNumber } from "@/shared/format";
 import { classColor, classLabel } from "@/shared/itemClasses";
@@ -9,12 +12,10 @@ import { levelFor } from "@/shared/thresholds";
 import { ButtonGroup } from "@/shared/ui/Button";
 import { Modal } from "@/shared/ui/Modal";
 
-import { getElevation } from "../api";
 import type { ElevationItem, SceneObject } from "../api";
 import type { ModeThresholds } from "../colours";
 import type { RigApi } from "../three/OrbitRig";
 
-import { ElevationDrawing } from "./ElevationDrawing";
 import { Kpi } from "./Kpi";
 import { Rack3D } from "./Rack3D";
 
@@ -31,12 +32,13 @@ interface RackPopupProps {
 
 /** Rack pop-up: the rack's values and item list on the left, the rack in 3D in the middle, its flat elevation at the side. */
 export default function RackPopup({ rack, thresholds, onClose }: RackPopupProps) {
+  const navigate = useNavigate();
   const rig = useRef<RigApi>(null);
   const [activeId, setActiveId] = useState<number | null>(null);
   const [face, setFace] = useState<"front" | "back">("front");
   const { data, isLoading, error } = useQuery({
-    queryKey: ["elevation", rack.id],
-    queryFn: ({ signal }) => getElevation(rack.id, signal),
+    queryKey: elevationKey(rack.id),
+    queryFn: ({ signal }) => getRackElevation(rack.id, signal),
     refetchInterval: 30_000,
     meta: { silent: true },
   });
@@ -62,7 +64,6 @@ export default function RackPopup({ rack, thresholds, onClose }: RackPopupProps)
     setFace(to);
     rig.current?.goTo(to === "front" ? 0 : 180, 84);
   };
-  const uPx = data ? Math.max(7, Math.min(12, Math.floor(500 / data.totalU))) : 9;
   const place = [r?.rowName ? `Row ${r.rowName}` : null, rack.tiles].filter(Boolean).join(" · ");
 
   return (
@@ -72,49 +73,31 @@ export default function RackPopup({ rack, thresholds, onClose }: RackPopupProps)
       title={`${classLabel(rack.itemClass)} ${rack.name}`}
       subtitle={place || undefined}
       width={1340}
+      sideWidth={306}
       side={
-        <>
-          <div className="flex items-center justify-between">
+        <div className="flex h-[610px] flex-col">
+          <div className="mb-3 flex items-center justify-between">
             <h3 className="section-title">Elevation</h3>
-            <ButtonGroup
-              size="sm"
-              label="Face"
-              value={face}
-              onChange={turnTo}
-              options={[
-                { value: "front", label: "Front" },
-                { value: "back", label: "Back" },
-              ]}
-            />
+            <div className="flex gap-2">
+              <ButtonGroup
+                size="sm"
+                label="Face"
+                value={face}
+                onChange={turnTo}
+                options={[
+                  { value: "front", label: "Front" },
+                  { value: "back", label: "Back" },
+                ]}
+              />
+              <PicturesButton />
+            </div>
           </div>
-          <div className="mt-3">
-            {data ? (
-              <ElevationDrawing data={data} face={face} uPx={uPx} activeId={activeId} onActive={setActiveId} />
-            ) : (
-              <div className="text-muted py-4 text-center">{isLoading ? "Loading…" : error ? errorMessage(error) : ""}</div>
-            )}
-          </div>
-          {data && data.zeroU.length > 0 ? (
-            <table className="table mt-3">
-              <thead>
-                <tr>
-                  <th>Zero-U</th>
-                  <th>Side</th>
-                </tr>
-              </thead>
-              <tbody>
-                {data.zeroU.map((i) => (
-                  <tr key={i.id} className={i.id === activeId ? "selected" : undefined} onMouseEnter={() => setActiveId(i.id)} onMouseLeave={() => setActiveId(null)}>
-                    <td>
-                      <Link to={`/assets/${i.id}`}>{i.name}</Link>
-                    </td>
-                    <td>{i.zeroUSide ?? "—"}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          ) : null}
-        </>
+          {data ? (
+            <RackDrawing data={data} face={face} activeId={activeId} onActive={setActiveId} onOpen={(id) => void navigate(`/assets/${id}`)} still />
+          ) : (
+            <div className="text-muted py-4 text-center">{isLoading ? "Loading…" : error ? errorMessage(error) : ""}</div>
+          )}
+        </div>
       }
     >
       <div className="grid h-[610px] grid-cols-[400px_minmax(0,1fr)] gap-[15px]">

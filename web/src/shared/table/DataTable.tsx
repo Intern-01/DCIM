@@ -1,13 +1,11 @@
 import { columnVisibilityFeature, rowSortingFeature, tableFeatures, useTable } from "@tanstack/react-table";
 import type { ColumnDef, ColumnVisibilityState, RowData, SortingState } from "@tanstack/react-table";
-import { mdiArrowDown, mdiArrowUp, mdiArrowUpDown } from "@mdi/js";
 import clsx from "clsx";
 import { useEffect, useMemo, useState } from "react";
 import type { ReactNode } from "react";
 
-import { Icon } from "@/shared/ui/Icon";
-
 import { ColumnChooser } from "./ColumnChooser";
+import { SortIcon } from "./SortIcon";
 
 export interface DataColumn<T extends RowData> {
   /** Also the sort key sent to the API. */
@@ -184,7 +182,7 @@ export function DataTable<T extends RowData>({
                     {canSort ? (
                       <button type="button" className="inline-flex items-center font-bold" onClick={h.column.getToggleSortingHandler()}>
                         {col?.header}
-                        <Icon path={sorted === "desc" ? mdiArrowDown : sorted === "asc" ? mdiArrowUp : mdiArrowUpDown} size={14} className={clsx("sort-icon", !sorted && "idle")} />
+                        <SortIcon sorted={sorted} />
                       </button>
                     ) : (
                       col?.header

@@ -30,6 +30,11 @@ export function flattenLocations(nodes: ReadonlyArray<LocationNode>, depth = 0, 
   });
 }
 
+/** Racks, and everything that is not a rack, in a location and the ones under it: what the assets list shows for it. */
+export function countsBelow(l: LocationNode): { racks: number; devices: number } {
+  return l.children.map(countsBelow).reduce((sum, c) => ({ racks: sum.racks + c.racks, devices: sum.devices + c.devices }), { racks: l.rackCount, devices: l.itemCount - l.rackCount });
+}
+
 export function useLocationTree() {
   return useQuery({
     queryKey: ["locations", "tree"],
@@ -48,7 +53,7 @@ interface LocationScope {
 const STORAGE_KEY = "dcim.location";
 const LocationScopeContext = createContext<LocationScope>({ locationId: null, setLocationId: () => undefined });
 
-/** The location chosen in the top bar; lists and dashboards filter by it. Saved in localStorage. */
+/** The location chosen in a page header or above the assets list; lists and dashboards filter by it. Saved in localStorage. */
 export function LocationScopeProvider({ children }: { children: ReactNode }) {
   const [locationId, setId] = useState<number | null>(() => {
     const saved = Number(localStorage.getItem(STORAGE_KEY));

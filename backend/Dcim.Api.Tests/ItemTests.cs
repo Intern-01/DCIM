@@ -32,6 +32,21 @@ public class ItemTests(DcimApiFactory factory)
     }
 
     [Fact]
+    public async Task Notes_are_kept_and_the_device_filter_leaves_out_racks()
+    {
+        var (_, room) = await api.RoomAsync();
+        var make = await api.MakeAsync();
+        await api.CabinetAsync(room, await api.CabinetModelAsync(make));
+        var server = await api.ServerModelAsync(make);
+        var item = await api.Post("/api/items", new { name = "NOTED-1", itemClass = "server", modelId = server, locationId = room, notes = " Spare fan in the drawer.\nCall the vendor first. " });
+        Assert.Equal("Spare fan in the drawer.\nCall the vendor first.", (await api.Get($"/api/items/{TestApi.Id(item)}"))["notes"]!.GetValue<string>());
+
+        var devices = await api.Get($"/api/items/by-location?class=device&locationId={room}");
+        Assert.Equal("NOTED-1", devices["items"]!.AsArray().Single()!["name"]!.GetValue<string>());
+        Assert.Contains("Spare fan in the drawer.", await api.Http.GetStringAsync($"/api/items/export?format=csv&class=device&locationId={room}", TestApi.Ct));
+    }
+
+    [Fact]
     public async Task Creating_cabinets_and_power_equipment_creates_their_details_and_ports()
     {
         var (_, room) = await api.RoomAsync();
@@ -218,6 +233,46 @@ public class ItemTests(DcimApiFactory factory)
         var entries = history["items"]!.AsArray();
         Assert.Contains(entries, e => e!["action"]!.GetValue<string>() == "update" && e["field"]!.GetValue<string>() == "customer" && e["newValue"]!.GetValue<string>() == "Finance");
         Assert.Contains(entries, e => e!["action"]!.GetValue<string>() == "create" && e["field"]!.GetValue<string>() == "name");
+    }
+
+    [Fact]
+    public async Task An_asset_tag_belongs_to_one_asset()
+    {
+        var (_, room) = await api.RoomAsync();
+        var (_, otherRoom) = await api.RoomAsync();
+        var model = await api.CabinetModelAsync(await api.MakeAsync());
+        var tag = TestApi.U("Tag");
+        object Rack(string name, long location, string? assetTag) => new { name, itemClass = "cabinet", modelId = model, locationId = location, assetTag };
+
+        var first = TestApi.Id(await api.Post("/api/items", Rack("TAG-A", room, tag)));
+        var second = TestApi.Id(await api.Post("/api/items", Rack("TAG-B", otherRoom, null)));
+        TestApi.Id(await api.Post("/api/items", Rack("TAG-C", otherRoom, "  ")));                    // any number of assets without a tag
+
+        var p = await api.Problem(await api.PutRaw($"/api/items/{second}", Rack("TAG-B", otherRoom, $" {tag.ToUpperInvariant()} ")), HttpStatusCode.BadRequest);
+        Assert.Contains("already used by TAG-A", p["errors"]!["assetTag"]![0]!.GetValue<string>());
+        await api.Put($"/api/items/{first}", Rack("TAG-A", room, tag));                               // its own tag
+        await api.Put($"/api/items/{first}", Rack("TAG-A", room, null));
+        await api.Put($"/api/items/{second}", Rack("TAG-B", otherRoom, tag));                         // free again
+    }
+
+    [Fact]
+    public async Task The_list_by_location_carries_the_power_of_racks()
+    {
+        var (_, room) = await api.RoomAsync();
+        var make = await api.MakeAsync();
+        var cab = await api.CabinetAsync(room, await api.CabinetModelAsync(make), powerLimitKw: 5);
+        await api.CabinetAsync(room, await api.CabinetModelAsync(make), powerLimitKw: null, name: "NO-LIMIT");
+        var server = await api.ServerModelAsync(make, typicalW: 400);
+        await api.MountAsync(server, cab, 1);
+        await api.MountAsync(server, cab, 3);
+
+        var rows = (await api.Get($"/api/items/by-location?locationId={room}"))["items"]!.AsArray();
+        var rack = rows.Single(r => r!["id"]!.GetValue<long>() == cab)!;
+        Assert.Equal(0.8, rack["budgetedKw"]!.GetValue<double>());
+        Assert.Equal(5, rack["powerLimitKw"]!.GetValue<double>());
+        Assert.Null(rack["measuredKw"]);                                                              // no PDU measures it
+        Assert.Null(rows.Single(r => r!["name"]!.GetValue<string>() == "NO-LIMIT")!["powerLimitKw"]);
+        Assert.All(rows.Where(r => r!["itemClass"]!.GetValue<string>() == "server"), r => Assert.Null(r!["budgetedKw"]));
     }
 
     [Fact]

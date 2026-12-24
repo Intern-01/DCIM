@@ -5,6 +5,7 @@ import { useMemo, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router";
 
 import { Workspace } from "@/app/layout/AppLayout";
+import { LocationFilter } from "@/app/layout/LocationFilter";
 import { useLocationScope } from "@/app/layout/locations";
 import { useSystemThresholds } from "@/modules/visualization/useSystemThresholds";
 import { useCan } from "@/shared/api/session";
@@ -15,6 +16,7 @@ import { Box } from "@/shared/ui/Box";
 import { Button, ToolButton } from "@/shared/ui/Button";
 import { Icon } from "@/shared/ui/Icon";
 import { TextInput } from "@/shared/ui/Field";
+import { InfoRow, InfoTable } from "@/shared/ui/InfoTable";
 import { PageHeader } from "@/shared/ui/PageHeader";
 import { Led, StatusBadge } from "@/shared/ui/Status";
 
@@ -128,7 +130,9 @@ export function PowerPage() {
 
   return (
     <>
-      <PageHeader title="Power" breadcrumb={[{ label: "Power chain" }]} />
+      <PageHeader title="Power" breadcrumb={[{ label: "Power chain" }]}>
+        <LocationFilter />
+      </PageHeader>
       <Workspace>
         <div className="flex items-start gap-[15px]">
           <div className="flex min-w-0 flex-1 flex-col gap-[15px]">
@@ -297,7 +301,7 @@ export function PowerPage() {
                     <Link className="link" to={`/assets/${selected.itemId}`}>
                       {selected.name}
                     </Link>
-                    <span className="text-muted text-[13px] font-normal">{classLabel(selected.itemClass)}</span>
+                    <span className="text-muted text-[15px] font-normal">{classLabel(selected.itemClass)}</span>
                   </span>
                 }
               >
@@ -324,16 +328,12 @@ export function PowerPage() {
               </Box>
             ) : (
               <Box title="Chain">
-                <dl className="props">
-                  <dt>Sources</dt>
-                  <dd>{tree.data ? roots.length : "—"}</dd>
-                  <dt>Links</dt>
-                  <dd>{tree.data?.links ?? "—"}</dd>
-                  <dt>Loads</dt>
-                  <dd>{tree.data ? roots.reduce((s, r) => s + r.loads, 0) : "—"}</dd>
-                  <dt>Warnings</dt>
-                  <dd>{warnings.data ? warningList.length : "—"}</dd>
-                </dl>
+                <InfoTable head={false}>
+                  <InfoRow label="Sources">{tree.data ? roots.length : "—"}</InfoRow>
+                  <InfoRow label="Links">{tree.data?.links ?? "—"}</InfoRow>
+                  <InfoRow label="Loads">{tree.data ? roots.reduce((s, r) => s + r.loads, 0) : "—"}</InfoRow>
+                  <InfoRow label="Warnings">{warnings.data ? warningList.length : "—"}</InfoRow>
+                </InfoTable>
               </Box>
             )}
           </div>

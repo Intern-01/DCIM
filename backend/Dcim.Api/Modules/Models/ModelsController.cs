@@ -9,7 +9,7 @@ namespace Dcim.Api.Modules.Models;
 [Route("api")]
 [Tags("Models")]
 [Authorize(Policy = Policies.Viewer)]
-public class ModelsController(ModelService service) : ControllerBase
+public class ModelsController(ModelService service, CatalogueService catalogue) : ControllerBase
 {
     [HttpGet("makes")]
     public Task<List<MakeDto>> Makes(CancellationToken ct) => service.MakesAsync(ct);
@@ -28,11 +28,31 @@ public class ModelsController(ModelService service) : ControllerBase
     [HttpGet("models/{id:long}")]
     public Task<ModelDto> Get(long id, CancellationToken ct) => service.GetAsync(id, ct);
 
+    /// <summary>With <c>copyFrom</c> the new model also gets the pictures, points and power ports of that one.</summary>
     [HttpPost("models")]
     [Authorize(Policy = Policies.Admin)]
-    public async Task<ActionResult<ModelDto>> Create(ModelWriteDto dto, CancellationToken ct)
+    public async Task<ActionResult<ModelDto>> Create(ModelWriteDto dto, [FromQuery] long? copyFrom, CancellationToken ct)
     {
-        var created = await service.CreateAsync(dto, ct);
+        var created = await service.CreateAsync(dto, copyFrom, ct);
+        return CreatedAtAction(nameof(Get), new { id = created.Id }, created);
+    }
+
+    /// <summary>Makes in the catalogue of ready-made models.</summary>
+    [HttpGet("models/catalogue/makes")]
+    [Authorize(Policy = Policies.Admin)]
+    public List<string> CatalogueMakes() => catalogue.Makes();
+
+    /// <summary>Ready-made models by make, name or part number: at most 100, closest first, with the total.</summary>
+    [HttpGet("models/catalogue")]
+    [Authorize(Policy = Policies.Admin)]
+    public Task<CatalogueResultDto> Catalogue([FromQuery] string? make, [FromQuery] string? search, CancellationToken ct) => catalogue.SearchAsync(make, search, ct);
+
+    /// <summary>Adds a model of the catalogue to the library, and its make when that is new.</summary>
+    [HttpPost("models/catalogue/import")]
+    [Authorize(Policy = Policies.Admin)]
+    public async Task<ActionResult<ModelDto>> ImportFromCatalogue(CatalogueImportDto dto, CancellationToken ct)
+    {
+        var created = await catalogue.ImportAsync(dto, ct);
         return CreatedAtAction(nameof(Get), new { id = created.Id }, created);
     }
 

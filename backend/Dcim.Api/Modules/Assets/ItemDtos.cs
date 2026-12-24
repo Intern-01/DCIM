@@ -34,6 +34,7 @@ public record ItemWriteDto
     public DateOnly? InstallDate { get; init; }
     public DateOnly? WarrantyExpiry { get; init; }
     public string? Vendor { get; init; }
+    public string? Notes { get; init; }
     /// <summary>Own size; empty parts follow the model.</summary>
     public SizeDto? Size { get; init; }
     public Dictionary<string, JsonElement>? CustomFields { get; init; }
@@ -97,6 +98,7 @@ public record ItemDto
     public DateOnly? InstallDate { get; init; }
     public DateOnly? WarrantyExpiry { get; init; }
     public string? Vendor { get; init; }
+    public string? Notes { get; init; }
     public JsonElement CustomFields { get; init; }
     public CabinetDetailsDto? Cabinet { get; init; }
     public PowerDetailsDto? Power { get; init; }
@@ -126,6 +128,10 @@ public sealed class ItemListDto
     /// <summary>Cabinets, in the by-location list only: U that hold an item, and the height of the cabinet.</summary>
     public int? UsedU { get; set; }
     public int? TotalU { get; set; }
+    /// <summary>Cabinets, in the by-location list only: power measured by its rack PDUs, budgeted for its contents, and its limit.</summary>
+    public double? MeasuredKw { get; set; }
+    public double? BudgetedKw { get; set; }
+    public double? PowerLimitKw { get; set; }
     public int? UPosition { get; set; }
     public string? Face { get; set; }
     public string? SerialNo { get; set; }
@@ -143,7 +149,11 @@ public sealed class ItemListDto
 /// <summary>Everything the filter matches, for the grouped assets page. <c>Total</c> is larger than the number of items when the list was cut short.</summary>
 public record PlacedItemsDto(IReadOnlyList<ItemListDto> Items, int Total);
 
-public record ItemFilter(string? Search, string? ItemClass, string? Status, long? LocationId, long? CabinetId);
+/// <summary><c>ItemClass</c> is a class, or <see cref="Devices"/> for everything but racks.</summary>
+public record ItemFilter(string? Search, string? ItemClass, string? Status, long? LocationId, long? CabinetId)
+{
+    public const string Devices = "device";
+}
 
 public record RackPositionDto(long? CabinetId, int? UPosition, string? Face = "front", string? Rails = null, string? ZeroUSide = null);
 

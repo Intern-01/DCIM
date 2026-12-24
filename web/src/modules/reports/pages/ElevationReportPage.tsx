@@ -3,6 +3,7 @@ import { useQueries, useQuery } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
 import type { CSSProperties } from "react";
 
+import { LocationPicker } from "@/app/layout/LocationPicker";
 import { flattenLocations, useLocationScope, useLocationTree } from "@/app/layout/locations";
 import { elevationKey, getItems, getRackElevation } from "@/modules/assets/api";
 import type { RackElevation as Elevation } from "@/modules/assets/api";
@@ -12,7 +13,7 @@ import { formatDateTime, humanize } from "@/shared/format";
 import { classLabel } from "@/shared/itemClasses";
 import { Box } from "@/shared/ui/Box";
 import { Button, ButtonGroup } from "@/shared/ui/Button";
-import { Checkbox, Field, Select } from "@/shared/ui/Field";
+import { Checkbox, Field } from "@/shared/ui/Field";
 
 import { ReportsFrame } from "../ReportsFrame";
 
@@ -79,7 +80,7 @@ export function ElevationReportPage() {
   const tree = useLocationTree();
   const rooms = useMemo(() => flattenLocations(tree.data ?? []).filter((l) => l.level === "room"), [tree.data]);
   const [roomChoice, setRoomChoice] = useState<number | null>(null);
-  // the top-bar room, else the room with the most items (the white space)
+  // the location chosen elsewhere if it is a room, else the room with the most items (the white space)
   const busiest = rooms.reduce<(typeof rooms)[number] | null>((best, r) => (best === null || r.itemCount > best.itemCount ? r : best), null);
   const roomId = roomChoice ?? (rooms.some((r) => r.id === scope.locationId) ? scope.locationId : (busiest?.id ?? null));
   const [picked, setPicked] = useState<Set<number> | null>(null);
@@ -117,22 +118,18 @@ export function ElevationReportPage() {
       <div className="flex items-start gap-[15px]">
         <Box primary title="Racks" className="no-print w-[300px] shrink-0" flush>
           <div className="form-horizontal p-[10px]" style={LABELS}>
-            <Field label="Room">
+            <Field label="Location">
               {(id) => (
-                <Select
+                <LocationPicker
                   id={id}
-                  value={roomId ?? ""}
-                  onChange={(e) => {
-                    setRoomChoice(Number(e.target.value) || null);
+                  pick="room"
+                  value={roomId}
+                  disabled={rooms.length === 0}
+                  onChange={(next) => {
+                    setRoomChoice(next);
                     setPicked(null);
                   }}
-                >
-                  {rooms.map((r) => (
-                    <option key={r.id} value={r.id}>
-                      {r.name}
-                    </option>
-                  ))}
-                </Select>
+                />
               )}
             </Field>
             <label>Faces</label>

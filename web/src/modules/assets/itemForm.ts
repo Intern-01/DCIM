@@ -48,6 +48,7 @@ export interface ItemForm {
   purchaseDate: string;
   warrantyExpiry: string;
   vendor: string;
+  notes: string;
   customFields: CustomValues;
 }
 
@@ -106,8 +107,15 @@ export function formFrom(item: Item | null, d: NewItemDefaults = {}): ItemForm {
     purchaseDate: t(item?.purchaseDate),
     warrantyExpiry: t(item?.warrantyExpiry),
     vendor: t(item?.vendor),
+    notes: t(item?.notes),
     customFields: item?.customFields ?? {},
   };
+}
+
+/** The form for one more like it: the same class, model, place and status; everything that is its own starts empty. */
+export function nextForm(f: ItemForm): ItemForm {
+  const { itemClass, makeName, modelId, locationId, rowId, cabinetId, face, rails, zeroUSide, sensorPosition, status } = f;
+  return { ...formFrom(null), itemClass, makeName, modelId, locationId, rowId, cabinetId, face, rails, zeroUSide, sensorPosition, status };
 }
 
 /** The size the item has with the model chosen in the form: its own, part by part, else the model's. */
@@ -168,6 +176,7 @@ export function bodyFrom(f: ItemForm, mounting: string | null | undefined): Item
     installDate: textOrNull(f.installDate),
     warrantyExpiry: textOrNull(f.warrantyExpiry),
     vendor: textOrNull(f.vendor),
+    notes: textOrNull(f.notes),
     size: fit === "sensor" ? null : f.size,
     customFields: Object.fromEntries(
       Object.entries(f.customFields).filter(([, v]) => v !== null && v !== "" && !(Array.isArray(v) && v.length === 0) && v !== false),
@@ -187,6 +196,6 @@ export function bodyFrom(f: ItemForm, mounting: string | null | undefined): Item
 export const SHOWN_FIELDS = [
   "name", "alias", "itemClass", "modelId", "locationId", "cabinetId", "uPosition", "face", "rails", "zeroUSide", "sensorPosition",
   "serialNo", "assetTag", "function", "owner", "department", "customer", "hostname", "mgmtIp", "budgetedW", "status", "poNo",
-  "purchaseDate", "installDate", "warrantyExpiry", "vendor", "cabinet.rowId", "cabinet.maxWeightKg", "cabinet.powerLimitKw",
+  "purchaseDate", "installDate", "warrantyExpiry", "vendor", "notes", "cabinet.rowId", "cabinet.maxWeightKg", "cabinet.powerLimitKw",
   "power.ratingKva", "power.ratingKw", "power.inputVoltage", "power.outputVoltage", "power.phase", "power.fuelTankL", "power.ratingA",
 ];

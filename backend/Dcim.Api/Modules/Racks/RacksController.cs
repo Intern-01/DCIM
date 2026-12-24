@@ -15,6 +15,10 @@ public class RacksController(RackService service) : ControllerBase
     [HttpGet("racks/{id:long}/elevation")]
     public Task<ElevationDto> Elevation(long id, CancellationToken ct) => service.ElevationAsync(id, ct);
 
+    /// <summary>The elevations of all racks in the row of this rack; without a row, of the racks in its room that have none either.</summary>
+    [HttpGet("racks/{id:long}/row")]
+    public Task<RackRowDto> Row(long id, CancellationToken ct) => service.RowAsync(id, ct);
+
     /// <summary>U, power, weight, amps and BTU/h: capacity vs budgeted (measured values from phase 5).</summary>
     [HttpGet("racks/{id:long}/summary")]
     public Task<RackSummaryDto> Summary(long id, CancellationToken ct) => service.SummaryAsync(id, ct);

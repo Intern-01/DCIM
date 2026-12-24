@@ -122,8 +122,25 @@ public record SceneObjectDto
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public List<LiveValueDto>? Values { get; init; }
 }
 
+/// <summary>A door in a wall or a gate in a fence: <c>side</c> top, bottom, left or right; <c>atM</c> is its middle, along that side from the left or top; <c>opens</c> in or out.</summary>
+public record AreaDoorDto(string Side, double AtM, double WidthM, string Opens = "in");
+
 /// <summary>A part of the room with its own walls, in metres from the top-left corner of the plan.</summary>
-public record SceneAreaDto(long Id, string Name, double LeftM, double TopM, double LengthM, double WidthM, string Boundary, string? DoorSide, double? DoorAtM);
+public record SceneAreaDto(long Id, string Name, double LeftM, double TopM, double LengthM, double WidthM, string Boundary, int RotationDeg, List<AreaDoorDto> Doors);
+
+/// <summary>For POST and PUT of an area: all of it, with every door it has.</summary>
+public record AreaWriteDto
+{
+    public string Name { get; init; } = "";
+    public double LeftM { get; init; }
+    public double TopM { get; init; }
+    public double LengthM { get; init; }
+    public double WidthM { get; init; }
+    public string Boundary { get; init; } = "wall";   // wall | fence | none
+    /// <summary>How far the area was turned since it was drawn; the sizes and doors are as they stand now.</summary>
+    public int RotationDeg { get; init; }
+    public List<AreaDoorDto> Doors { get; init; } = [];
+}
 
 /// <summary>What is mounted in one rack, as the room view draws it on the rack's front.</summary>
 public record RackFrontDto(long CabinetId, List<RackFrontItemDto> Items);

@@ -1,21 +1,23 @@
-import { mdiDeleteOutline, mdiRotateRight } from "@mdi/js";
+import { mdiDeleteOutline } from "@mdi/js";
 import { useRef, useState } from "react";
 
 import { formatTime, formatValue } from "@/shared/format";
 import { classLabel } from "@/shared/itemClasses";
 import { Button } from "@/shared/ui/Button";
+import { InfoRow, InfoTable } from "@/shared/ui/InfoTable";
 import { NO_SIZE, parseSize, SizeInputs, sizeText } from "@/shared/ui/SizeInputs";
 import type { Size } from "@/shared/ui/SizeInputs";
 import { StatusBadge } from "@/shared/ui/Status";
 
 import type { SceneObject } from "../api";
+import { RotationPick } from "./RotationPick";
 
 interface ObjectPanelProps {
   object: SceneObject;
-  /** Edit mode: shows Rotate and Remove. */
+  /** Edit mode: shows the choice of rotation and Remove. */
   editing: boolean;
   busy?: boolean;
-  onRotate?: () => void;
+  onRotate?: (deg: number) => void;
   onRemove?: () => void;
   /** Saves a new own size; false when it was refused. */
   onResize?: (size: Size) => Promise<boolean>;
@@ -44,61 +46,37 @@ export function ObjectPanel({ object: o, editing, busy, onRotate, onRemove, onRe
   const own = o.size ?? NO_SIZE;
   return (
     <>
-      <dl className="props">
-        <dt>Class</dt>
-        <dd>{classLabel(o.itemClass)}</dd>
-        <dt>Status</dt>
-        <dd>
+      <InfoTable>
+        <InfoRow label="Class">{classLabel(o.itemClass)}</InfoRow>
+        <InfoRow label="Status">
           <StatusBadge status={o.status} />
-        </dd>
-        <dt>Model</dt>
-        <dd>{[o.makeName, o.modelName].filter(Boolean).join(" ") || "—"}</dd>
+        </InfoRow>
+        <InfoRow label="Model">{[o.makeName, o.modelName].filter(Boolean).join(" ") || "—"}</InfoRow>
         {o.sensor?.cabinetName ? (
-          <>
-            <dt>Rack</dt>
-            <dd>
-              {o.sensor.cabinetName} {o.sensor.sensorPosition?.replace("_", " ") ?? ""}
-            </dd>
-          </>
+          <InfoRow label="Rack">
+          {o.sensor.cabinetName} {o.sensor.sensorPosition?.replace("_", " ") ?? ""}
+          </InfoRow>
         ) : (
           <>
-            <dt>Tile</dt>
-            <dd>{o.tiles ?? "—"}</dd>
-            <dt>Rotation</dt>
-            <dd>{o.rotationDeg}°</dd>
+            <InfoRow label="Tile">{o.tiles ?? "—"}</InfoRow>
+            <InfoRow label="Rotation">{editing && placed && onRotate ? <RotationPick value={o.rotationDeg} onChange={onRotate} /> : `${o.rotationDeg}°`}</InfoRow>
           </>
         )}
         {editing && placed && !o.sensor && onResize ? (
-          <>
-            <dt className="pt-[4px]">
-              <label htmlFor="object-size">Size (mm)</label>
-            </dt>
-            <dd>
-              <SizeEditor key={`${o.id}:${own.widthMm}:${own.depthMm}:${own.heightMm}`} own={own} model={o.modelSize ?? NO_SIZE} onResize={onResize} />
-            </dd>
-          </>
+          <InfoRow label={<label htmlFor="object-size">Size (mm)</label>}>
+          <SizeEditor key={`${o.id}:${own.widthMm}:${own.depthMm}:${own.heightMm}`} own={own} model={o.modelSize ?? NO_SIZE} onResize={onResize} />
+          </InfoRow>
         ) : null}
-        {o.customer ? (
-          <>
-            <dt>Customer</dt>
-            <dd>{o.customer}</dd>
-          </>
-        ) : null}
+        {o.customer ? <InfoRow label="Customer">{o.customer}</InfoRow> : null}
         {o.commStatus !== "none" ? (
-          <>
-            <dt>Device</dt>
-            <dd>
-              <StatusBadge status={o.commStatus} />
-            </dd>
-          </>
+          <InfoRow label="Device">
+          <StatusBadge status={o.commStatus} />
+          </InfoRow>
         ) : null}
-      </dl>
+      </InfoTable>
 
       {editing && placed ? (
         <div className="mt-3 flex flex-wrap gap-2 border-t border-[var(--color-line-soft)] pt-3">
-          <Button icon={mdiRotateRight} disabled={busy} onClick={onRotate}>
-            Rotate
-          </Button>
           <Button icon={mdiDeleteOutline} disabled={busy} onClick={onRemove}>
             Remove from plan
           </Button>

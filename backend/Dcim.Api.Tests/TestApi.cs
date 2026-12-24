@@ -49,8 +49,8 @@ public sealed class TestApi(HttpClient http)
     public async Task<long> CabinetModelAsync(long make, int totalU = 42) =>
         Id(await Post("/api/models", new { makeId = make, name = U("Rack"), itemClass = "cabinet", mounting = "free_standing", totalU, weightKg = 120 }));
 
-    public async Task<long> ServerModelAsync(long make, int ru = 2, string cls = "server", double typicalW = 400, double weightKg = 20) =>
-        Id(await Post("/api/models", new { makeId = make, name = U("Srv"), itemClass = cls, mounting = "rackable", ruHeight = ru, typicalW, weightKg }));
+    public async Task<long> ServerModelAsync(long make, int ru = 2, string cls = "server", double typicalW = 400, double weightKg = 20, bool fullDepth = false) =>
+        Id(await Post("/api/models", new { makeId = make, name = U("Srv"), itemClass = cls, mounting = "rackable", ruHeight = ru, typicalW, weightKg, fullDepth }));
 
     public async Task<long> ModelAsync(long make, string cls, string mounting, int? ru = null) =>
         Id(await Post("/api/models", new { makeId = make, name = U(cls), itemClass = cls, mounting, ruHeight = ru }));

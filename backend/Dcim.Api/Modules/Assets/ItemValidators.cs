@@ -21,6 +21,7 @@ public sealed class ItemWriteValidator : AbstractValidator<ItemWriteDto>
         RuleFor(x => x.UPosition).GreaterThanOrEqualTo(1).When(x => x.UPosition is not null).WithMessage("U position starts at 1.");
         RuleFor(x => x.UPosition).Null().When(x => x.CabinetId is null).WithMessage("A U position needs a rack.");
         RuleFor(x => x.CabinetId).Null().When(x => x.ItemClass == ItemClasses.Cabinet).WithMessage("A rack cannot be placed inside another rack.");
+        RuleFor(x => x.Notes).MaximumLength(4000);
         RuleFor(x => x.BudgetedW).GreaterThanOrEqualTo(0).When(x => x.BudgetedW is not null);
         RuleFor(x => x.MgmtIp).Must(ip => ip is null || System.Net.IPAddress.TryParse(ip, out _)).WithMessage("Management IP is not a valid IP address.");
         RuleFor(x => x.Cabinet).Null().When(x => x.ItemClass != ItemClasses.Cabinet).WithMessage("Rack details only apply to racks.");

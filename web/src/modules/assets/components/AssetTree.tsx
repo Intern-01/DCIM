@@ -1,5 +1,5 @@
 import {
-  mdiBatteryChargingHigh, mdiChevronDown, mdiChevronRight, mdiDatabaseOutline, mdiEngineOutline, mdiFileCabinet, mdiPowerSocketUk, mdiServer,
+  mdiBatteryChargingHigh, mdiChevronDown, mdiChevronRight, mdiDatabaseOutline, mdiEngineOutline, mdiFileCabinet, mdiMapMarkerMultipleOutline, mdiPowerSocketUk, mdiServer,
   mdiSnowflake, mdiSwitch, mdiThermometer, mdiViewStreamOutline,
 } from "@mdi/js";
 import clsx from "clsx";
@@ -46,6 +46,26 @@ export function AssetTreeLegend() {
         </li>
       ))}
     </ul>
+  );
+}
+
+/** The line above the tree that brings the table of all assets back. It stays in sight when the tree is scrolled. */
+export function AllLocations({ to, count, selected, onOpen }: { to: string; count: number | null; selected: boolean; onOpen: () => void }) {
+  return (
+    <div className={clsx("loc-line loc-asset loc-all", selected && "selected")}>
+      <Link
+        className="loc-name"
+        to={to}
+        aria-current={selected ? "true" : undefined}
+        onClick={(e) => {
+          if (!e.ctrlKey && !e.metaKey && !e.shiftKey) onOpen();
+        }}
+      >
+        <Icon path={mdiMapMarkerMultipleOutline} size={16} className="tree-icon" />
+        <span className="truncate">All locations</span>
+        <span className="loc-count">{count === null ? "" : count.toLocaleString("en-GB")}</span>
+      </Link>
+    </div>
   );
 }
 

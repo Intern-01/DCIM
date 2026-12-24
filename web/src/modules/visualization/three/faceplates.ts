@@ -1,7 +1,5 @@
 import { CanvasTexture, RepeatWrapping, SRGBColorSpace } from "three";
 
-import { classColor } from "@/shared/itemClasses";
-
 import { U_HEIGHT_M } from "../scene3d";
 
 /** Width of a 19-inch front panel, ears included. */
@@ -27,7 +25,7 @@ export interface MountedPlate extends Plate {
 }
 
 /** Repeatable random numbers from an item id, so an item looks the same every time it is drawn. */
-function seeded(seed: number): () => number {
+export function seeded(seed: number): () => number {
   let a = (Math.imul(seed | 0, 2654435761) ^ 0x9e3779b9) >>> 0;
   return () => {
     a = (a + 0x6d2b79f5) | 0;
@@ -45,7 +43,7 @@ export function shade(ctx: Ctx, x: number, y: number, w: number, h: number, top:
   ctx.fillRect(x, y, w, h);
 }
 
-function shadeAcross(ctx: Ctx, x: number, y: number, w: number, h: number, left: string, right: string) {
+export function shadeAcross(ctx: Ctx, x: number, y: number, w: number, h: number, left: string, right: string) {
   const g = ctx.createLinearGradient(x, 0, x + w, 0);
   g.addColorStop(0, left);
   g.addColorStop(1, right);
@@ -54,7 +52,7 @@ function shadeAcross(ctx: Ctx, x: number, y: number, w: number, h: number, left:
 }
 
 /** A lamp: lit ones glow. `color` is a six-digit hex colour. */
-function lamp(ctx: Ctx, x: number, y: number, r: number, color: string, on = true) {
+export function lamp(ctx: Ctx, x: number, y: number, r: number, color: string, on = true) {
   if (on) {
     const g = ctx.createRadialGradient(x, y, 0, x, y, r * 2.6);
     g.addColorStop(0, `${color}aa`);
@@ -96,78 +94,204 @@ export function slats(ctx: Ctx, x: number, y: number, w: number, h: number, pitc
   }
 }
 
-/** Mounting ears with their screws. Returns the ear width. */
-function ears(ctx: Ctx, x: number, y: number, w: number, h: number, u: number, steel = false): number {
-  const ear = w * 0.034;
-  const unit = h / u;
-  for (const ex of [x, x + w - ear]) {
-    shade(ctx, ex, y, ear, h, steel ? "#c9ced3" : "#3a3f45", steel ? "#8d949b" : "#1e2125");
-    for (let i = 0; i < u; i++) {
-      for (const f of [0.24, 0.76]) {
-        const cy = y + (i + f) * unit;
-        const r = ear * 0.27;
-        ctx.fillStyle = "#0c0d0e";
-        ctx.beginPath();
-        ctx.arc(ex + ear / 2, cy, r * 1.25, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.fillStyle = "#aeb4ba";
-        ctx.beginPath();
-        ctx.arc(ex + ear / 2, cy, r, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.fillStyle = "#4d535a";
-        ctx.fillRect(ex + ear / 2 - r * 0.7, cy - r * 0.14, r * 1.4, r * 0.28);
+// ---- device fronts, after the developer's picture: black textured metal, screwed ears, white labels, grey carriers
+
+let grainTile: HTMLCanvasElement | null = null;
+/** Fine grain of painted metal. */
+function grain(ctx: Ctx, x: number, y: number, w: number, h: number) {
+  if (!grainTile) {
+    const made = makeCanvas(128, 128);
+    const rand = seeded(11);
+    for (let k = 0; k < 5200; k++) {
+      made.ctx.fillStyle = rand() < 0.5 ? "rgba(255,255,255,0.05)" : "rgba(0,0,0,0.16)";
+      made.ctx.fillRect(Math.floor(rand() * 128), Math.floor(rand() * 128), 1, 1);
+    }
+    grainTile = made.canvas;
+  }
+  const pattern = ctx.createPattern(grainTile, "repeat");
+  if (!pattern) return;
+  ctx.fillStyle = pattern;
+  ctx.fillRect(x, y, w, h);
+}
+
+/** A part standing out of the panel: rounded, dark around it, lit along its top and left edge. */
+function raised(ctx: Ctx, x: number, y: number, w: number, h: number, r: number, top: string, bottom: string, light = 0.22) {
+  const line = Math.max(1, r * 0.35);
+  ctx.fillStyle = "rgba(0,0,0,0.75)";
+  ctx.beginPath();
+  ctx.roundRect(x - line, y - line, w + line * 2, h + line * 2.6, r + line);
+  ctx.fill();
+  const g = ctx.createLinearGradient(0, y, 0, y + h);
+  g.addColorStop(0, top);
+  g.addColorStop(1, bottom);
+  ctx.fillStyle = g;
+  ctx.beginPath();
+  ctx.roundRect(x, y, w, h, r);
+  ctx.fill();
+  ctx.fillStyle = `rgba(255,255,255,${light})`;
+  ctx.fillRect(x + r, y, w - r * 2, line * 0.7);
+  ctx.fillStyle = `rgba(255,255,255,${light * 0.5})`;
+  ctx.fillRect(x, y + r, line * 0.7, h - r * 2);
+}
+
+/** A flat place let into the panel. */
+function sunken(ctx: Ctx, x: number, y: number, w: number, h: number, r: number, fill: string) {
+  const line = Math.max(1, r * 0.35);
+  ctx.fillStyle = "rgba(255,255,255,0.13)";
+  ctx.beginPath();
+  ctx.roundRect(x, y + line * 0.8, w, h, r);
+  ctx.fill();
+  ctx.fillStyle = "#08090a";
+  ctx.beginPath();
+  ctx.roundRect(x, y, w, h, r);
+  ctx.fill();
+  ctx.fillStyle = fill;
+  ctx.beginPath();
+  ctx.roundRect(x + line, y + line * 1.5, w - line * 2, h - line * 2.2, r * 0.8);
+  ctx.fill();
+}
+
+/** Round holes in staggered rows, each with a lit lower rim. */
+function holes(ctx: Ctx, x: number, y: number, w: number, h: number, pitch: number, size = 0.36) {
+  const p = Math.max(pitch, 3);
+  const r = p * size;
+  const cols = Math.max(1, Math.floor((w - p * 0.5) / p));
+  const rows = Math.max(1, Math.floor(h / (p * 0.87)));
+  const x0 = x + (w - (cols - 0.5) * p) / 2;
+  const y0 = y + (h - (rows - 1) * p * 0.87) / 2;
+  for (const [shift, color] of [[p * 0.09, "rgba(255,255,255,0.16)"], [0, "#040505"]] as const) {
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    for (let row = 0; row < rows; row++) {
+      for (let c = 0; c < cols; c++) {
+        const cx = x0 + c * p + (row % 2 ? p / 2 : 0);
+        const cy = y0 + row * p * 0.87 + shift;
+        ctx.moveTo(cx + r, cy);
+        ctx.arc(cx, cy, r, 0, Math.PI * 2);
       }
     }
+    ctx.fill();
   }
-  return ear;
 }
 
-/** White asset label with the item name. */
-function assetTag(ctx: Ctx, x: number, y: number, w: number, h: number, text: string) {
-  if (!text || w < 12 || h < 6) return;
-  ctx.fillStyle = "#eef0f2";
+/** Steel screw with a star socket. */
+function screw(ctx: Ctx, cx: number, cy: number, r: number) {
+  ctx.fillStyle = "#060707";
+  ctx.beginPath();
+  ctx.arc(cx, cy + r * 0.12, r * 1.3, 0, Math.PI * 2);
+  ctx.fill();
+  const g = ctx.createRadialGradient(cx - r * 0.35, cy - r * 0.4, r * 0.1, cx, cy, r);
+  g.addColorStop(0, "#f4f5f6");
+  g.addColorStop(0.7, "#b4b9bd");
+  g.addColorStop(1, "#7a8085");
+  ctx.fillStyle = g;
+  ctx.beginPath();
+  ctx.arc(cx, cy, r, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = "#2b2f33";
+  ctx.beginPath();
+  for (let k = 0; k < 10; k++) {
+    const a = (k * Math.PI) / 5 - Math.PI / 2;
+    const at = r * (k % 2 ? 0.26 : 0.56);
+    ctx.lineTo(cx + Math.cos(a) * at, cy + Math.sin(a) * at);
+  }
+  ctx.closePath();
+  ctx.fill();
+}
+
+const EAR = 0.034;
+/** Where the drives or ports start and end, as a share of the width. */
+const FROM = 0.157;
+const TO = 0.866;
+
+/** Panel of a device: ears with two screws for each U, and the black front between them. */
+function chassis(ctx: Ctx, x: number, y: number, w: number, h: number, unit: number) {
+  const ear = w * EAR;
+  const gap = unit * 0.02;
+  ctx.fillStyle = "#050606";
   ctx.fillRect(x, y, w, h);
-  ctx.fillStyle = "#14191e";
+  for (const ex of [x, x + w - ear]) {
+    raised(ctx, ex + gap, y + gap, ear - gap * 2, h - gap * 2, unit * 0.04, "#34373a", "#212325", 0.25);
+    for (let sy = y; sy < y + h - unit * 0.5; sy += unit) for (const f of [0.23, 0.77]) screw(ctx, ex + ear / 2, sy + f * unit, unit * 0.082);
+  }
+  raised(ctx, x + ear + gap, y + gap, w - ear * 2 - gap * 2, h - gap * 2, unit * 0.045, "#2d3032", "#1d1f21", 0.28);
+  if (unit >= 40) grain(ctx, x + gap, y + gap, w - gap * 2, h - gap * 2);
+}
+
+/** White label with the item's name. */
+function assetTag(ctx: Ctx, x: number, y: number, w: number, unit: number, text: string) {
+  if (!text) return;
+  const h = unit * 0.34;
+  ctx.fillStyle = "rgba(0,0,0,0.7)";
+  ctx.beginPath();
+  ctx.roundRect(x - unit * 0.012, y - unit * 0.008, w + unit * 0.024, h + unit * 0.03, unit * 0.045);
+  ctx.fill();
+  const g = ctx.createLinearGradient(0, y, 0, y + h);
+  g.addColorStop(0, "#f3f4f5");
+  g.addColorStop(1, "#d6d9db");
+  ctx.fillStyle = g;
+  ctx.beginPath();
+  ctx.roundRect(x, y, w, h, unit * 0.035);
+  ctx.fill();
+  ctx.fillStyle = "#15181a";
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
-  let size = h * 0.74;
-  ctx.font = `700 ${size}px ${FONT}`;
+  let size = h * 0.66;
+  ctx.font = `600 ${size}px ${FONT}`;
   const width = ctx.measureText(text).width;
-  if (width > w * 0.92) {
-    size = (size * w * 0.92) / width;
-    ctx.font = `700 ${size}px ${FONT}`;
+  if (width > w * 0.9) {
+    size = (size * w * 0.9) / width;
+    ctx.font = `600 ${size}px ${FONT}`;
   }
-  ctx.fillText(text, x + w / 2, y + h / 2 + size * 0.04);
+  ctx.fillText(text, x + w / 2, y + h / 2 + size * 0.05);
 }
 
-/** One drive carrier. Tall bays hold the drive on its side. */
-function driveBay(ctx: Ctx, x: number, y: number, w: number, h: number, rand: () => number, filled: boolean, activity: string) {
-  ctx.fillStyle = "#050506";
-  ctx.fillRect(x, y, w, h);
-  const inset = Math.max(1, Math.min(w, h) * 0.05);
-  const fx = x + inset;
-  const fy = y + inset;
-  const fw = w - inset * 2;
-  const fh = h - inset * 2;
+const TAG_X = 0.0515;
+const TAG_W = 0.097;
+
+/** One place for a drive. An empty one is closed by a plain or a punched cover. */
+function driveBay(ctx: Ctx, x: number, y: number, w: number, h: number, unit: number, rand: () => number, filled: boolean, activity: string) {
+  const r = unit * 0.03;
+  const pitch = unit * 0.062;
+  const tall = h > w * 1.4;
+  const wide = w > h * 1.4;
   if (!filled) {
-    shade(ctx, fx, fy, fw, fh, "#1b1e21", "#131517");
+    sunken(ctx, x, y, w, h, r, "#191b1d");
+    if (tall || rand() < 0.35) holes(ctx, x + unit * 0.03, y + unit * 0.04, w - unit * 0.06, h - unit * 0.08, pitch, 0.38);
     return;
   }
-  shade(ctx, fx, fy, fw, fh, "#444a51", "#2b2f34");
-  const tall = fh > fw * 1.2;
+  const active = rand() < 0.95;
+  const fault = rand() < 0.03;
+  const led = Math.max(1, unit * 0.032);
+  ctx.fillStyle = "#070808";
+  ctx.fillRect(x, y, w, h);
+  const i = unit * 0.022;
+  raised(ctx, x + i, y + i, w - i * 2, h - i * 2, r, "#4a4d50", "#303336", 0.3);
   if (tall) {
-    perforate(ctx, fx + fw * 0.12, fy + fh * 0.2, fw * 0.76, fh * 0.56, fw * 0.24);
-    shade(ctx, fx, fy + fh * 0.82, fw, fh * 0.18, "#666c74", "#454a51");
-    lamp(ctx, fx + fw * 0.3, fy + fh * 0.09, Math.max(1, fw * 0.11), activity, rand() < 0.9);
-    lamp(ctx, fx + fw * 0.7, fy + fh * 0.09, Math.max(1, fw * 0.11), "#f5a623", rand() < 0.04);
-  } else {
-    perforate(ctx, fx + fw * 0.1, fy + fh * 0.16, fw * 0.66, fh * 0.68, fh * 0.26);
-    shadeAcross(ctx, fx + fw * 0.82, fy, fw * 0.18, fh, "#666c74", "#454a51");
-    lamp(ctx, fx + fw * 0.045, fy + fh * 0.28, Math.max(1, fh * 0.09), activity, rand() < 0.9);
-    lamp(ctx, fx + fw * 0.045, fy + fh * 0.72, Math.max(1, fh * 0.09), "#f5a623", rand() < 0.04);
+    // status lights at the top, latch at the bottom
+    raised(ctx, x + i, y + i, w - i * 2, unit * 0.22, r, "#3d4043", "#2c2f31", 0.3);
+    lamp(ctx, x + w * 0.27, y + unit * 0.14, led, activity, active);
+    if (fault) lamp(ctx, x + w * 0.68, y + unit * 0.14, led, "#f5a623");
+    holes(ctx, x + w * 0.12, y + unit * 0.3, w * 0.76, h - unit * 0.68, pitch);
+    raised(ctx, x + i, y + h - unit * 0.33, w - i * 2, unit * 0.33 - i, r, "#686c70", "#4b4f53", 0.4);
+    sunken(ctx, x + w * 0.36, y + h - unit * 0.28, w * 0.28, unit * 0.11, r * 0.5, "#56595d");
+    return;
   }
-  ctx.fillStyle = "rgba(255,255,255,0.14)";
-  ctx.fillRect(fx, fy, fw, Math.max(1, inset * 0.6));
+  // handle at the right
+  const handle = wide ? unit * 0.24 : w * 0.2;
+  const hx = x + w - i - handle - unit * 0.03;
+  raised(ctx, hx, y + i * 1.4, handle, h - i * 2.8, r, "#74787c", "#4c5054", 0.45);
+  if (!wide) sunken(ctx, hx + handle * 0.12, y + h * 0.42, handle * 0.76, h * 0.42, r * 0.5, "#54585c");
+  const lx = x + unit * (wide ? 0.11 : 0.1);
+  if (wide) {
+    lamp(ctx, lx, y + h * 0.28, led, activity, active);
+    if (fault) lamp(ctx, lx, y + h * 0.7, led, "#f5a623");
+    else sunken(ctx, lx - unit * 0.025, y + h * 0.48, unit * 0.05, h * 0.34, r * 0.4, "#1a1c1e");
+    holes(ctx, x + unit * 0.19, y + h * 0.16, hx - x - unit * 0.24, h * 0.68, pitch);
+  } else {
+    lamp(ctx, lx, y + unit * 0.14, led, activity, active);
+    holes(ctx, x + unit * 0.06, y + h * 0.26, hx - x - unit * 0.1, h * 0.56, unit * 0.08);
+  }
 }
 
 function bayLayout(kind: "server" | "storage", u: number, pick: number): { rows: number; cols: number } {
@@ -181,154 +305,124 @@ function bayLayout(kind: "server" | "storage", u: number, pick: number): { rows:
   return { rows: Math.round(u * 1.5), cols: 4 };
 }
 
+/** Power button with its lit ring. */
+function powerButton(ctx: Ctx, cx: number, cy: number, r: number) {
+  ctx.fillStyle = "#0b0c0d";
+  ctx.beginPath();
+  ctx.arc(cx, cy, r * 1.12, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = "#b9bec2";
+  ctx.lineWidth = Math.max(1, r * 0.13);
+  ctx.beginPath();
+  ctx.arc(cx, cy, r, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.strokeStyle = "#5fe04a";
+  ctx.lineWidth = Math.max(1, r * 0.14);
+  ctx.beginPath();
+  ctx.arc(cx, cy, r * 0.36, -Math.PI * 0.32, Math.PI * 1.32);
+  ctx.stroke();
+  ctx.fillStyle = "#5fe04a";
+  ctx.fillRect(cx - r * 0.06, cy - r * 0.46, r * 0.12, r * 0.4);
+}
+
 function drawComputer(ctx: Ctx, x: number, y: number, w: number, h: number, p: Plate, rand: () => number, tag: boolean, kind: "server" | "storage") {
   const u = p.ruHeight;
   const unit = h / u;
-  shade(ctx, x, y, w, h, kind === "storage" ? "#25282d" : "#2c3035", "#16181b");
-  const ear = ears(ctx, x, y, w, h, u);
-  const ix = x + ear;
-  const iw = w - ear * 2;
-  const pad = unit * 0.09;
+  chassis(ctx, x, y, w, h, unit);
+  if (tag) assetTag(ctx, x + w * TAG_X, y + unit * 0.12, w * TAG_W, unit, p.name);
+  // health lamps: under the label in 1U, at the bottom in anything taller
+  const led = unit * 0.036;
+  const lit = rand() < 0.75;
+  lamp(ctx, x + w * 0.0625, y + (u > 1 ? h - unit * 0.24 : unit * 0.64), led, "#58e035");
+  lamp(ctx, x + w * (u > 1 ? 0.0815 : 0.0625), y + (u > 1 ? h - unit * 0.24 : unit * 0.81), led, "#2f9bff", lit);
 
-  // information block: class stripe, asset label, health lamps
-  const lw = iw * 0.13;
-  ctx.fillStyle = classColor(p.itemClass);
-  ctx.fillRect(ix + unit * 0.04, y + pad, unit * 0.06, h - pad * 2);
-  if (tag) assetTag(ctx, ix + unit * 0.2, y + pad * 1.6, lw - unit * 0.32, unit * 0.34, p.name);
-  lamp(ctx, ix + unit * 0.3, y + h - unit * 0.26, unit * 0.055, "#35d36b");
-  lamp(ctx, ix + unit * 0.52, y + h - unit * 0.26, unit * 0.055, "#3aa0ff", rand() < 0.7);
+  // power button and two USB ports
+  powerButton(ctx, x + w * 0.905, y + unit * 0.48, unit * 0.15);
+  if (kind === "server") for (const f of [0.34, 0.57]) sunken(ctx, x + w * 0.936, y + unit * f, w * 0.026, unit * 0.055, unit * 0.025, "#c3c7ca");
 
-  // control block: power button, ports
-  const cw = unit * (kind === "storage" ? 0.7 : 1.2);
-  const cx = ix + iw - cw;
-  const by = y + Math.min(h / 2, unit * 0.5);
-  ctx.strokeStyle = "#9aa1a8";
-  ctx.lineWidth = Math.max(1, unit * 0.03);
-  ctx.fillStyle = "#101214";
-  ctx.beginPath();
-  ctx.arc(cx + unit * 0.32, by, unit * 0.17, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.stroke();
-  lamp(ctx, cx + unit * 0.32, by, unit * 0.06, "#35d36b");
-  if (kind === "server") {
-    for (const k of [0, 1]) {
-      ctx.fillStyle = "#050506";
-      ctx.fillRect(cx + unit * 0.66, y + unit * (0.24 + k * 0.3), unit * 0.34, unit * 0.15);
-      ctx.fillStyle = "#cfd4d9";
-      ctx.fillRect(cx + unit * 0.7, y + unit * (0.29 + k * 0.3), unit * 0.26, unit * 0.04);
-    }
-  }
-
-  // drive bays
+  // drives
   const { rows, cols } = bayLayout(kind, u, rand());
-  const bx = ix + lw;
-  const bw = iw - lw - cw - pad;
-  const gap = unit * 0.035;
-  const bh = (h - pad * 2 - gap * (rows - 1)) / rows;
-  const bwid = (bw - gap * (cols - 1)) / cols;
-  const fill = kind === "storage" ? 0.96 : 0.8;
+  const bx = x + w * FROM;
+  const bw = w * (TO - FROM);
+  const by = y + unit * 0.075;
+  const bh = h - unit * 0.15;
+  sunken(ctx, bx, by, bw, bh, unit * 0.03, "#0e0f10");
+  const pad = unit * 0.03;
+  const gap = unit * 0.03;
+  const each = (bw - pad * 2 - gap * (cols - 1)) / cols;
+  const tall = (bh - pad * 2 - gap * (rows - 1)) / rows;
+  const fill = kind === "storage" ? 0.96 : 0.82;
   for (let r = 0; r < rows; r++) {
-    for (let c = 0; c < cols; c++) {
-      driveBay(ctx, bx + c * (bwid + gap), y + pad + r * (bh + gap), bwid, bh, rand, rand() < fill, kind === "storage" ? "#3aa0ff" : "#35d36b");
-    }
+    for (let c = 0; c < cols; c++) driveBay(ctx, bx + pad + c * (each + gap), by + pad + r * (tall + gap), each, tall, unit, rand, rand() < fill, kind === "storage" ? "#2f9bff" : "#58e035");
   }
 }
 
-function networkPort(ctx: Ctx, x: number, y: number, w: number, h: number, upper: boolean, rand: () => number) {
-  const lh = h * 0.2;
-  const py = upper ? y + lh : y;
-  const ph = h - lh;
-  ctx.fillStyle = "#8c939a";
-  ctx.fillRect(x, py, w, ph);
-  ctx.fillStyle = "#040405";
-  ctx.fillRect(x + w * 0.09, py + ph * 0.1, w * 0.82, ph * 0.8);
-  // latch notch
-  ctx.fillRect(x + w * 0.32, upper ? py : py + ph * 0.86, w * 0.36, ph * 0.14);
-  ctx.fillStyle = "#b99d4a";
-  for (let k = 0; k < 4; k++) ctx.fillRect(x + w * (0.22 + k * 0.16), upper ? py + ph * 0.62 : py + ph * 0.14, Math.max(1, w * 0.06), ph * 0.22);
-  const ly = upper ? y : y + ph + lh * 0.1;
+/** Network socket in its frame. */
+function socket(ctx: Ctx, x: number, y: number, w: number, h: number, unit: number) {
+  const r = unit * 0.014;
+  raised(ctx, x, y, w, h, r, "#54585b", "#3a3d40", 0.35);
+  const bx = Math.max(1, w * 0.17);
+  ctx.fillStyle = "#1d1f21";
+  ctx.fillRect(x + bx * 0.7, y + h * 0.12, w - bx * 1.4, h * 0.74);
+  shade(ctx, x + bx, y + h * 0.17, w - bx * 2, h * 0.62, "#020303", "#101213");
+}
+
+function networkPort(ctx: Ctx, x: number, y: number, w: number, h: number, unit: number, upper: boolean, rand: () => number) {
+  const light = h * 0.17;
+  socket(ctx, x, upper ? y + light : y, w, h - light, unit);
+  const ly = upper ? y : y + h - light * 0.7;
   const linked = rand() < 0.62;
-  ctx.fillStyle = linked ? "#3ee07a" : "#1c2a22";
-  ctx.fillRect(x + w * 0.08, ly, w * 0.3, lh * 0.8);
-  ctx.fillStyle = linked && rand() < 0.25 ? "#f5a623" : "#2a251a";
-  ctx.fillRect(x + w * 0.62, ly, w * 0.3, lh * 0.8);
+  ctx.fillStyle = linked ? "#58e035" : "#1b2219";
+  ctx.fillRect(x + w * 0.1, ly, w * 0.3, light * 0.62);
+  ctx.fillStyle = linked && rand() < 0.2 ? "#f5a623" : "#25221a";
+  ctx.fillRect(x + w * 0.6, ly, w * 0.3, light * 0.62);
 }
 
 function drawNetwork(ctx: Ctx, x: number, y: number, w: number, h: number, p: Plate, rand: () => number, tag: boolean) {
   const u = p.ruHeight;
   const unit = h / u;
-  shade(ctx, x, y, w, h, "#343a41", "#1d2125");
-  const ear = ears(ctx, x, y, w, h, u);
-  const ix = x + ear;
-  const iw = w - ear * 2;
-  const pad = unit * 0.1;
-
-  const lw = iw * 0.13;
-  ctx.fillStyle = classColor(p.itemClass);
-  ctx.fillRect(ix + unit * 0.04, y + pad, unit * 0.06, h - pad * 2);
-  if (tag) assetTag(ctx, ix + unit * 0.2, y + pad * 1.5, lw - unit * 0.32, unit * 0.32, p.name);
-  for (let k = 0; k < 3; k++) lamp(ctx, ix + unit * (0.3 + k * 0.2), y + unit * 0.62, unit * 0.045, k === 2 && rand() < 0.1 ? "#f5a623" : "#35d36b");
+  chassis(ctx, x, y, w, h, unit);
+  if (tag) assetTag(ctx, x + w * TAG_X, y + unit * 0.12, w * TAG_W, unit, p.name);
+  for (let k = 0; k < 3; k++) lamp(ctx, x + w * (0.0625 + k * 0.016), y + unit * 0.72, unit * 0.034, k === 2 && rand() < 0.1 ? "#f5a623" : "#58e035");
   // console port
-  ctx.fillStyle = "#6fb6d9";
-  ctx.fillRect(ix + unit * 0.86, y + unit * 0.52, unit * 0.26, unit * 0.24);
-  ctx.fillStyle = "#040405";
-  ctx.fillRect(ix + unit * 0.9, y + unit * 0.56, unit * 0.18, unit * 0.16);
+  socket(ctx, x + w * 0.119, y + unit * 0.58, w * 0.026, unit * 0.28, unit);
 
-  // uplink cages
-  const sw = unit * 1.5;
-  const sx = ix + iw - sw;
-  for (let row = 0; row < u * 2; row++) {
-    for (let c = 0; c < 2; c++) {
-      const cx = sx + c * unit * 0.72;
-      const cy = y + pad + row * ((h - pad * 2) / (u * 2)) + unit * 0.03;
-      ctx.fillStyle = "#b7bdc3";
-      ctx.fillRect(cx, cy, unit * 0.62, unit * 0.32);
-      ctx.fillStyle = rand() < 0.5 ? "#101214" : "#3b4046";
-      ctx.fillRect(cx + unit * 0.04, cy + unit * 0.04, unit * 0.54, unit * 0.24);
-    }
+  // 24 ports across, two rows for each U, in blocks of six
+  const px = x + w * FROM;
+  const right = x + w * 0.848;
+  const blockGap = w * 0.011;
+  const cell = (right - px - blockGap * 3) / 24;
+  const rowH = unit * 0.4;
+  for (let r = 0; r < u * 2; r++) {
+    const ry = y + Math.floor(r / 2) * unit + unit * (r % 2 ? 0.52 : 0.08);
+    for (let c = 0; c < 24; c++) networkPort(ctx, px + c * cell + Math.floor(c / 6) * blockGap, ry, cell * 0.92, rowH, unit, r % 2 === 0, rand);
   }
-
-  // access ports: 24 across, two rows per U, in blocks of six
-  const px = ix + lw + unit * 0.1;
-  const pw = iw - lw - sw - unit * 0.3;
-  const cols = 24;
-  const blockGap = unit * 0.16;
-  const cell = (pw - blockGap * 3) / cols;
-  const rowsTotal = u * 2;
-  const rowH = (h - pad * 2) / rowsTotal;
-  for (let r = 0; r < rowsTotal; r++) {
-    for (let c = 0; c < cols; c++) {
-      const cx = px + c * cell + Math.floor(c / 6) * blockGap;
-      networkPort(ctx, cx + cell * 0.07, y + pad + r * rowH + rowH * 0.05, cell * 0.86, rowH * 0.9, r % 2 === 0, rand);
+  // uplink cages
+  for (let r = 0; r < u * 2; r++) {
+    for (let c = 0; c < 2; c++) {
+      const cy = y + Math.floor(r / 2) * unit + unit * (r % 2 ? 0.54 : 0.14);
+      raised(ctx, x + w * (0.862 + c * 0.05), cy, w * 0.044, unit * 0.32, unit * 0.015, "#a9aeb2", "#7b8084", 0.5);
+      ctx.fillStyle = rand() < 0.5 ? "#070808" : "#34383b";
+      ctx.fillRect(x + w * (0.862 + c * 0.05) + w * 0.004, cy + unit * 0.05, w * 0.036, unit * 0.22);
     }
   }
 }
 
+/** Patch panel: four blocks of six sockets for each U, with a writing strip over each block. */
 function drawPatchPanel(ctx: Ctx, x: number, y: number, w: number, h: number, p: Plate, tag: boolean) {
-  const u = p.ruHeight;
-  const unit = h / u;
-  shade(ctx, x, y, w, h, "#26292d", "#141618");
-  const ear = ears(ctx, x, y, w, h, u);
-  const ix = x + ear;
-  const iw = w - ear * 2;
-  const lw = iw * 0.13;
-  if (tag) assetTag(ctx, ix + unit * 0.12, y + unit * 0.32, lw - unit * 0.24, unit * 0.34, p.name);
-  const px = ix + lw;
-  const pw = iw - lw - unit * 0.2;
-  const blockGap = unit * 0.2;
-  const cell = (pw - blockGap * 3) / 24;
-  for (let row = 0; row < u; row++) {
+  const unit = h / p.ruHeight;
+  chassis(ctx, x, y, w, h, unit);
+  if (tag) assetTag(ctx, x + w * 0.0435, y + unit * 0.31, w * 0.103, unit, p.name);
+  const block = w * 0.183;
+  for (let row = 0; row < p.ruHeight; row++) {
     const ry = y + row * unit;
     for (let b = 0; b < 4; b++) {
-      ctx.fillStyle = "#e6e9ec";
-      ctx.fillRect(px + b * (cell * 6 + blockGap), ry + unit * 0.14, cell * 6 - cell * 0.1, unit * 0.16);
-    }
-    for (let c = 0; c < 24; c++) {
-      const cx = px + c * cell + Math.floor(c / 6) * blockGap;
-      ctx.fillStyle = "#3b4046";
-      ctx.fillRect(cx + cell * 0.08, ry + unit * 0.4, cell * 0.8, unit * 0.44);
-      ctx.fillStyle = "#040405";
-      ctx.fillRect(cx + cell * 0.18, ry + unit * 0.46, cell * 0.6, unit * 0.32);
+      const bx = x + w * (FROM + b * 0.2035);
+      raised(ctx, bx, ry + unit * 0.11, block, unit * 0.17, unit * 0.012, "#eceeef", "#cfd2d4", 0.6);
+      ctx.fillStyle = "#0a0b0c";
+      ctx.fillRect(bx - unit * 0.01, ry + unit * 0.36, block + unit * 0.02, unit * 0.52);
+      const cell = block / 6;
+      for (let c = 0; c < 6; c++) socket(ctx, bx + c * cell + cell * 0.04, ry + unit * 0.385, cell * 0.92, unit * 0.46, unit);
     }
   }
 }
@@ -350,79 +444,60 @@ function outlet(ctx: Ctx, x: number, y: number, w: number, h: number, collar: st
   for (const fx of [0.26, 0.46, 0.66]) ctx.fillRect(x + w * fx, y + h * 0.34, w * 0.09, h * 0.3);
 }
 
-function readout(ctx: Ctx, x: number, y: number, w: number, h: number, text: string, color: string, back: string) {
+/** Dark display of a power strip. It shows no figure: a made-up one could pass for a reading. */
+export function blankDisplay(ctx: Ctx, x: number, y: number, w: number, h: number) {
   ctx.fillStyle = "#050506";
   ctx.fillRect(x - 2, y - 2, w + 4, h + 4);
-  ctx.fillStyle = back;
+  ctx.fillStyle = "#2a0b09";
   ctx.fillRect(x, y, w, h);
-  ctx.fillStyle = color;
-  ctx.textAlign = "center";
-  ctx.textBaseline = "middle";
-  ctx.font = `700 ${h * 0.7}px Consolas, "Courier New", monospace`;
-  ctx.fillText(text, x + w / 2, y + h / 2 + h * 0.04, w * 0.9);
 }
 
-function drawPowerStrip(ctx: Ctx, x: number, y: number, w: number, h: number, p: Plate, rand: () => number, tag: boolean) {
-  const u = p.ruHeight;
-  const unit = h / u;
-  shade(ctx, x, y, w, h, "#202326", "#101113");
-  const ear = ears(ctx, x, y, w, h, u);
-  const ix = x + ear;
-  const iw = w - ear * 2;
-  if (tag) assetTag(ctx, ix + unit * 0.12, y + unit * 0.1, iw * 0.12, unit * 0.3, p.name);
-  readout(ctx, ix + unit * 0.2, y + h - unit * 0.48, unit * 0.9, unit * 0.34, (6 + rand() * 9).toFixed(1), "#ff5a4d", "#2a0b09");
-  const ox = ix + iw * 0.18;
+function drawPowerStrip(ctx: Ctx, x: number, y: number, w: number, h: number, p: Plate, tag: boolean) {
+  const unit = h / p.ruHeight;
+  chassis(ctx, x, y, w, h, unit);
+  if (tag) assetTag(ctx, x + w * TAG_X, y + unit * 0.12, w * TAG_W, unit, p.name);
+  blankDisplay(ctx, x + w * 0.06, y + h - unit * 0.44, unit * 0.82, unit * 0.3);
   const count = 10;
-  const cell = (iw * 0.8) / count;
-  for (let row = 0; row < u; row++) {
-    for (let c = 0; c < count; c++) outlet(ctx, ox + c * cell + cell * 0.12, y + row * unit + unit * 0.14, cell * 0.76, unit * 0.72, c < count / 2 ? "#2b2f33" : "#3a3320");
+  const cell = (w * 0.8) / count;
+  for (let row = 0; row < p.ruHeight; row++) {
+    for (let c = 0; c < count; c++) outlet(ctx, x + w * FROM + c * cell + cell * 0.12, y + row * unit + unit * 0.14, cell * 0.76, unit * 0.72, c < count / 2 ? "#2b2f33" : "#3a3320");
   }
 }
 
 function drawUps(ctx: Ctx, x: number, y: number, w: number, h: number, p: Plate, rand: () => number, tag: boolean) {
-  const u = p.ruHeight;
-  const unit = h / u;
-  shade(ctx, x, y, w, h, "#2a2e33", "#141618");
-  const ear = ears(ctx, x, y, w, h, u);
-  const ix = x + ear;
-  const iw = w - ear * 2;
-  const pad = unit * 0.14;
-  const dw = Math.min(iw * 0.24, unit * 2.4);
-  const dh = Math.min(h - pad * 2, unit * 1.2);
-  const dx = ix + (iw - dw) / 2;
+  const unit = h / p.ruHeight;
+  chassis(ctx, x, y, w, h, unit);
+  if (tag) assetTag(ctx, x + w * TAG_X, y + unit * 0.12, w * TAG_W, unit, p.name);
+  const dw = Math.min(w * 0.22, unit * 2.4);
+  const dh = Math.min(h - unit * 0.3, unit * 1.2);
+  const dx = x + w / 2 - dw / 2;
   const dy = y + (h - dh) / 2;
-  slats(ctx, ix + unit * 0.2, y + pad, dx - ix - unit * 0.5, h - pad * 2, unit * 0.16);
-  slats(ctx, dx + dw + unit * 0.3, y + pad, ix + iw - dx - dw - unit * 0.5, h - pad * 2, unit * 0.16);
-  ctx.fillStyle = "#050506";
-  ctx.fillRect(dx - unit * 0.08, dy - unit * 0.08, dw + unit * 0.16, dh + unit * 0.16);
+  const top = y + unit * 0.12;
+  holes(ctx, x + w * FROM, top, dx - x - w * FROM - unit * 0.2, h - unit * 0.24, unit * 0.075);
+  holes(ctx, dx + dw + unit * 0.2, top, x + w * 0.88 - dx - dw - unit * 0.2, h - unit * 0.24, unit * 0.075);
+  sunken(ctx, dx - unit * 0.06, dy - unit * 0.05, dw + unit * 0.12, dh + unit * 0.1, unit * 0.04, "#0b0c0d");
   shade(ctx, dx, dy, dw, dh * 0.7, "#123a63", "#0b2443");
   ctx.fillStyle = "#8fd0ff";
-  const bars = 6;
   const lit = 3 + Math.floor(rand() * 4);
-  for (let k = 0; k < bars; k++) {
+  for (let k = 0; k < 6; k++) {
     ctx.globalAlpha = k < lit ? 1 : 0.2;
     ctx.fillRect(dx + dw * (0.08 + k * 0.145), dy + dh * 0.14, dw * 0.1, dh * 0.4);
   }
   ctx.globalAlpha = 1;
   for (let k = 0; k < 4; k++) {
-    ctx.fillStyle = "#555b62";
+    ctx.fillStyle = "#5d6165";
     ctx.beginPath();
     ctx.arc(dx + dw * (0.14 + k * 0.24), dy + dh * 0.87, Math.min(dh * 0.09, dw * 0.06), 0, Math.PI * 2);
     ctx.fill();
   }
-  lamp(ctx, ix + iw - unit * 0.22, y + unit * 0.22, unit * 0.05, "#35d36b");
-  if (tag) assetTag(ctx, ix + unit * 0.2, y + pad, unit * 1.4, unit * 0.32, p.name);
+  powerButton(ctx, x + w * 0.92, y + unit * 0.48, unit * 0.15);
 }
 
 function drawBlank(ctx: Ctx, x: number, y: number, w: number, h: number, p: Plate, tag: boolean) {
-  const u = p.ruHeight;
-  const unit = h / u;
-  shade(ctx, x, y, w, h, "#2a2e32", "#17191c");
-  const ear = ears(ctx, x, y, w, h, u);
-  const ix = x + ear;
-  const iw = w - ear * 2;
-  perforate(ctx, ix + iw * 0.2, y + unit * 0.16, iw * 0.76, h - unit * 0.32, unit * 0.1);
-  if (tag) assetTag(ctx, ix + unit * 0.12, y + unit * 0.3, iw * 0.13, unit * 0.34, p.name);
+  const unit = h / p.ruHeight;
+  chassis(ctx, x, y, w, h, unit);
+  if (tag) assetTag(ctx, x + w * 0.0435, y + unit * 0.31, w * 0.103, unit, p.name);
+  holes(ctx, x + w * FROM, y + unit * 0.16, w * 0.795, h - unit * 0.32, unit * 0.085, 0.34);
 }
 
 /** Draws the front of a rack-mounted item into the given rectangle. `tag` adds the asset label with its name. */
@@ -437,14 +512,9 @@ export function drawFaceplate(ctx: Ctx, x: number, y: number, w: number, h: numb
   else if (p.itemClass === "storage") drawComputer(ctx, x, y, w, h, p, rand, tag, "storage");
   else if (p.itemClass === "network") drawNetwork(ctx, x, y, w, h, p, rand, tag);
   else if (p.itemClass === "passive") drawPatchPanel(ctx, x, y, w, h, p, tag);
-  else if (p.itemClass === "rack_pdu") drawPowerStrip(ctx, x, y, w, h, p, rand, tag);
+  else if (p.itemClass === "rack_pdu") drawPowerStrip(ctx, x, y, w, h, p, tag);
   else if (p.itemClass === "ups") drawUps(ctx, x, y, w, h, p, rand, tag);
   else drawBlank(ctx, x, y, w, h, p, tag);
-  // bevel: light along the top edge, shadow along the bottom
-  ctx.fillStyle = "rgba(255,255,255,0.2)";
-  ctx.fillRect(x, y, w, Math.max(1, h * 0.012));
-  ctx.fillStyle = "rgba(0,0,0,0.6)";
-  ctx.fillRect(x, y + h - Math.max(1, h * 0.02), w, Math.max(1, h * 0.02));
   ctx.restore();
 }
 
@@ -555,7 +625,7 @@ function plateCanvas(plate: Plate, pxPerM: number, tag: boolean, rear = false): 
 
 /** Front panel of a rack-mounted item, with its asset label. */
 export function faceplateTexture(plate: Plate): CanvasTexture {
-  return finish(plateCanvas(plate, 1800, true));
+  return finish(plateCanvas(plate, 2800, true));
 }
 
 /** Rear panel of a rack-mounted item. */
@@ -570,7 +640,7 @@ function smallPlate(plate: Plate): HTMLCanvasElement {
   const key = `${plate.itemClass}|${u}|${plate.id % 6}`;
   let canvas = SMALL_PLATES.get(key);
   if (!canvas) {
-    canvas = plateCanvas({ ...plate, id: plate.id % 6, name: "" }, 900, false);
+    canvas = plateCanvas({ ...plate, id: plate.id % 6 }, 900, false);
     SMALL_PLATES.set(key, canvas);
   }
   return canvas;
@@ -625,15 +695,14 @@ export function uNumbersTexture(totalU: number, widthM: number): CanvasTexture {
   return finish(canvas);
 }
 
-/** Vertical power strip (0U): readout at the top, outlets down its length. */
-export function powerStripTexture(lengthM: number, widthM: number, seed: number): CanvasTexture {
+/** Vertical power strip (0U): dark display at the top, outlets down its length. */
+export function powerStripTexture(lengthM: number, widthM: number): CanvasTexture {
   const scale = 1000;
   const { canvas, ctx } = makeCanvas(widthM * scale, lengthM * scale);
   const w = canvas.width;
   const h = canvas.height;
-  const rand = seeded(seed);
   shadeAcross(ctx, 0, 0, w, h, "#1d2023", "#0e0f11");
-  readout(ctx, w * 0.14, w * 0.5, w * 0.72, w * 0.5, (6 + rand() * 9).toFixed(1), "#ff5a4d", "#2a0b09");
+  blankDisplay(ctx, w * 0.14, w * 0.5, w * 0.72, w * 0.5);
   lamp(ctx, w * 0.5, w * 1.4, w * 0.07, "#35d36b");
   const first = w * 2;
   const pitch = w * 1.05;

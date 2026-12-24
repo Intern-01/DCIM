@@ -42,6 +42,7 @@ public class DcimDbContext(DbContextOptions<DcimDbContext> options) : DbContext(
     {
         b.Entity<Item>().Property(x => x.CustomFields).HasColumnType("jsonb");
         b.Entity<CustomFieldDef>().Property(x => x.Options).HasColumnType("jsonb");
+        b.Entity<FloorArea>().Property(x => x.Doors).HasColumnType("jsonb");
 
         foreach (var entity in b.Model.GetEntityTypes())
             foreach (var property in entity.GetProperties())

@@ -67,12 +67,9 @@ interface ConnectionFormProps {
   itemName?: string;
 }
 
-function Column({ children }: { children: ReactNode }) {
+function Section({ children }: { children: ReactNode }) {
   return (
-    <div
-      className="form-horizontal min-w-0 flex-1 content-start self-start"
-      style={LABELS}
-    >
+    <div className="form-horizontal form-card form-rows" style={LABELS}>
       {children}
     </div>
   );
@@ -91,124 +88,128 @@ export function ConnectionForm({ connection, device, itemName }: ConnectionFormP
   return (
     <fieldset
       disabled={!editing}
-      className={clsx("connect-form", !editing && "view")}
+      className={clsx("connect-form", editing ? "form-typing" : "view")}
     >
-      <Column>
-        <div className="form-section">Device</div>
-        <Field label="Item" required error={err("itemId")}>
-          {(id) =>
-            isNew && itemName === undefined ? (
-              <ItemPicker
+      <div className="connect-column">
+        <Section>
+          <div className="form-section">Device</div>
+          <Field label="Item" required error={err("itemId")}>
+            {(id) =>
+              isNew && itemName === undefined ? (
+                <ItemPicker
+                  id={id}
+                  value={form.itemId}
+                  onChange={(v) => set("itemId", v)}
+                />
+              ) : (
+                <TextInput
+                  id={id}
+                  value={device?.itemName ?? itemName ?? ""}
+                  disabled
+                  readOnly
+                />
+              )
+            }
+          </Field>
+          <Field label="Protocol" required error={err("protocol")}>
+            {(id) => (
+              <Select
                 id={id}
-                value={form.itemId}
-                onChange={(v) => set("itemId", v)}
-              />
-            ) : (
+                value={form.protocol}
+                onChange={(e) => {
+                  const p = e.target.value;
+                  set("protocol", p);
+                  set("port", DEFAULT_PORT[p] ?? form.port);
+                  if (p === "snmp" && !form.snmpVersion)
+                    set("snmpVersion", "v2c");
+                }}
+              >
+                {PROTOCOLS.map((p) => (
+                  <option key={p} value={p}>
+                    {protocolLabel(p)}
+                  </option>
+                ))}
+              </Select>
+            )}
+          </Field>
+          <Field label="Host" required error={err("host")}>
+            {(id) => (
               <TextInput
                 id={id}
-                value={device?.itemName ?? itemName ?? ""}
-                disabled
-                readOnly
+                value={form.host}
+                maxLength={253}
+                placeholder="IP address or name"
+                onChange={(e) => set("host", e.target.value)}
               />
-            )
-          }
-        </Field>
-        <Field label="Protocol" required error={err("protocol")}>
-          {(id) => (
-            <Select
-              id={id}
-              value={form.protocol}
-              onChange={(e) => {
-                const p = e.target.value;
-                set("protocol", p);
-                set("port", DEFAULT_PORT[p] ?? form.port);
-                if (p === "snmp" && !form.snmpVersion)
-                  set("snmpVersion", "v2c");
-              }}
-            >
-              {PROTOCOLS.map((p) => (
-                <option key={p} value={p}>
-                  {protocolLabel(p)}
-                </option>
-              ))}
-            </Select>
-          )}
-        </Field>
-        <Field label="Host" required error={err("host")}>
-          {(id) => (
-            <TextInput
-              id={id}
-              value={form.host}
-              maxLength={253}
-              placeholder="IP address or name"
-              onChange={(e) => set("host", e.target.value)}
+            )}
+          </Field>
+          <Field label="Port" required error={err("port")}>
+            {(id) => (
+              <TextInput
+                id={id}
+                type="number"
+                min={1}
+                max={65535}
+                className="!w-[120px]"
+                value={form.port}
+                onChange={(e) => set("port", num(e.target.value) ?? 0)}
+              />
+            )}
+          </Field>
+          <span />
+          <div>
+            <Checkbox
+              label="Enabled (polled)"
+              checked={form.enabled}
+              onChange={(e) => set("enabled", e.target.checked)}
             />
-          )}
-        </Field>
-        <Field label="Port" required error={err("port")}>
-          {(id) => (
-            <TextInput
-              id={id}
-              type="number"
-              min={1}
-              max={65535}
-              className="!w-[120px]"
-              value={form.port}
-              onChange={(e) => set("port", num(e.target.value) ?? 0)}
-            />
-          )}
-        </Field>
-        <span />
-        <div>
-          <Checkbox
-            label="Enabled (polled)"
-            checked={form.enabled}
-            onChange={(e) => set("enabled", e.target.checked)}
-          />
-        </div>
+          </div>
+        </Section>
 
-        <div className="form-section">Polling</div>
-        <Field label="Poll every (s)" required error={err("pollIntervalS")}>
-          {(id) => (
-            <TextInput
-              id={id}
-              type="number"
-              min={1}
-              className="!w-[120px]"
-              value={form.pollIntervalS}
-              onChange={(e) => set("pollIntervalS", num(e.target.value) ?? 0)}
-            />
-          )}
-        </Field>
-        <Field label="Timeout (ms)" required error={err("timeoutMs")}>
-          {(id) => (
-            <TextInput
-              id={id}
-              type="number"
-              min={100}
-              step={100}
-              className="!w-[120px]"
-              value={form.timeoutMs}
-              onChange={(e) => set("timeoutMs", num(e.target.value) ?? 0)}
-            />
-          )}
-        </Field>
-        <Field label="Retries" required error={err("retries")}>
-          {(id) => (
-            <TextInput
-              id={id}
-              type="number"
-              min={0}
-              max={5}
-              className="!w-[120px]"
-              value={form.retries}
-              onChange={(e) => set("retries", num(e.target.value) ?? 0)}
-            />
-          )}
-        </Field>
-      </Column>
+        <Section>
+          <div className="form-section">Polling</div>
+          <Field label="Poll every (s)" required error={err("pollIntervalS")}>
+            {(id) => (
+              <TextInput
+                id={id}
+                type="number"
+                min={1}
+                className="!w-[120px]"
+                value={form.pollIntervalS}
+                onChange={(e) => set("pollIntervalS", num(e.target.value) ?? 0)}
+              />
+            )}
+          </Field>
+          <Field label="Timeout (ms)" required error={err("timeoutMs")}>
+            {(id) => (
+              <TextInput
+                id={id}
+                type="number"
+                min={100}
+                step={100}
+                className="!w-[120px]"
+                value={form.timeoutMs}
+                onChange={(e) => set("timeoutMs", num(e.target.value) ?? 0)}
+              />
+            )}
+          </Field>
+          <Field label="Retries" required error={err("retries")}>
+            {(id) => (
+              <TextInput
+                id={id}
+                type="number"
+                min={0}
+                max={5}
+                className="!w-[120px]"
+                value={form.retries}
+                onChange={(e) => set("retries", num(e.target.value) ?? 0)}
+              />
+            )}
+          </Field>
+        </Section>
+      </div>
 
-      <Column>
+      <Section>
         <div className="form-section">{protocolLabel(form.protocol)}</div>
         {snmp ? (
           <>
@@ -349,9 +350,9 @@ export function ConnectionForm({ connection, device, itemName }: ConnectionFormP
             )}
           </Field>
         ) : null}
-      </Column>
+      </Section>
       {isNew ? (
-        <div className="connect-readings form-horizontal" style={LABELS}>
+        <div className="connect-readings form-horizontal form-card form-rows" style={LABELS}>
           <div className="form-section">Readings from the model</div>
           <Field label="Number {n}" required={template?.needsIndex} error={err("index")}>
             {(id) => (
@@ -367,7 +368,7 @@ export function ConnectionForm({ connection, device, itemName }: ConnectionFormP
               />
             )}
           </Field>
-          <span className="control-label text-right">Readings</span>
+          <span className="control-label">Readings</span>
           <div>{readingsText(template, form.protocol)}</div>
         </div>
       ) : null}

@@ -16,6 +16,7 @@ import { Box } from "@/shared/ui/Box";
 import { Button, ToolButton } from "@/shared/ui/Button";
 import { ConfirmDialog } from "@/shared/ui/ConfirmDialog";
 import { Checkbox, Field, Select, TextInput } from "@/shared/ui/Field";
+import { InfoRow, InfoTable } from "@/shared/ui/InfoTable";
 import { Modal } from "@/shared/ui/Modal";
 import { StatusBadge } from "@/shared/ui/Status";
 
@@ -293,14 +294,11 @@ export function UsersPage() {
 
       {editing ? <UserDialog key={editing === "new" ? "new" : editing.id} user={editing === "new" ? null : editing} onClose={() => setEditing(null)} /> : null}
       <ConfirmDialog open={removing !== null} title="Delete user" busy={remove.isPending} onClose={() => setRemoving(null)} onConfirm={() => removing && remove.mutate(removing.id)}>
-        <dl className="props">
-          <dt>User name</dt>
-          <dd>{removing?.username}</dd>
-          <dt>Role</dt>
-          <dd>{removing ? roleLabel(removing.role) : ""}</dd>
-          <dt>Audit log</dt>
-          <dd>Rows kept with the user name</dd>
-        </dl>
+        <InfoTable>
+          <InfoRow label="User name">{removing?.username}</InfoRow>
+          <InfoRow label="Role">{removing ? roleLabel(removing.role) : ""}</InfoRow>
+          <InfoRow label="Audit log">Rows kept with the user name</InfoRow>
+        </InfoTable>
       </ConfirmDialog>
     </SettingsFrame>
   );

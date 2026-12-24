@@ -3,9 +3,11 @@ import type { KeyboardEvent, PointerEvent } from "react";
 
 import { classColor, classLabel } from "@/shared/itemClasses";
 import { LEVEL_COLOR } from "@/shared/thresholds";
+import { DEPTH_FILL, DepthPattern } from "@/shared/ui/DepthPattern";
 
 import { modelImageUrl } from "../api";
 import type { RackElevation as Elevation, RackItem, Reservation } from "../api";
+import type { DeviceArt } from "./devicePictures";
 
 export const U_PX = 14;
 const NUM = 22;
@@ -18,13 +20,18 @@ const SLOT_X = NUM + 2 + STRIP + RAIL;
 export const ELEVATION_WIDTH = SLOT_X + SLOT + RAIL + STRIP + 2 + NUM;
 
 const PRIMARY = "#2b78b0";
+/** An item that has its place but is not there yet. Red is for alarms and conflicts. */
+const PLANNED = { fill: "#e4eff8", ink: "#174a72", dash: "4 3" };
 
-/** Faces an item blocks: "both" rails block front and back. */
-export function blockedFaces(i: Pick<RackItem, "face" | "rails">): Array<"front" | "back"> {
-  return i.rails === "both" ? ["front", "back"] : [i.face ?? "front"];
+/** Faces an item blocks: "both" rails or a full-depth model block front and back. */
+export function blockedFaces(i: Pick<RackItem, "face" | "rails" | "fullDepth">): Array<"front" | "back"> {
+  return i.fullDepth || i.rails === "both" ? ["front", "back"] : [i.face ?? "front"];
 }
 
 export const facesItem = (i: RackItem, face: "front" | "back") => blockedFaces(i).includes(face);
+/** On this face the item is seen from behind: it is mounted on the other one and reaches through the rack. */
+export const throughRack = (i: Pick<RackItem, "face" | "rails" | "fullDepth">, face: "front" | "back") =>
+  Boolean(i.fullDepth) && i.rails !== "both" && (i.face ?? "front") !== face;
 export const canDrag = (i: RackItem) => i.uPosition !== null && (i.mounting === "rackable" || i.mounting === "shelf");
 
 /** y of the top edge of U `u` (U1 is at the bottom). */
@@ -37,7 +44,7 @@ export function uAt(totalU: number, y: number, h: number): number {
 }
 
 /** What the position checks need to know about an item. */
-export type Placeable = Pick<RackItem, "id" | "ruHeight" | "mounting" | "face" | "rails">;
+export type Placeable = Pick<RackItem, "id" | "ruHeight" | "mounting" | "face" | "rails" | "fullDepth">;
 
 /** What a move of `item` to `u` would hit, as the server checks it: another rackable item on a shared face, or a live reservation. */
 export function conflictAt(data: Elevation, item: Placeable, u: number): string | null {
@@ -72,6 +79,8 @@ export function placeAt(data: Elevation, item: Placeable, row: number): { u: num
 export interface Placing extends Placeable {
   name: string;
   itemClass: string;
+  modelName?: string | null;
+  status?: string;
   u: number | null;
   onPlace: (u: number, face: "front" | "back") => void;
 }
@@ -88,6 +97,8 @@ interface RackElevationProps {
   onActive?: (id: number | null) => void;
   /** Model pictures where the model has one for this face. */
   images?: boolean;
+  /** Draws the devices as they look, with their name on a label. */
+  art?: DeviceArt | null;
   /** Items can be dragged (or moved with ↑ ↓) to another U. */
   editable?: boolean;
   onMove?: (item: RackItem, u: number) => void;
@@ -95,12 +106,63 @@ interface RackElevationProps {
   /** Click on a free U (editable only). */
   onFreeU?: (u: number) => void;
   placing?: Placing | null;
+  /** A sensor on the front or back of the rack, at its position ("front_top" … "rear_bottom"). */
+  sensor?: { name: string; position: string } | null;
   /** Size of the drawing; 1 is 14 px for each U. */
   scale?: number;
 }
 
 /** Height of the drawing at scale 1. */
 export const elevationHeight = (totalU: number) => totalU * U_PX + TOP * 2;
+
+/** Height of a sensor on the door, as a share of the rack from the top. */
+const SENSOR_AT: Record<string, number> = { top: 0.1, mid: 0.5, bottom: 0.9 };
+
+const shortName = (name: string) => (name.length > 20 ? `${name.slice(0, 19)}…` : name);
+
+/** Name of the chosen vertical PDU, beside its strip, where the strip is too narrow to carry it. */
+function StripLabel({ name, side, y }: { name: string; side: "left" | "right"; y: number }) {
+  const w = SLOT - 40;
+  const x = side === "left" ? SLOT_X : SLOT_X + SLOT - w;
+  const edge = side === "left" ? x : x + w;
+  const out = side === "left" ? -RAIL - 2 : RAIL + 2;
+  return (
+    <g pointerEvents="none" data-slot="strip-label">
+      <path d={`M${edge + out} ${y} L${edge} ${y - 6} L${edge} ${y + 6} Z`} fill={PRIMARY} />
+      <rect x={x} y={y - 12} width={w} height={24} fill="#ffffff" stroke={PRIMARY} strokeWidth={2} />
+      <text x={x + w / 2} y={y + 4} textAnchor="middle" fontSize={11} fontWeight={700} fill="#1f262d">
+        {shortName(name)}
+      </text>
+    </g>
+  );
+}
+
+/** Name of a device on its picture. */
+function NameLabel({ name, y }: { name: string; y: number }) {
+  const shown = name.length > 24 ? `${name.slice(0, 23)}…` : name;
+  return (
+    <g pointerEvents="none" data-slot="name-label">
+      <rect x={SLOT_X + 3} y={y + 1.5} width={shown.length * 5.7 + 8} height={U_PX - 3} fill="#0b0d0f" />
+      <text x={SLOT_X + 7} y={y + U_PX / 2 + 3.3} fontSize={9.5} fontWeight={600} fill="#ffffff">
+        {shown}
+      </text>
+    </g>
+  );
+}
+
+function SensorMark({ name, position, height }: { name: string; position: string; height: number }) {
+  const y = TOP + height * (SENSOR_AT[position.split("_")[1] ?? ""] ?? 0.5);
+  const x = SLOT_X + 22;
+  return (
+    <g pointerEvents="none" role="img" aria-label={`${name}, ${position.replace("_", " ")}`}>
+      <rect x={x - 14} y={y - 12} width={SLOT - 16} height={24} fill="#ffffff" stroke={PRIMARY} strokeWidth={2} />
+      <circle cx={x} cy={y} r={6} fill={classColor("sensor")} stroke={PRIMARY} strokeWidth={2} />
+      <text x={x + 14} y={y + 4} fontSize={11} fontWeight={700} fill="#1f262d">
+        {shortName(name)}
+      </text>
+    </g>
+  );
+}
 
 interface Drag {
   item: RackItem;
@@ -113,9 +175,9 @@ interface Drag {
 function Hatch() {
   return (
     <defs>
-      <pattern id="rack-hatch" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
-        <rect width="6" height="6" fill="#fff7e6" />
-        <line x1="0" y1="0" x2="0" y2="6" stroke="#d9a441" strokeWidth="2" />
+      <pattern id="rack-hatch" width="8" height="8" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+        <rect width="8" height="8" fill="#fff4cc" />
+        <line x1="0" y1="0" x2="0" y2="8" stroke="#e5ac1b" strokeWidth="1.6" />
       </pattern>
     </defs>
   );
@@ -127,9 +189,9 @@ function ReservationBlock({ r, totalU }: { r: Reservation; totalU: number }) {
   return (
     <g opacity={r.expired ? 0.45 : 1}>
       <title>{`Reserved U${r.uFrom}–${r.uTo}${r.reservedFor ? `  ${r.reservedFor}` : ""}${r.expired ? "  expired" : ""}`}</title>
-      <rect x={SLOT_X + 1} y={y + 0.5} width={SLOT - 2} height={h - 1} fill="url(#rack-hatch)" stroke="#c9922b" />
+      <rect x={SLOT_X + 1} y={y + 0.5} width={SLOT - 2} height={h - 1} fill="url(#rack-hatch)" stroke="#dba011" />
       {h >= 12 ? (
-        <text x={SLOT_X + SLOT / 2} y={y + Math.min(h, U_PX) / 2 + 3.5} textAnchor="middle" fontSize={9.5} fill="#6b4a0c" pointerEvents="none">
+        <text x={SLOT_X + SLOT / 2} y={y + Math.min(h, U_PX) / 2 + 3.5} textAnchor="middle" fontSize={9.5} fontWeight={600} fill="#1f262d" stroke="#fff4cc" strokeWidth={3} paintOrder="stroke" pointerEvents="none">
           {r.reservedFor ? `Reserved  ${r.reservedFor}` : "Reserved"}
         </text>
       ) : null}
@@ -137,8 +199,8 @@ function ReservationBlock({ r, totalU }: { r: Reservation; totalU: number }) {
   );
 }
 
-/** Rack elevation (one face): U numbers, items by class colour, planned items outlined red, zero-U strips, hatched reservations. */
-export function RackElevation({ data, face, highlightId, paleOthers, activeId, onActive, images, editable, onMove, onOpen, onFreeU, placing, scale = 1 }: RackElevationProps) {
+/** Rack elevation (one face): U numbers, items by class colour, full-depth items striped on the face behind them, planned items pale with a dashed outline, zero-U strips, hatched reservations. */
+export function RackElevation({ data, face, highlightId, paleOthers, activeId, onActive, images, art, editable, onMove, onOpen, onFreeU, placing, sensor, scale = 1 }: RackElevationProps) {
   const svgRef = useRef<SVGSVGElement>(null);
   const [drag, setDrag] = useState<Drag | null>(null);
   const pale = (id: number) => paleOthers && id !== highlightId && id !== activeId;
@@ -214,8 +276,13 @@ export function RackElevation({ data, face, highlightId, paleOthers, activeId, o
       onPointerCancel={() => setDrag(null)}
     >
       <Hatch />
+      <DepthPattern />
       {/* frame, rails and slots */}
-      <rect x={NUM + 2} y={TOP - 3} width={ELEVATION_WIDTH - (NUM + 2) * 2} height={height + 6} fill="#3a4046" rx={2} />
+      <rect x={NUM + 2} y={TOP - 3} width={ELEVATION_WIDTH - (NUM + 2) * 2} height={height + 6} fill="#1d2124" rx={1} />
+      <g fill="#33393e" pointerEvents="none">
+        <rect x={SLOT_X - RAIL} y={TOP} width={RAIL - 1} height={height} />
+        <rect x={SLOT_X + SLOT + 1} y={TOP} width={RAIL - 1} height={height} />
+      </g>
       <rect
         x={SLOT_X}
         y={TOP}
@@ -233,16 +300,16 @@ export function RackElevation({ data, face, highlightId, paleOthers, activeId, o
         onPointerLeave={candidate ? () => setHoverRow(null) : undefined}
         style={candidate ? { cursor: "pointer" } : editable && onFreeU ? { cursor: "copy" } : undefined}
       />
-      <g stroke="#dfe3e8" shapeRendering="crispEdges" pointerEvents="none">
+      <g stroke="#ccd4dd" shapeRendering="crispEdges" pointerEvents="none">
         {Array.from({ length: totalU - 1 }, (_, i) => (
           <line key={i} x1={SLOT_X} x2={SLOT_X + SLOT} y1={TOP + (i + 1) * U_PX} y2={TOP + (i + 1) * U_PX} />
         ))}
       </g>
-      <g fill="#5d646b" pointerEvents="none">
+      <g fill="#f1f3f5" stroke="#0b0d0f" strokeWidth={0.6} pointerEvents="none">
         {Array.from({ length: totalU }, (_, i) => (
           <g key={i}>
-            <rect x={SLOT_X - RAIL + 2} y={TOP + i * U_PX + U_PX / 2 - 1.5} width={3} height={3} fill="#9aa1a8" />
-            <rect x={SLOT_X + SLOT + RAIL - 5} y={TOP + i * U_PX + U_PX / 2 - 1.5} width={3} height={3} fill="#9aa1a8" />
+            <rect x={SLOT_X - RAIL + 1.9} y={TOP + i * U_PX + U_PX / 2 - 1.6} width={3.2} height={3.2} />
+            <rect x={SLOT_X + SLOT + RAIL - 5.1} y={TOP + i * U_PX + U_PX / 2 - 1.6} width={3.2} height={3.2} />
           </g>
         ))}
       </g>
@@ -269,12 +336,15 @@ export function RackElevation({ data, face, highlightId, paleOthers, activeId, o
         .sort((a, b) => Number(facesItem(a, face)) - Number(facesItem(b, face)))
         .map((i) => {
           const facing = facesItem(i, face);
+          const striped = throughRack(i, face);
           const dragging = drag?.moved && drag.item.id === i.id;
           const y = uTop(totalU, i.uPosition! + i.ruHeight - 1);
           const h = i.ruHeight * U_PX;
           const image = images && facing && i.modelId !== null && (face === "front" ? i.hasFrontImage : i.hasRearImage);
+          const look = !image && facing && art ? art.platePicture(i, face !== (i.face ?? "front"), SLOT - 2, h - 1) : null;
           const highlighted = i.id === highlightId || i.id === activeId;
           const planned = i.status === "planned";
+          const ink = !facing || (striped && !look) ? "#333a41" : planned ? PLANNED.ink : "#ffffff";
           const draggable = editable && facing && canDrag(i);
           return (
             <g
@@ -293,24 +363,33 @@ export function RackElevation({ data, face, highlightId, paleOthers, activeId, o
               {image ? (
                 <image href={modelImageUrl(i.modelId!, face)} x={SLOT_X + 1} y={y + 0.5} width={SLOT - 2} height={h - 1} preserveAspectRatio="none" />
               ) : (
-                <rect x={SLOT_X + 1} y={y + 0.5} width={SLOT - 2} height={h - 1} fill={classColor(i.itemClass)} />
+                <rect x={SLOT_X + 1} y={y + 0.5} width={SLOT - 2} height={h - 1} fill={striped ? DEPTH_FILL : planned ? PLANNED.fill : classColor(i.itemClass)} />
               )}
+              {look ? <image href={look} x={SLOT_X + 1} y={y + 0.5} width={SLOT - 2} height={h - 1} preserveAspectRatio="none" /> : null}
               <rect
                 x={SLOT_X + (planned || highlighted ? 2 : 1)}
                 y={y + (planned || highlighted ? 1.5 : 0.5)}
                 width={SLOT - (planned || highlighted ? 4 : 2)}
                 height={h - (planned || highlighted ? 3 : 1)}
                 fill="none"
-                stroke={highlighted ? PRIMARY : planned ? LEVEL_COLOR.crit : "rgb(0 0 0 / 0.35)"}
+                stroke={highlighted || planned ? PRIMARY : "rgb(0 0 0 / 0.35)"}
                 strokeWidth={highlighted ? 3 : planned ? 2 : 1}
+                strokeDasharray={planned && !highlighted ? PLANNED.dash : undefined}
               />
-              {!image ? (
-                <text x={SLOT_X + 8} y={y + Math.min(h, U_PX) / 2 + 3.5} fontSize={10} fill="#ffffff" pointerEvents="none">
+              {/* beside the name, where that leaves room */}
+              {planned && facing && !image && i.name.length <= 20 ? (
+                <text x={SLOT_X + SLOT - 8} y={y + Math.min(h, U_PX) / 2 + 3.5} textAnchor="end" fontSize={9} fontWeight={look ? 600 : undefined} fill={ink} pointerEvents="none">
+                  Planned
+                </text>
+              ) : null}
+              {look ? <NameLabel name={i.name} y={y} /> : null}
+              {!image && !look ? (
+                <text x={SLOT_X + 8} y={y + Math.min(h, U_PX) / 2 + 3.5} fontSize={10} fill={ink} pointerEvents="none">
                   {i.name}
                 </text>
               ) : null}
-              {!image && h >= U_PX * 2 && i.modelName ? (
-                <text x={SLOT_X + 8} y={y + U_PX + 9} fontSize={9} fill="rgb(255 255 255 / 0.8)" pointerEvents="none">
+              {!image && !look && h >= U_PX * 2 && i.modelName ? (
+                <text x={SLOT_X + 8} y={y + U_PX + 9} fontSize={9} fill={ink} fillOpacity={0.8} pointerEvents="none">
                   {i.modelName}
                 </text>
               ) : null}
@@ -325,13 +404,27 @@ export function RackElevation({ data, face, highlightId, paleOthers, activeId, o
             y={uTop(totalU, placedU + placing.ruHeight - 1) + 1.5}
             width={SLOT - 4}
             height={placing.ruHeight * U_PX - 3}
-            fill={placedConflict ? "#fbe3e0" : classColor(placing.itemClass)}
+            fill={placedConflict ? "#fbe3e0" : throughRack(placing, face) ? DEPTH_FILL : classColor(placing.itemClass)}
             stroke={placedConflict ? LEVEL_COLOR.crit : PRIMARY}
             strokeWidth={3}
           />
-          <text x={SLOT_X + 8} y={uTop(totalU, placedU + placing.ruHeight - 1) + U_PX / 2 + 3.5} fontSize={10} fill={placedConflict ? "#8f1f12" : "#ffffff"}>
-            {placing.name}
-          </text>
+          {art && !placedConflict ? (
+            <>
+              <image
+                href={art.platePicture(placing, face !== (placing.face ?? "front"), SLOT - 2, placing.ruHeight * U_PX - 1)}
+                x={SLOT_X + 3.5}
+                y={uTop(totalU, placedU + placing.ruHeight - 1) + 3}
+                width={SLOT - 7}
+                height={placing.ruHeight * U_PX - 6}
+                preserveAspectRatio="none"
+              />
+              <NameLabel name={placing.name} y={uTop(totalU, placedU + placing.ruHeight - 1)} />
+            </>
+          ) : (
+            <text x={SLOT_X + 8} y={uTop(totalU, placedU + placing.ruHeight - 1) + U_PX / 2 + 3.5} fontSize={10} fill={placedConflict ? "#8f1f12" : throughRack(placing, face) ? "#333a41" : "#ffffff"}>
+              {placing.name}
+            </text>
+          )}
         </g>
       ) : null}
 
@@ -382,16 +475,21 @@ export function RackElevation({ data, face, highlightId, paleOthers, activeId, o
               y={TOP + 2}
               width={w - 2}
               height={height - 4}
-              fill={classColor(i.itemClass)}
-              stroke={i.id === highlightId ? PRIMARY : i.status === "planned" ? LEVEL_COLOR.crit : "rgb(0 0 0 / 0.35)"}
+              fill={i.id === highlightId ? (w < 10 ? PRIMARY : classColor(i.itemClass)) : i.status === "planned" ? PLANNED.fill : classColor(i.itemClass)}
+              stroke={i.id === highlightId || i.status === "planned" ? PRIMARY : "rgb(0 0 0 / 0.35)"}
+              strokeDasharray={i.id !== highlightId && i.status === "planned" ? PLANNED.dash : undefined}
               strokeWidth={i.id === highlightId ? 2.5 : i.status === "planned" ? 2 : 1}
             />
+            {art ? <image href={art.powerStripPicture(w - 2, height - 4)} x={x0 + n * w + 1} y={TOP + 2} width={w - 2} height={height - 4} preserveAspectRatio="none" opacity={i.status === "planned" ? 0.45 : 1} pointerEvents="none" /> : null}
+            {art && w >= 10 ? (
+              <rect x={x0 + n * w + 2} y={TOP + height / 2 - (i.name.length * 5.2 + 8) / 2} width={w - 4} height={i.name.length * 5.2 + 8} fill="#0b0d0f" pointerEvents="none" />
+            ) : null}
             {w >= 10 ? (
               <text
                 transform={`translate(${x0 + n * w + w / 2 + 3}, ${TOP + height / 2}) rotate(-90)`}
                 textAnchor="middle"
                 fontSize={9}
-                fill="#ffffff"
+                fill={!art && i.id !== highlightId && i.status === "planned" ? PLANNED.ink : "#ffffff"}
                 pointerEvents="none"
               >
                 {i.name}
@@ -400,6 +498,11 @@ export function RackElevation({ data, face, highlightId, paleOthers, activeId, o
           </g>
         ));
       })}
+      {strips.map(({ s, items }) => {
+        const chosen = items.length > 1 ? items.find((i) => i.id === highlightId) : undefined;
+        return chosen ? <StripLabel key={s} name={chosen.name} side={s} y={TOP + height / 2} /> : null;
+      })}
+      {sensor && sensor.position.startsWith("rear") === (face === "back") ? <SensorMark {...sensor} height={height} /> : null}
     </svg>
   );
 }

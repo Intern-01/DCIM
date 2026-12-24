@@ -10,6 +10,9 @@ export const ATTACHMENT_KINDS = ["photo", "datasheet", "manual", "warranty", "ot
 /** Classes with power details (rating, voltages, phase…). */
 export const POWER_CLASSES = ["ups", "generator", "floor_pdu", "rack_pdu"];
 
+/** In place of a class in a filter: everything that is not a rack. */
+export const DEVICES = "device";
+
 export interface ItemRow {
   id: number;
   name: string;
@@ -27,6 +30,10 @@ export interface ItemRow {
   /** Cabinets, in the by-location list only: U that hold an item, and the height of the cabinet. */
   usedU?: number | null;
   totalU?: number | null;
+  /** Cabinets, in the by-location list only: measured by the rack PDUs, budgeted for the contents, and the limit. */
+  measuredKw?: number | null;
+  budgetedKw?: number | null;
+  powerLimitKw?: number | null;
   uPosition: number | null;
   face: string | null;
   serialNo: string | null;
@@ -115,6 +122,7 @@ export interface Item {
   installDate: string | null;
   warrantyExpiry: string | null;
   vendor: string | null;
+  notes: string | null;
   customFields: CustomValues;
   cabinet: CabinetDetails | null;
   power: PowerDetails | null;
@@ -152,6 +160,7 @@ export interface ItemWrite {
   installDate: string | null;
   warrantyExpiry: string | null;
   vendor: string | null;
+  notes: string | null;
   size: Size | null;
   customFields: CustomValues;
   cabinet: { rowId: number | null; maxWeightKg: number | null; powerLimitKw: number | null } | null;
@@ -165,7 +174,7 @@ export function toWrite(i: Item): ItemWrite {
     cabinetId: i.cabinetId, uPosition: i.uPosition, face: i.face, rails: i.rails, zeroUSide: i.zeroUSide, sensorPosition: i.sensorPosition,
     serialNo: i.serialNo, assetTag: i.assetTag, function: i.function, owner: i.owner, department: i.department, customer: i.customer,
     hostname: i.hostname, mgmtIp: i.mgmtIp, budgetedW: i.budgetedW, status: i.status, poNo: i.poNo, purchaseDate: i.purchaseDate,
-    installDate: i.installDate, warrantyExpiry: i.warrantyExpiry, vendor: i.vendor, size: i.size ?? null, customFields: i.customFields ?? {},
+    installDate: i.installDate, warrantyExpiry: i.warrantyExpiry, vendor: i.vendor, notes: i.notes, size: i.size ?? null, customFields: i.customFields ?? {},
     cabinet: i.itemClass === "cabinet" ? { rowId: i.cabinet?.rowId ?? null, maxWeightKg: i.cabinet?.maxWeightKg ?? null, powerLimitKw: i.cabinet?.powerLimitKw ?? null } : null,
     power: POWER_CLASSES.includes(i.itemClass) ? i.power : null,
   };
@@ -277,6 +286,8 @@ export interface RackItem {
   ruHeight: number;
   face: "front" | "back" | null;
   rails: "front" | "back" | "both" | null;
+  /** The model is as deep as the rack: the item blocks the other face too. */
+  fullDepth?: boolean;
   zeroUSide: "left" | "right" | null;
   budgetedW: number | null;
   weightKg: number | null;
@@ -333,6 +344,7 @@ export interface RackElevation {
   unpositioned: RackItem[];
   reservations: Reservation[];
   summary: RackSummary;
+  status: string;
   /** Outside size from the cabinet's model. */
   widthMm?: number | null;
   depthMm?: number | null;
@@ -340,7 +352,16 @@ export interface RackElevation {
 
 export const elevationKey = (cabinetId: number) => ["elevation", cabinetId] as const;
 export const getRackElevation = (cabinetId: number, signal?: AbortSignal) => apiFetch<RackElevation>(`/api/racks/${cabinetId}/elevation`, { signal });
-export const createReservation = (cabinetId: number, body: { uFrom: number; uTo: number; face: string; reservedFor: string | null }) =>
+export interface RackRow {
+  /** Null: the racks of the room that stand in no row. */
+  rowName: string | null;
+  locationPath: string;
+  racks: RackElevation[];
+}
+
+export const rackRowKey = (cabinetId: number) => ["elevation", cabinetId, "row"] as const;
+export const getRackRow = (cabinetId: number, signal?: AbortSignal) => apiFetch<RackRow>(`/api/racks/${cabinetId}/row`, { signal });
+export const createReservation = (cabinetId: number, body: { uFrom: number; uTo: number; face: string; reservedFor: string | null; expiresAt: string | null }) =>
   apiFetch<Reservation>(`/api/racks/${cabinetId}/reservations`, { method: "POST", body });
 export const deleteReservation = (id: number) => apiFetch<void>(`/api/reservations/${id}`, { method: "DELETE" });
 export const modelImageUrl = (modelId: number, face: "front" | "back") => apiUrl(`/api/models/${modelId}/image`, { face: face === "back" ? "rear" : "front" });

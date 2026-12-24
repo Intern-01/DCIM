@@ -35,7 +35,7 @@ public sealed class ImportExportService(DcimDbContext db, ItemService items)
         "Name*", "Class*", "Make*", "Model*", "Location*", "Rack", "U position", "Face", "Rails", "Zero-U side", "Status",
         "Alias", "Serial no", "Asset tag", "Hostname", "Mgmt IP", "Function", "Owner", "Department", "Customer", "Vendor",
         "PO no", "Purchase date", "Install date", "Warranty expiry", "Budgeted W", "Row", "Power limit kW", "Max weight kg",
-        "Width mm", "Depth mm", "Height mm",
+        "Width mm", "Depth mm", "Height mm", "Notes",
     ];
 
     private const string CustomPrefix = "CF: ";
@@ -119,7 +119,7 @@ public sealed class ImportExportService(DcimDbContext db, ItemService items)
                 i.Id, i.Name, FileClass(i.ItemClass), l.MakeName, l.ModelName, locNames.GetValueOrDefault(i.LocationId), l.CabinetName, i.UPosition, i.Face,
                 i.Rails, i.ZeroUSide, i.Status, i.Alias, i.SerialNo, i.AssetTag, i.Hostname, i.MgmtIp, i.Function, i.Owner, i.Department,
                 i.Customer, i.Vendor, i.PoNo, i.PurchaseDate, i.InstallDate, i.WarrantyExpiry, i.BudgetedW, cab?.RowName, cab?.PowerLimitKw, cab?.MaxWeightKg,
-                i.WidthMm, i.DepthMm, i.HeightMm,
+                i.WidthMm, i.DepthMm, i.HeightMm, i.Notes,
             };
             foreach (var d in defs)
                 cells.Add(custom.TryGetProperty(d.Id.ToString(CultureInfo.InvariantCulture), out var v)
@@ -267,7 +267,7 @@ public sealed class ImportExportService(DcimDbContext db, ItemService items)
             Alias = Get("Alias"), SerialNo = Get("Serial no"), AssetTag = Get("Asset tag"), Hostname = Get("Hostname"), MgmtIp = Get("Mgmt IP"),
             Function = Get("Function"), Owner = Get("Owner"), Department = Get("Department"), Customer = Get("Customer"), Vendor = Get("Vendor"),
             PoNo = Get("PO no"), PurchaseDate = Date("Purchase date"), InstallDate = Date("Install date"), WarrantyExpiry = Date("Warranty expiry"),
-            BudgetedW = Num("Budgeted W"), CustomFields = custom, Size = size,
+            BudgetedW = Num("Budgeted W"), CustomFields = custom, Size = size, Notes = Get("Notes"),
             Cabinet = isCabinet ? new CabinetWriteDto(rowId, weight, limit) : null,
         };
         if (!isCabinet && (rowId is not null || limit is not null || weight is not null)) Err("Row", "Row, power limit and max weight only apply to racks.");
@@ -289,6 +289,7 @@ public sealed class ImportExportService(DcimDbContext db, ItemService items)
     private static string ColumnOf(string field) => field switch
     {
         "cabinetId" => "Rack",
+        "assetTag" => "Asset tag",
         "cabinet.rowId" => "Row",
         "cabinet.powerLimitKw" => "Power limit kW",
         "cabinet.maxWeightKg" => "Max weight kg",

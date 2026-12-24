@@ -9,6 +9,7 @@ import { errorMessage } from "@/shared/api/apiFetch";
 import { formatNumber, formatTime, formatValue } from "@/shared/format";
 import { classLabel } from "@/shared/itemClasses";
 import { ButtonGroup } from "@/shared/ui/Button";
+import { InfoRow, InfoTable } from "@/shared/ui/InfoTable";
 import { Modal } from "@/shared/ui/Modal";
 import { StatusBadge } from "@/shared/ui/Status";
 
@@ -171,38 +172,22 @@ export default function EquipmentPopup({ unit, roomId, onRoom, onClose }: Equipm
           <div className="section-head">
             <h3 className="section-title">Asset</h3>
           </div>
-          <dl className="props">
-            <dt>Name</dt>
-            <dd>
+          <InfoTable>
+            <InfoRow label="Name">
               <Link to={`/assets/${unit.id}`}>{unit.name}</Link>
-            </dd>
-            <dt>Model</dt>
-            <dd>{[unit.makeName, unit.modelName].filter(Boolean).join(" ") || "—"}</dd>
-            <dt>Status</dt>
-            <dd>
+            </InfoRow>
+            <InfoRow label="Model">{[unit.makeName, unit.modelName].filter(Boolean).join(" ") || "—"}</InfoRow>
+            <InfoRow label="Status">
               <StatusBadge status={unit.status} />
-            </dd>
-            {unit.customer ? (
-              <>
-                <dt>Customer</dt>
-                <dd>{unit.customer}</dd>
-              </>
-            ) : null}
+            </InfoRow>
+            {unit.customer ? <InfoRow label="Customer">{unit.customer}</InfoRow> : null}
             {unit.commStatus !== "none" ? (
-              <>
-                <dt>Device</dt>
-                <dd>
-                  <StatusBadge status={unit.commStatus} />
-                </dd>
-              </>
+              <InfoRow label="Device">
+              <StatusBadge status={unit.commStatus} />
+              </InfoRow>
             ) : null}
-            {lastRead ? (
-              <>
-                <dt>Last read</dt>
-                <dd>{formatTime(lastRead)}</dd>
-              </>
-            ) : null}
-          </dl>
+            {lastRead ? <InfoRow label="Last read">{formatTime(lastRead)}</InfoRow> : null}
+          </InfoTable>
         </div>
         <Unit3D itemClass={unit.itemClass} make={unit.makeName} widthMm={unit.widthMm} heightMm={unit.heightMm} depthMm={unit.depthMm} views />
       </div>

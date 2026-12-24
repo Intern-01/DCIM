@@ -14,15 +14,23 @@ import type { ColourMode, ModeThresholds } from "../colours";
 import { AISLE_COLOR } from "../colours";
 import { frontEdge, rectOf } from "../geometry";
 import type { PlacementCheck, TileRect } from "../geometry";
-import { areaNameSpot, areaWalls } from "../areas";
+import { areaNameSpot, areaWalls, doorLeaves, wallsOf } from "../areas";
+import type { DoorGap } from "../areas";
 import { heatmapCanvas, heatPoints, heatZones } from "../heatmap";
 import type { HeatmapKind } from "../heatmap";
 
-/** Outline of a drag with the Floor vent tool. */
-export interface VentDraft {
+/** Outline of a drag with the Floor vent or the Area tool. */
+export interface BoxDraft {
   rect: TileRect;
   label: string;
+  /** Drawn red: the drag takes something away. */
   remove: boolean;
+}
+
+/** An area of the plan, or one of its doors (its place in the area's list). */
+export interface AreaPart {
+  areaId: number;
+  door: number | null;
 }
 
 export interface Ghost {
@@ -59,9 +67,15 @@ interface FloorMap2DProps {
   /** Set while a tool is active: tiles react instead of objects. */
   onTileHover?: (tile: Tile | null) => void;
   onTileClick?: (tile: Tile) => void;
-  /** Floor vent tool: a press on the floor, which may become a drag. */
+  /** Floor vent and Area tools: a press on the floor, which may become a drag. */
   onFloorPress?: (e: PointerEvent) => void;
-  ventDraft?: VentDraft | null;
+  boxDraft?: BoxDraft | null;
+  /** Edit mode: areas and doors can be chosen and dragged. */
+  onPickPart?: (part: AreaPart) => void;
+  onGrabPart?: (part: AreaPart, e: PointerEvent) => void;
+  selectedPart?: AreaPart | null;
+  /** Door tool: the door under the pointer. */
+  doorDraft?: { gap: DoorGap; ok: boolean } | null;
   /** Calibration: clicks report a point in metres from the room's top-left corner. */
   onPointClick?: (xM: number, yM: number) => void;
   /** Calibration points (metres), drawn as markers joined by a line. */
@@ -75,10 +89,26 @@ const GRID_LINE = "#dfe3e8";
 const INK = "#1d2327";
 const AISLE = { cold: { fill: AISLE_COLOR.cold, ink: "#174a72", label: "Cold aisle" }, hot: { fill: AISLE_COLOR.hot, ink: "#8c2a20", label: "Hot aisle" } } as const;
 const FED = "#2b78b0";
+const WALL_INK = "#3d464e";
+const PICKED = "#0b6fc6";
+
+/** A door on the plan: its leaf standing open and the way it swings. */
+function DoorMark({ gap, pxPerM, ink }: { gap: DoorGap; pxPerM: number; ink: string }) {
+  const at = ([x, y]: [number, number]) => `${(x * pxPerM).toFixed(1)} ${(y * pxPerM).toFixed(1)}`;
+  return doorLeaves(gap).map((leaf, i) => {
+    const r = (leaf.radius * pxPerM).toFixed(1);
+    return (
+      <g key={i} fill="none" stroke={ink}>
+        <path d={`M${at(leaf.open)}A${r} ${r} 0 0 ${leaf.sweep} ${at(leaf.shut)}`} strokeWidth={1} strokeDasharray="3 2" />
+        <path d={`M${at(leaf.hinge)}L${at(leaf.open)}`} strokeWidth={gap.kind === "wall" ? 3 : 2} />
+      </g>
+    );
+  });
+}
 
 /** 2D floor map: tile grid with column letters and row numbers, room drawing, heatmap, objects, sensor pins and the edit ghost. */
 export function FloorMap2D({
-  ref, scene, mode, thresholds, heatmap, showSensors, backgroundUrl, zoom, selectedId, onSelect, ghost, onGrab, movingId, onTileHover, onTileClick, onFloorPress, ventDraft, onPointClick, marks, fed,
+  ref, scene, mode, thresholds, heatmap, showSensors, backgroundUrl, zoom, selectedId, onSelect, ghost, onGrab, movingId, onTileHover, onTileClick, onFloorPress, boxDraft, onPickPart, onGrabPart, selectedPart, doorDraft, onPointClick, marks, fed,
 }: FloorMap2DProps) {
   const [boxRef, box] = useElementSize<HTMLDivElement>();
   const { grid } = scene;
@@ -96,6 +126,9 @@ export function FloorMap2D({
     return heatmapCanvas(heatPoints(scene.objects, heatmap), grid.cols, grid.rows, heatmap, heatZones({ areas: scene.areas, grid }))?.toDataURL() ?? null;
   }, [heatmap, scene.objects, scene.areas, grid]);
   const walls = useMemo(() => areaWalls(scene.areas ?? []), [scene.areas]);
+  // small areas last: one inside another stays within reach
+  const areasBySize = useMemo(() => [...(scene.areas ?? [])].sort((a, b) => b.lengthM * b.widthM - a.lengthM * a.widthM), [scene.areas]);
+  const pickedArea = scene.areas?.find((a) => a.id === selectedPart?.areaId);
   // The heat map has its own colours, so the aisles are left out while it is on.
   const aisles = useMemo(() => (heatmap === "off" ? aislesOf({ objects: scene.objects, areas: scene.areas, grid, vents: scene.vents }) : []), [heatmap, scene.objects, scene.areas, grid, scene.vents]);
   const ventPath = useMemo(() => {
@@ -190,6 +223,39 @@ export function FloorMap2D({
             ))}
           </g>
           <path d={ventPath} fill="#ffffff" fillOpacity={0.55} stroke="#2b78b0" strokeWidth={1} pointerEvents="none" />
+          {onPickPart
+            ? areasBySize.map((a) => {
+                const picked = pickedArea === a && selectedPart?.door === null;
+                const pick = () => onPickPart({ areaId: a.id, door: null });
+                return (
+                  <rect
+                    key={a.id}
+                    x={a.leftM * pxPerM}
+                    y={a.topM * pxPerM}
+                    width={a.lengthM * pxPerM}
+                    height={a.widthM * pxPerM}
+                    className="map-part"
+                    fill={picked ? "rgb(11 111 198 / 0.09)" : "transparent"}
+                    role="button"
+                    tabIndex={0}
+                    aria-label={`${a.name} area`}
+                    aria-pressed={picked}
+                    style={{ cursor: picked ? "move" : "pointer", touchAction: picked ? "none" : undefined }}
+                    onPointerDown={picked && onGrabPart ? (e) => onGrabPart({ areaId: a.id, door: null }, e) : undefined}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      pick();
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" || e.key === " ") {
+                        e.preventDefault();
+                        pick();
+                      }
+                    }}
+                  />
+                );
+              })
+            : null}
           <g fontSize={11} fontWeight={700} textAnchor="middle" dominantBaseline="central" stroke="#ffffff" strokeWidth={3} paintOrder="stroke" pointerEvents="none">
             {aisles.map((a) => {
               const upright = a.box.rows > a.box.cols;
@@ -228,12 +294,32 @@ export function FloorMap2D({
                 y1={(p.across ? p.at : p.from) * pxPerM}
                 x2={(p.across ? p.to : p.at) * pxPerM}
                 y2={(p.across ? p.at : p.to) * pxPerM}
-                stroke="#3d464e"
+                stroke={WALL_INK}
                 strokeWidth={p.kind === "wall" ? 4 : 1.5}
                 strokeDasharray={p.kind === "fence" ? "7 4" : undefined}
                 strokeLinecap={p.kind === "wall" ? "square" : undefined}
               />
             ))}
+            {walls.doors.map((d) => (
+              <DoorMark key={`${d.areaId}-${d.index}`} gap={d} pxPerM={pxPerM} ink={selectedPart?.areaId === d.areaId && selectedPart.door === d.index ? PICKED : WALL_INK} />
+            ))}
+            {pickedArea && selectedPart?.door === null && pickedArea.boundary !== "none"
+              ? wallsOf(pickedArea, walls.pieces).map((p) => (
+                  <line
+                    key={`${p.across}${p.at}${p.from}`}
+                    x1={(p.across ? p.from : p.at) * pxPerM}
+                    y1={(p.across ? p.at : p.from) * pxPerM}
+                    x2={(p.across ? p.to : p.at) * pxPerM}
+                    y2={(p.across ? p.at : p.to) * pxPerM}
+                    stroke={PICKED}
+                    strokeWidth={4}
+                    strokeLinecap="square"
+                  />
+                ))
+              : null}
+            {pickedArea && selectedPart?.door === null && pickedArea.boundary === "none" ? (
+              <rect x={pickedArea.leftM * pxPerM} y={pickedArea.topM * pxPerM} width={pickedArea.lengthM * pxPerM} height={pickedArea.widthM * pxPerM} fill="none" stroke={PICKED} strokeWidth={2.5} />
+            ) : null}
           </g>
 
           {placed.map((o) => {
@@ -366,6 +452,63 @@ export function FloorMap2D({
               })
             : null}
 
+          {onPickPart
+            ? walls.doors.map((d) => {
+                const part = { areaId: d.areaId, door: d.index };
+                const size = (d.to - d.from) * pxPerM;
+                const [x, y] = d.across ? [d.from * pxPerM, d.at * pxPerM - 8] : [d.at * pxPerM - 8, d.from * pxPerM];
+                const at = ([mx, my]: [number, number]) => `${mx * pxPerM} ${my * pxPerM}`;
+                return (
+                  <g
+                    key={`${d.areaId}-${d.index}`}
+                    className="map-part"
+                    fill="transparent"
+                    role="button"
+                    tabIndex={0}
+                    aria-label={`${scene.areas!.find((a) => a.id === d.areaId)!.name} door ${d.index + 1}`}
+                    aria-pressed={selectedPart?.areaId === d.areaId && selectedPart.door === d.index}
+                    style={{ cursor: d.across ? "ew-resize" : "ns-resize", touchAction: "none" }}
+                    onPointerDown={onGrabPart ? (e) => onGrabPart(part, e) : undefined}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onPickPart(part);
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" || e.key === " ") {
+                        e.preventDefault();
+                        onPickPart(part);
+                      }
+                    }}
+                  >
+                    {/* the opening in the wall, and the open leaf with the floor it swings over */}
+                    <rect x={x} y={y} width={d.across ? size : 16} height={d.across ? 16 : size} />
+                    {doorLeaves(d).map((leaf, i) => (
+                      <path
+                        key={i}
+                        d={`M${at(leaf.hinge)}L${at(leaf.open)}A${leaf.radius * pxPerM} ${leaf.radius * pxPerM} 0 0 ${leaf.sweep} ${at(leaf.shut)}Z`}
+                        stroke="transparent"
+                        strokeWidth={10}
+                      />
+                    ))}
+                  </g>
+                );
+              })
+            : null}
+
+          {doorDraft ? (
+            <g pointerEvents="none">
+              <line
+                x1={(doorDraft.gap.across ? doorDraft.gap.from : doorDraft.gap.at) * pxPerM}
+                y1={(doorDraft.gap.across ? doorDraft.gap.at : doorDraft.gap.from) * pxPerM}
+                x2={(doorDraft.gap.across ? doorDraft.gap.to : doorDraft.gap.at) * pxPerM}
+                y2={(doorDraft.gap.across ? doorDraft.gap.at : doorDraft.gap.to) * pxPerM}
+                stroke={doorDraft.ok ? PICKED : "#d33724"}
+                strokeWidth={6}
+              />
+              <DoorMark gap={doorDraft.gap} pxPerM={pxPerM} ink={doorDraft.ok ? PICKED : "#d33724"} />
+            </g>
+          ) : null}
+
           {marks && marks.length > 0 ? (
             <g pointerEvents="none" stroke="#c2185b" fill="none" strokeWidth={2}>
               {marks.length === 2 ? <line x1={marks[0]!.xM * pxPerM} y1={marks[0]!.yM * pxPerM} x2={marks[1]!.xM * pxPerM} y2={marks[1]!.yM * pxPerM} strokeDasharray="5 4" /> : null}
@@ -379,30 +522,30 @@ export function FloorMap2D({
             </g>
           ) : null}
 
-          {ventDraft ? (
+          {boxDraft ? (
             <g pointerEvents="none">
               <rect
-                x={ventDraft.rect.col * tile + 1}
-                y={ventDraft.rect.row * tile + 1}
-                width={ventDraft.rect.cols * tile - 2}
-                height={ventDraft.rect.rows * tile - 2}
-                fill={ventDraft.remove ? "rgb(211 55 36 / 0.14)" : "rgb(43 120 176 / 0.22)"}
-                stroke={ventDraft.remove ? "#d33724" : "#2b78b0"}
+                x={boxDraft.rect.col * tile + 1}
+                y={boxDraft.rect.row * tile + 1}
+                width={boxDraft.rect.cols * tile - 2}
+                height={boxDraft.rect.rows * tile - 2}
+                fill={boxDraft.remove ? "rgb(211 55 36 / 0.14)" : "rgb(43 120 176 / 0.22)"}
+                stroke={boxDraft.remove ? "#d33724" : "#2b78b0"}
                 strokeWidth={2}
                 strokeDasharray="6 4"
               />
               <text
-                x={(ventDraft.rect.col + ventDraft.rect.cols / 2) * tile}
-                y={ventDraft.rect.row * tile - 5}
+                x={(boxDraft.rect.col + boxDraft.rect.cols / 2) * tile}
+                y={boxDraft.rect.row * tile - 5}
                 textAnchor="middle"
                 fontSize={11.5}
                 fontWeight={700}
-                fill={ventDraft.remove ? "#b52d1d" : "#236492"}
+                fill={boxDraft.remove ? "#b52d1d" : "#236492"}
                 stroke="#ffffff"
                 strokeWidth={3}
                 paintOrder="stroke"
               >
-                {ventDraft.label}
+                {boxDraft.label}
               </text>
             </g>
           ) : null}

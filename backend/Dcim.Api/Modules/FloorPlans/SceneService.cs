@@ -65,8 +65,7 @@ public sealed class SceneService(DcimDbContext db, FloorPlanRules rules, RackSer
         var live = await derived.RacksAsync(rackIds, ct);
         var summaries = await racks.SummariesAsync(rackIds, live, ct);
         var insideRack = contents.ToLookup(c => c.CabinetId!.Value);
-        var areas = await db.FloorAreas.AsNoTracking().Where(a => a.FloorPlanId == plan.Id).OrderBy(a => a.Id)
-            .Select(a => new SceneAreaDto(a.Id, a.Name, a.LeftM, a.TopM, a.LengthM, a.WidthM, a.Boundary, a.DoorSide, a.DoorAtM)).ToListAsync(ct);
+        var areas = (await db.FloorAreas.AsNoTracking().Where(a => a.FloorPlanId == plan.Id).OrderBy(a => a.Id).ToListAsync(ct)).ConvertAll(FloorAreaService.ToDto);
         var environment = (await derived.RoomsAsync([roomId], ct)).GetValueOrDefault(roomId);
 
         var objects = new List<SceneObjectDto>();

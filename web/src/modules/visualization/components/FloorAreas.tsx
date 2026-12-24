@@ -57,11 +57,11 @@ function Wall({ piece, width, depth }: { piece: WallPiece; width: number; depth:
   );
 }
 
-/** A steel door standing open into its room, between its two posts. */
+/** A steel door standing open, between its two posts. */
 function Door({ gap, width, depth }: { gap: DoorGap; width: number; depth: number }) {
   const { position, rotation, length } = placeOf(gap, width, depth);
   // local +Z is towards higher rows for a wall running across, and towards lower columns for one running down
-  const inward = gap.across ? gap.inward : -gap.inward;
+  const swing = gap.across ? gap.swing : -gap.swing;
   return (
     <group position={position} rotation={rotation}>
       {[-1, 1].map((s) => (
@@ -70,7 +70,7 @@ function Door({ gap, width, depth }: { gap: DoorGap; width: number; depth: numbe
           <meshStandardMaterial color="#4c555e" roughness={0.45} metalness={0.5} />
         </mesh>
       ))}
-      <group position={[-length / 2 + 0.05, 0, inward * 0.06]} rotation={[0, -inward * HALF_PI * 0.92, 0]}>
+      <group position={[-length / 2 + 0.05, 0, swing * 0.06]} rotation={[0, -swing * HALF_PI * 0.92, 0]}>
         <mesh position={[(length - 0.08) / 2, WALL_HEIGHT / 2, 0]} castShadow>
           <boxGeometry args={[length - 0.08, WALL_HEIGHT - 0.02, 0.045]} />
           <meshStandardMaterial color="#8593a0" roughness={0.5} metalness={0.35} />
@@ -106,6 +106,40 @@ function Fence({ piece, width, depth }: { piece: WallPiece; width: number; depth
         <planeGeometry args={[length, FENCE_HEIGHT]} />
         <meshBasicMaterial map={wire} transparent side={2} depthWrite={false} />
       </mesh>
+    </group>
+  );
+}
+
+/** A gate in a fence: two wire leaves standing open. */
+function Gate({ gap, width, depth }: { gap: DoorGap; width: number; depth: number }) {
+  const { position, rotation, length } = placeOf(gap, width, depth);
+  const swing = gap.across ? gap.swing : -gap.swing;
+  const leaf = Math.max(0.2, length / 2 - 0.05);
+  const wire = useDisposed(useMemo(() => fenceTexture(leaf, FENCE_HEIGHT - 0.1), [leaf]));
+  return (
+    <group position={position} rotation={rotation}>
+      {[-1, 1].map((s) => (
+        <group key={s} position={[(s * length) / 2, 0, swing * 0.04]} rotation={[0, s * swing * HALF_PI * 0.92, 0]}>
+          <group position={[(-s * leaf) / 2, 0, 0]}>
+            {[-1, 1].map((e) => (
+              <mesh key={e} position={[(e * leaf) / 2, FENCE_HEIGHT / 2 + 0.03, 0]} castShadow>
+                <cylinderGeometry args={[0.022, 0.022, FENCE_HEIGHT - 0.06, 8]} />
+                <meshStandardMaterial color="#8d959c" roughness={0.4} metalness={0.7} />
+              </mesh>
+            ))}
+            {[0.08, FENCE_HEIGHT - 0.02].map((y) => (
+              <mesh key={y} position={[0, y, 0]} rotation={[0, 0, HALF_PI]}>
+                <cylinderGeometry args={[0.018, 0.018, leaf, 8]} />
+                <meshStandardMaterial color="#8d959c" roughness={0.4} metalness={0.7} />
+              </mesh>
+            ))}
+            <mesh position={[0, FENCE_HEIGHT / 2 + 0.03, 0]}>
+              <planeGeometry args={[leaf, FENCE_HEIGHT - 0.1]} />
+              <meshBasicMaterial map={wire} transparent side={2} depthWrite={false} />
+            </mesh>
+          </group>
+        </group>
+      ))}
     </group>
   );
 }
@@ -149,7 +183,10 @@ export function FloorAreas({ areas, grid }: Pick<Scene, "areas" | "grid">) {
             <Fence key={`${p.across}${p.at}${p.from}`} piece={p} width={width} depth={depth} />
           ),
         )}
-        {doors.map((d) => (d.kind === "wall" ? <Door key={`${d.across}${d.at}${d.from}`} gap={d} width={width} depth={depth} /> : null))}
+        {doors.map((d) => {
+          const Leaf = d.kind === "wall" ? Door : Gate;
+          return <Leaf key={`${d.areaId}-${d.index}`} gap={d} width={width} depth={depth} />;
+        })}
       </Repeated>
     </group>
   );

@@ -169,6 +169,9 @@ A user with location scopes (`PUT /api/users/{id}/scopes`) sees only those locat
 | DELETE | `/api/floorplans/{roomId}/placements/{itemId}` | editor |
 | PUT | `/api/items/{id}/placement` | editor |
 | PATCH | `/api/floorplans/{roomId}/vents` (`add`, `remove`: lists of `{ col, row }`) | editor |
+| POST | `/api/floorplans/{roomId}/areas` (`name`, `leftM`, `topM`, `lengthM`, `widthM`, `boundary`: wall / fence / none, `rotationDeg`: 0 / 90 / 180 / 270, `doors`: list of `{ side, atM, widthM, opens }`) | editor |
+| PUT | `/api/floorplans/{roomId}/areas/{areaId}` (the whole area with its doors) | editor |
+| DELETE | `/api/floorplans/{roomId}/areas/{areaId}` | editor |
 | POST | `/api/floorplans/{roomId}/background` | admin |
 | GET | `/api/floorplans/{roomId}/background` | viewer |
 | DELETE | `/api/floorplans/{roomId}/background` | admin |
@@ -196,6 +199,9 @@ A user with location scopes (`PUT /api/users/{id}/scopes`) sees only those locat
 | POST | `/api/makes` | admin |
 | GET | `/api/models` | viewer |
 | GET | `/api/models/{id}` | viewer |
+| GET | `/api/models/catalogue?make=&search=` | admin |
+| GET | `/api/models/catalogue/makes` | admin |
+| POST | `/api/models/catalogue/import` | admin |
 | POST | `/api/models` | admin |
 | PUT | `/api/models/{id}` | admin |
 | DELETE | `/api/models/{id}` | admin |
@@ -227,6 +233,7 @@ A user with location scopes (`PUT /api/users/{id}/scopes`) sees only those locat
 | Method | Path | Role |
 |---|---|---|
 | GET | `/api/racks/{id}/elevation` | viewer |
+| GET | `/api/racks/{id}/row` | viewer |
 | GET | `/api/racks/{id}/summary` | viewer |
 | GET | `/api/racks/{id}/reservations` | viewer |
 | POST | `/api/racks/{id}/reservations` | editor |

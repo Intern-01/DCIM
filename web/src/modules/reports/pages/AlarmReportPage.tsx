@@ -1,10 +1,11 @@
 import { mdiFileDelimitedOutline } from "@mdi/js";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { useDeferredValue, useMemo, useState } from "react";
+import { useDeferredValue, useState } from "react";
 import type { CSSProperties } from "react";
 import { Link } from "react-router";
 
-import { flattenLocations, useLocationScope, useLocationTree } from "@/app/layout/locations";
+import { LocationPicker } from "@/app/layout/LocationPicker";
+import { useLocationScope } from "@/app/layout/locations";
 import { ALARMS_KEY, EMPTY_FILTER, KINDS, SEVERITIES, SEVERITY_LEVEL, STATES, alarmCsvUrl, getAlarmHistory } from "@/modules/events/api";
 import type { AlarmFilter } from "@/modules/events/api";
 import { durationText } from "@/modules/events/pages/EventsPage";
@@ -12,6 +13,7 @@ import { errorMessage } from "@/shared/api/apiFetch";
 import { formatDateTime, formatNumber } from "@/shared/format";
 import { Box } from "@/shared/ui/Box";
 import { Field, Select, TextInput } from "@/shared/ui/Field";
+import { InfoRow, InfoTable } from "@/shared/ui/InfoTable";
 import { Icon } from "@/shared/ui/Icon";
 import { StatusBadge } from "@/shared/ui/Status";
 
@@ -23,8 +25,6 @@ const LABELS = { "--label-width": "90px" } as CSSProperties;
 /** Alarm report: alarm history filters → row count, first rows, CSV download. */
 export function AlarmReportPage() {
   const scope = useLocationScope();
-  const tree = useLocationTree();
-  const locations = useMemo(() => flattenLocations(tree.data ?? []), [tree.data]);
   const [filter, setFilter] = useState<AlarmFilter>({ ...EMPTY_FILTER, locationId: scope.locationId });
   const deferred = useDeferredValue(filter);
   const set = <K extends keyof AlarmFilter>(k: K, v: AlarmFilter[K]) => setFilter((f) => ({ ...f, [k]: v }));
@@ -58,17 +58,7 @@ export function AlarmReportPage() {
         <Box primary title="Filter" className="w-[340px] shrink-0">
           <div className="form-horizontal" style={LABELS}>
             <Field label="Location">
-              {(id) => (
-                <Select id={id} value={filter.locationId ?? ""} onChange={(e) => set("locationId", Number(e.target.value) || null)}>
-                  <option value="">All locations</option>
-                  {locations.map((l) => (
-                    <option key={l.id} value={l.id}>
-                      {" ".repeat(l.depth * 3)}
-                      {l.name}
-                    </option>
-                  ))}
-                </Select>
-              )}
+              {(id) => <LocationPicker id={id} pick="filter" value={filter.locationId ?? null} onChange={(next) => set("locationId", next)} />}
             </Field>
             {select("severity", "Severity", SEVERITIES.map((s) => ({ value: s, label: s === "critical" ? "Critical" : "Warning" })))}
             {select("kind", "Type", KINDS)}
@@ -77,10 +67,9 @@ export function AlarmReportPage() {
             <Field label="To">{(id) => <TextInput id={id} type="datetime-local" value={filter.to} min={filter.from || undefined} onChange={(e) => set("to", e.target.value)} />}</Field>
             <Field label="Search">{(id) => <TextInput id={id} placeholder="Alarm or item" value={filter.search} onChange={(e) => set("search", e.target.value)} />}</Field>
           </div>
-          <dl className="props mt-[14px] border-t border-[var(--color-line-soft)] pt-[10px]">
-            <dt>Rows</dt>
-            <dd>{alarms.data ? formatNumber(total, 0) : "—"}</dd>
-          </dl>
+          <InfoTable head={false} className="mt-[14px]">
+            <InfoRow label="Rows">{alarms.data ? formatNumber(total, 0) : "—"}</InfoRow>
+          </InfoTable>
           <div className="mt-[14px] flex gap-2">
             <a className="btn btn-primary" href={alarmCsvUrl(filter)} download aria-disabled={total === 0 || undefined}>
               <Icon path={mdiFileDelimitedOutline} size={16} />

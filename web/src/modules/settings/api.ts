@@ -1,3 +1,5 @@
+import dayjs from "dayjs";
+
 import { ApiError, apiFetch, errorMessage } from "@/shared/api/apiFetch";
 import type { Paged } from "@/shared/api/apiFetch";
 
@@ -68,9 +70,14 @@ export interface Model {
   makeId: number;
   makeName: string;
   name: string;
+  partNumber: string | null;
+  /** Day the maker stops supporting the model. */
+  endOfLife: string | null;
   itemClass: string;
   mounting: string;
   ruHeight: number | null;
+  /** As deep as the rack: an item of this model blocks the other face too. */
+  fullDepth: boolean;
   heightMm: number | null;
   widthMm: number | null;
   depthMm: number | null;
@@ -130,7 +137,34 @@ export const createMake = (name: string) => apiFetch<Make>("/api/makes", { metho
 export const getModels = (q: ModelQuery, signal?: AbortSignal) =>
   apiFetch<Paged<Model>>("/api/models", { query: { class: q.itemClass, makeId: q.makeId, search: q.search, page: q.page, pageSize: q.pageSize, sort: q.sort }, signal });
 export const getModel = (id: number, signal?: AbortSignal) => apiFetch<Model>(`/api/models/${id}`, { signal });
-export const createModel = (body: ModelWrite) => apiFetch<Model>("/api/models", { method: "POST", body, toastError: false });
+/** With `copyFrom` the new model also gets the pictures, points and power ports of that one. */
+export const createModel = (body: ModelWrite, copyFrom?: number) => apiFetch<Model>("/api/models", { query: { copyFrom }, method: "POST", body, toastError: false });
+
+/** A ready-made model of the catalogue that comes with the software. */
+export interface CatalogueModel {
+  key: string;
+  make: string;
+  name: string;
+  partNumber: string | null;
+  itemClass: string;
+  mounting: string;
+  u: number;
+  fullDepth: boolean;
+  weightKg: number | null;
+  widthMm: number | null;
+  depthMm: number | null;
+  heightMm: number | null;
+  nameplateW: number | null;
+  psuCount: number | null;
+  description: string | null;
+  /** The model of the library that is the same one. */
+  libraryId: number | null;
+}
+
+export const getCatalogueMakes = (signal?: AbortSignal) => apiFetch<string[]>("/api/models/catalogue/makes", { signal });
+export const searchCatalogue = (make: string, search: string, signal?: AbortSignal) => apiFetch<{ items: CatalogueModel[]; total: number }>("/api/models/catalogue", { query: { make, search }, signal });
+export const importModel = (key: string, itemClass: string) => apiFetch<Model>("/api/models/catalogue/import", { method: "POST", body: { key, itemClass }, toastError: false });
+
 export const updateModel = (id: number, body: ModelWrite) => apiFetch<Model>(`/api/models/${id}`, { method: "PUT", body, toastError: false });
 export const deleteModel = (id: number) => apiFetch<void>(`/api/models/${id}`, { method: "DELETE" });
 
@@ -263,6 +297,9 @@ export const getAudit = (q: AuditQuery, signal?: AbortSignal) =>
 export const getAuditFacets = (signal?: AbortSignal) => apiFetch<{ entityTypes: string[]; users: string[] }>("/api/audit/facets", { signal });
 
 // ---------------------------------------------------------------- form helpers
+/** A date ("2026-12-24") that is before today. */
+export const isPast = (date: string | null) => Boolean(date) && date! < dayjs().format("YYYY-MM-DD");
+
 /** "" → null, otherwise the number (NaN stays NaN so the server reports it). */
 export function numberOrNull(text: string): number | null {
   const t = text.trim();

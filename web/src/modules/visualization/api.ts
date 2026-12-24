@@ -110,6 +110,17 @@ export interface SceneEnvironment {
   sensorCount: number;
 }
 
+export type AreaSide = "top" | "bottom" | "left" | "right";
+
+/** A door in the wall of an area, or a gate in its fence. */
+export interface AreaDoor {
+  side: AreaSide;
+  /** Middle of the door, along its side from the left or top. */
+  atM: number;
+  widthM: number;
+  opens: "in" | "out";
+}
+
 /** A part of the room on its plan (a hall, a UPS room, a yard), in metres from the top-left corner. */
 export interface SceneArea {
   id: number;
@@ -119,10 +130,12 @@ export interface SceneArea {
   lengthM: number;
   widthM: number;
   boundary: "wall" | "fence" | "none";
-  doorSide: "top" | "bottom" | "left" | "right" | null;
-  /** Centre of the door, along its side from the left or top. */
-  doorAtM: number | null;
+  /** 0, 90, 180 or 270: how far it was turned since it was drawn. The sizes and doors are as they stand now. */
+  rotationDeg: number;
+  doors: AreaDoor[];
 }
+
+export type AreaWrite = Omit<SceneArea, "id">;
 
 /** A tile of the grid, counted from 0 at the top-left corner; parts of a tile are allowed for a point on the floor. */
 export interface Tile {
@@ -259,6 +272,8 @@ export interface ElevationItem {
   uPosition: number | null;
   ruHeight: number;
   face: "front" | "back" | "both" | null;
+  /** Seen from the other face too, as a striped block. */
+  fullDepth?: boolean;
   zeroUSide: string | null;
   budgetedW: number | null;
   depthMm?: number | null;
@@ -326,7 +341,6 @@ export const getUnplaced = (roomId: number, signal?: AbortSignal) => apiFetch<Un
 export const getFloorPlan = (roomId: number, signal?: AbortSignal) => apiFetch<FloorPlan>(`/api/floorplans/${roomId}`, { signal });
 export const putFloorPlan = (roomId: number, body: FloorPlanWrite) => apiFetch<FloorPlan>(`/api/floorplans/${roomId}`, { method: "PUT", body });
 export const getRackFronts = (roomId: number, signal?: AbortSignal) => apiFetch<RackFront[]>(`/api/floorplans/${roomId}/rack-fronts`, { signal });
-export const getElevation = (cabinetId: number, signal?: AbortSignal) => apiFetch<Elevation>(`/api/racks/${cabinetId}/elevation`, { signal });
 export const getModels = (itemClass: string, signal?: AbortSignal) =>
   apiFetch<Paged<Model>>("/api/models", { query: { class: itemClass, pageSize: 200, sort: "name" }, signal }).then((p) => p.items);
 
@@ -341,6 +355,11 @@ export const removePlacement = (roomId: number, itemId: number) =>
   apiFetch<void>(`/api/floorplans/${roomId}/placements/${itemId}`, { method: "DELETE", toastError: false });
 export const patchVents = (roomId: number, body: { add: ReadonlyArray<Tile>; remove: ReadonlyArray<Tile> }) =>
   apiFetch<Tile[]>(`/api/floorplans/${roomId}/vents`, { method: "PATCH", body, toastError: false });
+export const createArea = (roomId: number, body: AreaWrite) =>
+  apiFetch<SceneArea>(`/api/floorplans/${roomId}/areas`, { method: "POST", body, toastError: false });
+export const changeArea = (roomId: number, areaId: number, body: AreaWrite) =>
+  apiFetch<SceneArea>(`/api/floorplans/${roomId}/areas/${areaId}`, { method: "PUT", body, toastError: false });
+export const deleteArea = (roomId: number, areaId: number) => apiFetch<void>(`/api/floorplans/${roomId}/areas/${areaId}`, { method: "DELETE", toastError: false });
 export const deleteItem = (itemId: number) => apiFetch<void>(`/api/items/${itemId}`, { method: "DELETE", toastError: false });
 
 /**

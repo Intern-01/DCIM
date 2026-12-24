@@ -86,9 +86,11 @@ CREATE TABLE models (
   id                   bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
   make_id              bigint NOT NULL REFERENCES makes(id),
   name                 text NOT NULL,
+  part_number          text,
   item_class           text NOT NULL CHECK (item_class IN ('cabinet','server','network','storage','rack_pdu','floor_pdu','ups','generator','crac','sensor','passive')),
   mounting             text NOT NULL DEFAULT 'none' CHECK (mounting IN ('rackable','zero_u','shelf','free_standing','none')),
   ru_height            integer CHECK (ru_height IS NULL OR ru_height BETWEEN 0 AND 60),
+  full_depth           boolean NOT NULL DEFAULT false,
   height_mm            double precision,
   width_mm             double precision,
   depth_mm             double precision,
@@ -97,6 +99,7 @@ CREATE TABLE models (
   typical_w            double precision,
   psu_count            integer,
   total_u              integer,
+  end_of_life          date,
   front_image_path     text,
   rear_image_path      text,
   created_at           timestamptz NOT NULL DEFAULT now(),
@@ -169,6 +172,7 @@ CREATE TABLE items (
   install_date     date,
   warranty_expiry  date,
   vendor           text,
+  notes            text,
   custom_fields    jsonb NOT NULL DEFAULT '{}'::jsonb,
   created_at       timestamptz NOT NULL DEFAULT now(),
   updated_at       timestamptz,
@@ -180,6 +184,7 @@ CREATE INDEX ix_items_status     ON items(status);
 CREATE INDEX ix_items_item_class ON items(item_class);
 CREATE INDEX ix_items_name       ON items(name);
 CREATE INDEX ix_items_model      ON items(model_id);
+CREATE UNIQUE INDEX ux_items_asset_tag ON items(lower(asset_tag));
 
 CREATE TABLE cabinet_details (
   item_id         bigint PRIMARY KEY REFERENCES items(id) ON DELETE CASCADE,
@@ -332,8 +337,8 @@ CREATE TABLE floor_areas (
   length_m       double precision NOT NULL CHECK (length_m > 0),
   width_m        double precision NOT NULL CHECK (width_m > 0),
   boundary       text NOT NULL DEFAULT 'wall' CHECK (boundary IN ('wall','fence','none')),
-  door_side      text CHECK (door_side IS NULL OR door_side IN ('top','bottom','left','right')),
-  door_at_m      double precision,
+  rotation_deg   integer NOT NULL DEFAULT 0 CHECK (rotation_deg IN (0,90,180,270)),   -- how far it was turned since it was drawn; length, width and doors are as they stand now
+  doors          jsonb NOT NULL DEFAULT '[]'::jsonb,   -- [{ side, atM, widthM, opens }]: atM = middle of the door along its side, from the left or top
   created_at     timestamptz NOT NULL DEFAULT now(),
   updated_at     timestamptz
 );

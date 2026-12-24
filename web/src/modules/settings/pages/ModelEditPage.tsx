@@ -1,8 +1,8 @@
-import { mdiDeleteOutline, mdiPlus, mdiUpload } from "@mdi/js";
+import { mdiContentCopy, mdiDeleteOutline, mdiPlus, mdiUpload } from "@mdi/js";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRef, useState } from "react";
 import type { CSSProperties, FormEvent } from "react";
-import { Link, useNavigate, useParams } from "react-router";
+import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import { toast } from "sonner";
 
 import { ApiError, apiUrl, errorMessage } from "@/shared/api/apiFetch";
@@ -12,10 +12,13 @@ import { Box } from "@/shared/ui/Box";
 import { Button } from "@/shared/ui/Button";
 import { ConfirmDialog } from "@/shared/ui/ConfirmDialog";
 import { Field, Select, TextInput } from "@/shared/ui/Field";
+import { Icon } from "@/shared/ui/Icon";
+import { InfoRow, InfoTable } from "@/shared/ui/InfoTable";
+import { StatusBadge } from "@/shared/ui/Status";
 
 import {
   DATA_TYPES, MOUNTINGS, createMake, createModel, deleteModel, deleteModelImage, fieldError, formLine, getMakes, getModel, getPointTemplates,
-  getPortTemplates, makesKey, modelKey, numberOrNull, putPointTemplates, putPortTemplates, textOrNull, updateModel, uploadModelImage,
+  getPortTemplates, isPast, makesKey, modelKey, numberOrNull, putPointTemplates, putPortTemplates, textOrNull, updateModel, uploadModelImage,
 } from "../api";
 import { POINT_ROLES } from "@/modules/monitoring/api";
 import type { Face, Model, ModelWrite, PointTemplate, PowerPortTemplate } from "../api";
@@ -27,24 +30,29 @@ const LABEL_WIDTH = { "--label-width": "128px" } as CSSProperties;
 const text = (v: string | number | null | undefined) => (v === null || v === undefined ? "" : String(v));
 
 // ---------------------------------------------------------------- model form
-function ModelForm({ model }: { model: Model | null }) {
+/** A model, or a new one: empty, or filled in from `source` (which keeps its part number and end of life to itself). */
+function ModelForm({ model, source = null }: { model: Model | null; source?: Model | null }) {
+  const from = model ?? source;
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const makes = useQuery({ queryKey: makesKey, queryFn: ({ signal }) => getMakes(signal) });
   const [f, setF] = useState({
-    makeId: text(model?.makeId),
-    name: model?.name ?? "",
-    itemClass: model?.itemClass ?? "server",
-    mounting: model?.mounting ?? "rackable",
-    ruHeight: text(model?.ruHeight),
-    totalU: text(model?.totalU ?? 42),
-    heightMm: text(model?.heightMm),
-    widthMm: text(model?.widthMm),
-    depthMm: text(model?.depthMm),
-    weightKg: text(model?.weightKg),
-    nameplateW: text(model?.nameplateW),
-    typicalW: text(model?.typicalW),
-    psuCount: text(model?.psuCount),
+    makeId: text(from?.makeId),
+    name: from?.name ?? "",
+    partNumber: text(model?.partNumber),
+    endOfLife: text(model?.endOfLife),
+    itemClass: from?.itemClass ?? "server",
+    mounting: from?.mounting ?? "rackable",
+    ruHeight: text(from?.ruHeight),
+    fullDepth: (from?.fullDepth ?? true) ? "yes" : "no",
+    totalU: text(from?.totalU ?? 42),
+    heightMm: text(from?.heightMm),
+    widthMm: text(from?.widthMm),
+    depthMm: text(from?.depthMm),
+    weightKg: text(from?.weightKg),
+    nameplateW: text(from?.nameplateW),
+    typicalW: text(from?.typicalW),
+    psuCount: text(from?.psuCount),
   });
   const [newMake, setNewMake] = useState<string | null>(null);
   const [errors, setErrors] = useState<Record<string, string[]>>({});
@@ -69,12 +77,12 @@ function ModelForm({ model }: { model: Model | null }) {
   const save = useMutation({
     mutationFn: () => {
       const body: ModelWrite = {
-        makeId: Number(f.makeId) || 0, name: f.name.trim(), itemClass: f.itemClass, mounting,
-        ruHeight: hasRu ? numberOrNull(f.ruHeight) : null, totalU: isCabinet ? numberOrNull(f.totalU) : null,
+        makeId: Number(f.makeId) || 0, name: f.name.trim(), partNumber: textOrNull(f.partNumber), endOfLife: textOrNull(f.endOfLife), itemClass: f.itemClass, mounting,
+        ruHeight: hasRu ? numberOrNull(f.ruHeight) : null, fullDepth: hasRu && f.fullDepth === "yes", totalU: isCabinet ? numberOrNull(f.totalU) : null,
         heightMm: numberOrNull(f.heightMm), widthMm: numberOrNull(f.widthMm), depthMm: numberOrNull(f.depthMm), weightKg: numberOrNull(f.weightKg),
         nameplateW: numberOrNull(f.nameplateW), typicalW: numberOrNull(f.typicalW), psuCount: numberOrNull(f.psuCount),
       };
-      return model ? updateModel(model.id, body) : createModel(body);
+      return model ? updateModel(model.id, body) : createModel(body, source?.id);
     },
     onMutate: () => {
       setErrors({});
@@ -117,7 +125,9 @@ function ModelForm({ model }: { model: Model | null }) {
     <Box
       primary
       title={model ? `${model.makeName} ${model.name}` : "New model"}
-      tools={model ? <span className="text-muted">Items {model.itemCount.toLocaleString("en-GB")}</span> : null}
+      tools={
+        model ? <span className="text-muted">Items {model.itemCount.toLocaleString("en-GB")}</span> : source ? <span className="text-muted">{`Copy of ${source.makeName} ${source.name}`}</span> : null
+      }
       footer={
         <div className="flex items-center gap-2">
           <Button variant="primary" busy={save.isPending} onClick={() => save.mutate()}>
@@ -126,6 +136,12 @@ function ModelForm({ model }: { model: Model | null }) {
           <Link className="btn" to="/settings/models">
             {model ? "Back to list" : "Cancel"}
           </Link>
+          {model ? (
+            <Link className="btn" to={`/settings/models/new?from=${model.id}`}>
+              <Icon path={mdiContentCopy} size={16} />
+              Clone
+            </Link>
+          ) : null}
           {model ? (
             <Button icon={mdiDeleteOutline} disabled={model.itemCount > 0} title={model.itemCount > 0 ? "In use by items" : undefined} onClick={() => setRemoving(true)}>
               Delete
@@ -182,7 +198,10 @@ function ModelForm({ model }: { model: Model | null }) {
             }
           </Field>
           <Field label="Model" required error={err("name")}>
-            {(id) => <TextInput id={id} value={f.name} invalid={Boolean(err("name"))} onChange={set("name")} />}
+            {(id) => <TextInput id={id} autoFocus={source !== null} onFocus={source ? (e) => e.target.select() : undefined} value={f.name} invalid={Boolean(err("name"))} onChange={set("name")} />}
+          </Field>
+          <Field label="Part number" error={err("partNumber")}>
+            {(id) => <TextInput id={id} value={f.partNumber} invalid={Boolean(err("partNumber"))} onChange={set("partNumber")} />}
           </Field>
           <Field label="Class" required error={err("itemClass")}>
             {(id) => (
@@ -207,6 +226,16 @@ function ModelForm({ model }: { model: Model | null }) {
             )}
           </Field>
           {hasRu ? number("ruHeight", "Height (RU)", mounting === "rackable") : null}
+          {hasRu ? (
+            <Field label="Full depth" error={err("fullDepth")}>
+              {(id) => (
+                <Select id={id} className="!w-[120px]" value={f.fullDepth} onChange={set("fullDepth")}>
+                  <option value="yes">Yes</option>
+                  <option value="no">No</option>
+                </Select>
+              )}
+            </Field>
+          ) : null}
           {isCabinet ? number("totalU", "Total U") : null}
         </div>
         <div className="form-horizontal content-start" style={LABEL_WIDTH}>
@@ -217,16 +246,22 @@ function ModelForm({ model }: { model: Model | null }) {
           {number("nameplateW", "Nameplate (W)")}
           {number("typicalW", "Typical (W)")}
           {number("psuCount", "Power supplies")}
+          <Field label="End of life" error={err("endOfLife")}>
+            {(id) => (
+              <div className="flex items-center gap-2">
+                <TextInput id={id} type="date" className="!w-[160px]" value={f.endOfLife} invalid={Boolean(err("endOfLife"))} onChange={set("endOfLife")} />
+                {isPast(f.endOfLife) ? <StatusBadge level="warn">Ended</StatusBadge> : null}
+              </div>
+            )}
+          </Field>
         </div>
       </form>
 
       <ConfirmDialog open={removing} title="Delete model" busy={remove.isPending} onClose={() => setRemoving(false)} onConfirm={() => remove.mutate()}>
-        <dl className="props">
-          <dt>Model</dt>
-          <dd>{model ? `${model.makeName} ${model.name}` : ""}</dd>
-          <dt>Class</dt>
-          <dd>{classLabel(model?.itemClass ?? "")}</dd>
-        </dl>
+        <InfoTable>
+          <InfoRow label="Model">{model ? `${model.makeName} ${model.name}` : ""}</InfoRow>
+          <InfoRow label="Class">{classLabel(model?.itemClass ?? "")}</InfoRow>
+        </InfoTable>
       </ConfirmDialog>
     </Box>
   );
@@ -453,13 +488,16 @@ export function ModelEditPage() {
   const { id } = useParams();
   const isNew = id === "new";
   const modelId = isNew ? 0 : Number(id);
+  const [params] = useSearchParams();
+  const sourceId = isNew ? Number(params.get("from")) || 0 : 0;
+  const source = useQuery({ queryKey: modelKey(sourceId), queryFn: ({ signal }) => getModel(sourceId, signal), enabled: sourceId > 0, meta: { silent: true } });
   const query = useQuery({ queryKey: modelKey(modelId), queryFn: ({ signal }) => getModel(modelId, signal), enabled: modelId > 0, meta: { silent: true } });
   const model = query.data ?? null;
 
   return (
     <SettingsFrame crumbs={[{ label: "Models", to: "/settings/models" }, { label: isNew ? "New model" : model ? `${model.makeName} ${model.name}` : "Model" }]}>
-      {isNew ? (
-        <ModelForm model={null} />
+      {isNew && (sourceId === 0 || source.data) ? (
+        <ModelForm key={`new/${sourceId}`} model={null} source={source.data} />
       ) : model ? (
         <>
           <div className="grid grid-cols-[minmax(0,1fr)_360px] items-start gap-[15px]">
@@ -475,8 +513,8 @@ export function ModelEditPage() {
         </>
       ) : (
         <Box>
-          <div className="table-empty" role={query.isError ? "alert" : undefined}>
-            {query.isError ? errorMessage(query.error) : "Loading…"}
+          <div className="table-empty" role={query.isError || source.isError ? "alert" : undefined}>
+            {query.isError || source.isError ? errorMessage(query.error ?? source.error) : "Loading…"}
           </div>
         </Box>
       )}

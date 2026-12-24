@@ -20,11 +20,11 @@ export function App({ router }: { router?: Router }) {
         <RouterProvider router={appRouter} />
       </LocationScopeProvider>
       <Toaster
-        position="top-right"
-        offset={58}
-        richColors
+        position="bottom-right"
+        offset={{ bottom: 46, right: 16 }} // clear of the status bar
+        mobileOffset={{ bottom: 46 }}
         closeButton
-        toastOptions={{ style: { borderRadius: 3, fontFamily: "inherit", fontSize: 13 } }}
+        toastOptions={{ style: { fontFamily: "inherit" } }}
       />
     </QueryClientProvider>
   );

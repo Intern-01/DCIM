@@ -4,7 +4,7 @@ public record ElevationItemDto(
     long Id, string Name, string ItemClass, string Status, string? MakeName, string? ModelName, string Mounting,
     int? UPosition, int RuHeight, string? Face, string? Rails, string? ZeroUSide, double? BudgetedW, double? WeightKg,
     long? ModelId = null, bool HasFrontImage = false, bool HasRearImage = false,
-    double? DepthMm = null);
+    double? DepthMm = null, bool FullDepth = false);
 
 public record ReservationDto(long Id, int UFrom, int UTo, string Face, string? ReservedFor, string? RequestedBy, DateTime? ExpiresAt, bool Expired);
 
@@ -28,7 +28,11 @@ public record ElevationDto(
     List<ElevationItemDto> Items, List<ElevationItemDto> ZeroU, List<ElevationItemDto> Unpositioned,
     List<ReservationDto> Reservations, RackSummaryDto Summary)
 {
+    public required string Status { get; init; }
     /// <summary>Outside size for the 3D drawing: the cabinet's own, else its model's; null when neither has one.</summary>
     public double? WidthMm { get; init; }
     public double? DepthMm { get; init; }
 }
+
+/// <summary>The racks of one row, or those of a room that stand in no row (RowName null).</summary>
+public record RackRowDto(string? RowName, string LocationPath, List<ElevationDto> Racks);

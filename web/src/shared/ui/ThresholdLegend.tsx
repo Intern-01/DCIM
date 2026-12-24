@@ -8,15 +8,15 @@ export interface LegendItem {
   range?: string;
 }
 
-/** Swatch legend: colour, name, range. */
-export function Legend({ items, label }: { items: ReadonlyArray<LegendItem>; label: string }) {
+/** Swatch legend: colour, name, range; `columns` = two side by side, for names without a range. */
+export function Legend({ items, label, columns }: { items: ReadonlyArray<LegendItem>; label: string; columns?: boolean }) {
   return (
-    <div className="legend" role="list" aria-label={label}>
+    <div className={columns ? "legend legend-columns" : "legend"} role="list" aria-label={label}>
       {items.map((item) => (
         <div key={item.label} role="listitem" className="contents">
           <i style={{ background: item.color }} />
           <span>{item.label}</span>
-          <span className="range">{item.range ?? ""}</span>
+          {columns ? null : <span className="range">{item.range ?? ""}</span>}
         </div>
       ))}
     </div>
@@ -47,7 +47,7 @@ export function TemperatureScale({ label = "Temperature scale" }: { label?: stri
     <div role="img" aria-label={`${label}: ${TEMP_STOPS[0]!.at} to ${TEMP_STOPS[TEMP_STOPS.length - 1]!.at} °C`}>
       <div style={{ fontWeight: 700, marginBottom: 4 }}>Temperature (°C)</div>
       <div style={{ height: 12, background: gradient, border: "1px solid rgb(0 0 0 / 0.18)" }} />
-      <div className="flex justify-between text-muted" style={{ fontSize: 11.5, fontVariantNumeric: "tabular-nums" }}>
+      <div className="flex justify-between text-muted" style={{ fontSize: 13, fontVariantNumeric: "tabular-nums" }}>
         {TEMP_STOPS.map((s) => (
           <span key={s.at}>{s.at}</span>
         ))}

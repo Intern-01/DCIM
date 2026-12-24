@@ -3,6 +3,7 @@ import { createMemoryRouter } from "react-router";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
 import { App } from "@/app/App";
+import { countsBelow } from "@/app/layout/locations";
 import { routes } from "@/app/routes";
 import { ApiError } from "@/shared/api/apiFetch";
 import { levelName } from "@/shared/locationLevels";
@@ -13,7 +14,7 @@ import { childLevels, treeRows, timeZoneGroups, addChoices } from "./pages/Locat
 import { rowErrors } from "./pages/ModelEditPage";
 
 const node = (id: number, name: string, level: string, children: unknown[] = [], canContainAssets = false) => ({
-  id, code: name.slice(0, 3).toUpperCase(), name, level, spaceType: level === "room" ? "white" : "other", canContainAssets, status: "active", itemCount: 0, children,
+  id, code: name.slice(0, 3).toUpperCase(), name, level, spaceType: level === "room" ? "white" : "other", canContainAssets, status: "active", itemCount: level === "room" ? 12 : 0, rackCount: level === "room" ? 2 : 0, children,
 });
 
 let rooms: Array<ReturnType<typeof node>> = [];
@@ -32,6 +33,12 @@ function json(body: unknown, status = 200): Response {
 }
 
 beforeEach(() => {
+  HTMLDialogElement.prototype.showModal ??= function (this: HTMLDialogElement) {
+    this.setAttribute("open", "");
+  };
+  HTMLDialogElement.prototype.close ??= function (this: HTMLDialogElement) {
+    this.removeAttribute("open");
+  };
   rooms = [node(4, "Data Hall 1", "room", [], true)];
   required = { server: ["serial_no"], cabinet: [] };
   calls = [];
@@ -71,6 +78,24 @@ beforeEach(() => {
         required = { ...required, [requiredPut[1]]: body };
         return json(body);
       }
+      if (url === "/api/makes") return json([{ id: 1, name: "Dell", modelCount: 3 }]);
+      if (url === "/api/models/catalogue/makes") return json(["Cisco", "Dell"]);
+      if (url === "/api/models/catalogue/import") return json({ id: 9, makeName: "Dell", name: "PowerEdge R760" }, 201);
+      if (url.startsWith("/api/models/catalogue?")) {
+        const model = (name: string, more: object) => ({
+          key: `dell/${name.toLowerCase()}`, make: "Dell", name, partNumber: null, itemClass: "network", mounting: "rackable", u: 2, fullDepth: true, weightKg: 28.3, widthMm: null, depthMm: null,
+          heightMm: null, nameplateW: null, psuCount: null, description: null, libraryId: null, ...more,
+        });
+        if (url.includes("search=nothing")) return json({ items: [], total: 0 });
+        return json({ items: [model("PowerEdge R750", { libraryId: 9 }), model("PowerEdge R760", {})], total: 155 });
+      }
+      if (url === "/api/models/9") {
+        return json({
+          id: 9, makeId: 1, makeName: "Dell", name: "PowerEdge R750", partNumber: "210-AYCG", endOfLife: "2020-01-31", itemClass: "server", mounting: "rackable", ruHeight: 2, fullDepth: true,
+          heightMm: 87, widthMm: 482, depthMm: 772, weightKg: 28, nameplateW: 1400, typicalW: 500, psuCount: 2, totalU: null, hasFrontImage: true, hasRearImage: false, itemCount: 40,
+        });
+      }
+      if (/^\/api\/models(\?|$)/.test(url) && method === "POST") return json({ ...body, id: 60, makeName: "Dell", hasFrontImage: false, hasRearImage: false, itemCount: 0 }, 201);
       if (url === "/api/health") return json({ status: "Healthy", checks: [] });
       if (url === "/api/devices") return json([]);
       return json({ title: "Not Found", status: 404 }, 404);
@@ -120,7 +145,7 @@ test("locations: a room added under a floor is saved and appears in the tree", a
 
   fireEvent.click(screen.getByRole("button", { name: "Room" }));
   expect(await screen.findByRole("heading", { level: 2, name: "New room" })).toBeTruthy();
-  expect((screen.getByLabelText("Parent") as HTMLSelectElement).value).toBe("3");
+  expect(screen.getByLabelText("Parent").textContent).toBe("Level 1");
   expect((screen.getByLabelText("Can contain assets") as HTMLInputElement).checked).toBe(true);
 
   // the server's field error is shown under the field
@@ -161,6 +186,97 @@ test("custom fields page lists fields and saves only the item classes whose requ
   await waitFor(() => expect(calls.filter((c) => c.method === "PUT")).toHaveLength(1));
   expect(calls.find((c) => c.method === "PUT")).toMatchObject({ url: "/api/required-fields/cabinet", body: ["asset_tag"] });
   await waitFor(() => expect(save.disabled).toBe(true));
+});
+
+test("models: full depth is asked for rack-mounted models only, and starts as yes", async () => {
+  renderAt("/settings/models/new");
+  await screen.findByRole("option", { name: "Dell" });
+  const depth = () => screen.queryByLabelText("Full depth") as HTMLSelectElement | null;
+  expect(depth()!.value).toBe("yes");
+  fireEvent.change(screen.getByLabelText(/^Mounting/), { target: { value: "zero_u" } });
+  expect(depth()).toBeNull();
+  fireEvent.change(screen.getByLabelText(/^Mounting/), { target: { value: "rackable" } });
+
+  fireEvent.change(screen.getByLabelText(/^Make/), { target: { value: "1" } });
+  fireEvent.change(screen.getByLabelText(/^Model/), { target: { value: "Shallow switch" } });
+  fireEvent.change(screen.getByLabelText(/^Height \(RU\)/), { target: { value: "1" } });
+  fireEvent.change(depth()!, { target: { value: "no" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(calls.find((c) => c.url === "/api/models")?.body).toMatchObject({ name: "Shallow switch", ruHeight: 1, fullDepth: false }));
+});
+
+test("locations: racks and devices are counted with what is below, and a count opens that list", async () => {
+  expect(countsBelow(tree()[0] as never)).toEqual({ racks: 2, devices: 10 });
+  renderAt("/settings/locations?id=3");
+  const table = await screen.findByRole("table");
+  await within(table).findByText("Data Hall 1");
+  expect(within(table).getAllByRole("columnheader").map((h) => h.textContent)).toEqual(["Name", "Level", "Code", "Space", "Racks", "Devices"]);
+  expect(within(table).getByRole("link", { name: "2 racks in HQ Data Centre" }).getAttribute("href")).toBe("/assets?class=cabinet");
+  fireEvent.click(within(table).getByRole("link", { name: "10 devices in Data Hall 1" }));
+  expect(await screen.findByRole("heading", { level: 1, name: "Assets" }, { timeout: 5000 })).toBeTruthy();
+  expect((screen.getByLabelText("Class") as HTMLSelectElement).selectedOptions[0]!.textContent).toBe("All devices");
+  expect(localStorage.getItem("dcim.location")).toBe("4");
+});
+
+test("locations: save and add another keeps the form open for the next room on the same floor", async () => {
+  renderAt("/settings/locations?id=3");
+  await screen.findByRole("heading", { level: 2, name: "Level 1" });
+  expect(screen.queryByRole("button", { name: "Save & add another" })).toBeNull(); // only for a new one
+  fireEvent.click(screen.getByRole("button", { name: "Room" }));
+  const box = (label: string) => screen.getByLabelText(label) as HTMLInputElement;
+  await screen.findByRole("heading", { level: 2, name: "New room" });
+  for (const [label, value] of [["Code", "R2"], ["Name", "Room 2"], ["Length (m)", "8"], ["Width (m)", "6"]] as const) fireEvent.change(box(label), { target: { value } });
+  fireEvent.change(box("Space type"), { target: { value: "grey" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save & add another" }));
+
+  expect(await within(screen.getByRole("table")).findByText("Room 2")).toBeTruthy();
+  await waitFor(() => expect(box("Code").value).toBe(""));
+  expect(document.activeElement).toBe(box("Code"));
+  expect(screen.getByRole("heading", { level: 2, name: "New room" })).toBeTruthy();
+  expect([box("Name").value, box("Length (m)").value, box("Space type").value, box("Parent").textContent]).toEqual(["", "", "grey", "Level 1"]);
+});
+
+test("models: a clone starts filled in, without the part number and end of life, and tells the server where it comes from", async () => {
+  renderAt("/settings/models/9");
+  expect((await screen.findByLabelText("Part number") as HTMLInputElement).value).toBe("210-AYCG");
+  expect(screen.getByText("Ended")).toBeTruthy();
+  fireEvent.click(screen.getByRole("link", { name: "Clone" }));
+
+  expect(await screen.findByRole("heading", { level: 2, name: "New model" })).toBeTruthy();
+  expect(screen.getByText("Copy of Dell PowerEdge R750")).toBeTruthy();
+  const box = (label: RegExp) => screen.getByLabelText(label) as HTMLInputElement;
+  expect([box(/^Model/).value, box(/^Part number/).value, box(/^End of life/).value, box(/^Height \(RU\)/).value, box(/^Depth/).value]).toEqual(["PowerEdge R750", "", "", "2", "772"]);
+  fireEvent.change(box(/^Model/), { target: { value: "PowerEdge R760" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(calls.find((c) => c.method === "POST" && c.url === "/api/models?copyFrom=9")?.body).toMatchObject({ name: "PowerEdge R760", makeId: 1, partNumber: null, endOfLife: null, weightKg: 28 }));
+});
+
+test("models: a ready-made model is found, checked and imported", async () => {
+  renderAt("/settings/models");
+  fireEvent.click(await screen.findByRole("button", { name: "Import from catalogue" }));
+  const dialog = within(await screen.findByRole("dialog", { name: "Import from catalogue" }));
+  expect(dialog.getByText("Enter a make or model")).toBeTruthy();
+  expect(dialog.getByRole<HTMLButtonElement>("button", { name: "Import" }).disabled).toBe(true);
+
+  const search = dialog.getByLabelText("Search the catalogue");
+  fireEvent.change(search, { target: { value: "nothing" } });
+  expect(await dialog.findByText("No match")).toBeTruthy();
+  fireEvent.change(search, { target: { value: "dell r7" } });
+  await dialog.findByRole("table", { name: "Catalogue" });
+  expect(dialog.getByText("2 of 155 models")).toBeTruthy();
+
+  // one that is there already opens instead
+  fireEvent.click(dialog.getByRole("button", { name: "PowerEdge R750" }));
+  expect(dialog.getByRole("link", { name: "Open model" }).getAttribute("href")).toBe("/settings/models/9");
+  expect(dialog.queryByRole("button", { name: "Import" })).toBeNull();
+
+  fireEvent.click(dialog.getByRole("button", { name: "PowerEdge R760" }));
+  const facts = within(dialog.getByRole("table", { name: "Dell PowerEdge R760" }));
+  expect(facts.getByText("28.3 kg")).toBeTruthy();
+  fireEvent.change(facts.getByLabelText("Class"), { target: { value: "server" } });
+  fireEvent.click(dialog.getByRole("button", { name: "Import" }));
+  await waitFor(() => expect(calls.find((c) => c.url === "/api/models/catalogue/import")?.body).toEqual({ key: "dell/poweredge r760", itemClass: "server" }));
+  expect(await screen.findByLabelText("Part number")).toBeTruthy(); // the model's page
 });
 
 test("form line leaves out errors already shown under a field", () => {

@@ -1,19 +1,22 @@
-import { mdiPlus } from "@mdi/js";
+import { mdiPlus, mdiTrayArrowDown } from "@mdi/js";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate } from "react-router";
 
 import { errorMessage } from "@/shared/api/apiFetch";
-import { formatNumber, humanize } from "@/shared/format";
+import { formatDate, formatNumber, humanize } from "@/shared/format";
 import { ITEM_CLASSES, classLabel } from "@/shared/itemClasses";
 import { DataTable } from "@/shared/table/DataTable";
 import type { DataColumn, SortState } from "@/shared/table/DataTable";
 import { Box } from "@/shared/ui/Box";
+import { Button } from "@/shared/ui/Button";
 import { Select, TextInput } from "@/shared/ui/Field";
 import { Icon } from "@/shared/ui/Icon";
+import { StatusBadge } from "@/shared/ui/Status";
 
-import { getMakes, getModels, makesKey } from "../api";
+import { getMakes, getModels, isPast, makesKey } from "../api";
 import type { Model, ModelQuery } from "../api";
+import { CatalogueDialog } from "../components/CatalogueDialog";
 import { SettingsFrame } from "../SettingsFrame";
 
 const dims = (m: Model) => (m.heightMm || m.widthMm || m.depthMm ? [m.heightMm, m.widthMm, m.depthMm].map((v) => (v === null ? "—" : formatNumber(v, 0))).join(" × ") : "—");
@@ -21,14 +24,25 @@ const dims = (m: Model) => (m.heightMm || m.widthMm || m.depthMm ? [m.heightMm, 
 const COLUMNS: ReadonlyArray<DataColumn<Model>> = [
   { id: "makeName", header: "Make", sortable: true, cell: (m) => m.makeName },
   { id: "name", header: "Model", sortable: true, hideable: false, cell: (m) => <Link to={`/settings/models/${m.id}`} onClick={(e) => e.stopPropagation()}>{m.name}</Link> },
+  { id: "partNumber", header: "Part number", sortable: true, cell: (m) => m.partNumber ?? "—" },
   { id: "itemClass", header: "Class", sortable: true, cell: (m) => classLabel(m.itemClass) },
   { id: "mounting", header: "Mounting", sortable: true, cell: (m) => humanize(m.mounting) },
   { id: "ruHeight", header: "RU", sortable: true, numeric: true, width: 60, cell: (m) => (m.itemClass === "cabinet" ? (m.totalU ?? "—") : (m.ruHeight ?? "—")) },
+  { id: "fullDepth", header: "Full depth", sortable: true, cell: (m) => (m.mounting === "rackable" || m.mounting === "shelf" ? (m.fullDepth ? "Yes" : "No") : "—") },
   { id: "dimensions", header: "H × W × D (mm)", numeric: true, cell: dims },
   { id: "weightKg", header: "Weight (kg)", sortable: true, numeric: true, cell: (m) => formatNumber(m.weightKg, 1) },
   { id: "nameplateW", header: "Nameplate (W)", sortable: true, numeric: true, cell: (m) => formatNumber(m.nameplateW, 0) },
   { id: "typicalW", header: "Typical (W)", sortable: true, numeric: true, defaultHidden: true, cell: (m) => formatNumber(m.typicalW, 0) },
   { id: "psuCount", header: "PSUs", sortable: true, numeric: true, defaultHidden: true, cell: (m) => m.psuCount ?? "—" },
+  {
+    id: "endOfLife", header: "End of life", sortable: true,
+    cell: (m) => (
+      <span className="inline-flex items-center gap-2 whitespace-nowrap">
+        {formatDate(m.endOfLife)}
+        {isPast(m.endOfLife) ? <StatusBadge level="warn">Ended</StatusBadge> : null}
+      </span>
+    ),
+  },
   { id: "images", header: "Images", cell: (m) => [m.hasFrontImage ? "Front" : null, m.hasRearImage ? "Rear" : null].filter(Boolean).join(", ") || "—" },
   { id: "itemCount", header: "Items", sortable: true, numeric: true, cell: (m) => m.itemCount.toLocaleString("en-GB") },
 ];
@@ -40,6 +54,7 @@ export function ModelsPage() {
   const [makeId, setMakeId] = useState("");
   const [searchText, setSearchText] = useState("");
   const [search, setSearch] = useState("");
+  const [importing, setImporting] = useState(false);
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(50);
   const [sort, setSort] = useState<SortState | null>({ id: "makeName", desc: false });
@@ -90,6 +105,9 @@ export function ModelsPage() {
                 <Icon path={mdiPlus} size={14} />
                 Add model
               </Link>
+              <Button size="sm" icon={mdiTrayArrowDown} onClick={() => setImporting(true)}>
+                Import from catalogue
+              </Button>
               <label className="control-label ml-2" htmlFor="models-class">
                 Class
               </label>
@@ -128,11 +146,12 @@ export function ModelsPage() {
                   </option>
                 ))}
               </Select>
-              <TextInput type="search" className="auto ml-2 !w-[220px]" placeholder="Search make or model" aria-label="Search make or model" value={searchText} onChange={(e) => setSearchText(e.target.value)} />
+              <TextInput type="search" className="auto ml-2 !w-[250px]" placeholder="Make, model or part number" aria-label="Search make, model or part number" value={searchText} onChange={(e) => setSearchText(e.target.value)} />
             </>
           }
         />
       </Box>
+      {importing ? <CatalogueDialog onClose={() => setImporting(false)} /> : null}
     </SettingsFrame>
   );
 }

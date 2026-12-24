@@ -71,9 +71,10 @@ public class FloorArea : Entity
     public double LengthM { get; set; }
     public double WidthM { get; set; }
     public string Boundary { get; set; } = "wall";         // wall | fence | none
-    public string? DoorSide { get; set; }                  // top | bottom | left | right
-    /// <summary>Centre of the door, in metres along its side from the left or top.</summary>
-    public double? DoorAtM { get; set; }
+    /// <summary>0, 90, 180 or 270: how far it was turned since it was drawn. The sizes and doors are as they stand now.</summary>
+    public int RotationDeg { get; set; }
+    /// <summary>JSON array of its doors: side, atM (middle of the door along that side, from the left or top), widthM, opens (jsonb).</summary>
+    public string Doors { get; set; } = "[]";
 }
 
 [Table("floor_plans")]

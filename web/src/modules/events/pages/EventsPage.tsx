@@ -6,6 +6,7 @@ import { Link, Navigate, useParams } from "react-router";
 import { toast } from "sonner";
 
 import { Workspace } from "@/app/layout/AppLayout";
+import { LocationFilter } from "@/app/layout/LocationFilter";
 import { useLocationScope } from "@/app/layout/locations";
 import { EVENTS_TABS } from "@/app/pages/sections";
 import { useCan } from "@/shared/api/session";
@@ -16,6 +17,7 @@ import type { DataColumn } from "@/shared/table/DataTable";
 import { Box } from "@/shared/ui/Box";
 import { Button, ToolButton } from "@/shared/ui/Button";
 import { Field, Select, TextArea, TextInput } from "@/shared/ui/Field";
+import { InfoRow, InfoTable } from "@/shared/ui/InfoTable";
 import { Icon } from "@/shared/ui/Icon";
 import { Modal } from "@/shared/ui/Modal";
 import { PageHeader } from "@/shared/ui/PageHeader";
@@ -59,11 +61,11 @@ function ItemLink({ alarm }: { alarm: Alarm }) {
   );
 }
 
-function EventsFrame({ crumb, tools, children }: { crumb: string; tools?: ReactNode; children: ReactNode }) {
+function EventsFrame({ crumb, children }: { crumb: string; children: ReactNode }) {
   return (
     <>
       <PageHeader title="Events" breadcrumb={[{ label: "Events" }, { label: crumb }]}>
-        {tools}
+        <LocationFilter />
       </PageHeader>
       <Workspace>
         <SubTabs tabs={EVENTS_TABS} label="Events sections" />
@@ -103,28 +105,20 @@ export function AlarmDialog({ alarm, mode, onClose }: { alarm: Alarm; mode: "ack
         </>
       }
     >
-      <dl className="props">
-        <dt>Severity</dt>
-        <dd>
+      <InfoTable>
+        <InfoRow label="Severity">
           <SeverityBadge alarm={alarm} />
-        </dd>
-        <dt>Item</dt>
-        <dd>{alarm.itemName ?? "—"}</dd>
-        <dt>Location</dt>
-        <dd>{alarm.locationPath ?? "—"}</dd>
-        <dt>Alarm</dt>
-        <dd>{alarm.message}</dd>
-        <dt>Raised</dt>
-        <dd>{formatDateTime(alarm.raisedAt)}</dd>
+        </InfoRow>
+        <InfoRow label="Item">{alarm.itemName ?? "—"}</InfoRow>
+        <InfoRow label="Location">{alarm.locationPath ?? "—"}</InfoRow>
+        <InfoRow label="Alarm">{alarm.message}</InfoRow>
+        <InfoRow label="Raised">{formatDateTime(alarm.raisedAt)}</InfoRow>
         {alarm.acknowledgedAt ? (
-          <>
-            <dt>Acknowledged</dt>
-            <dd>
-              {formatDateTime(alarm.acknowledgedAt)} {alarm.acknowledgedBy}
-            </dd>
-          </>
+          <InfoRow label="Acknowledged">
+          {formatDateTime(alarm.acknowledgedAt)} {alarm.acknowledgedBy}
+          </InfoRow>
         ) : null}
-      </dl>
+      </InfoTable>
       <div className="form-horizontal mt-[12px]" style={{ "--label-width": "110px" } as CSSProperties}>
         <Field label="Comment">
           {(id) => <TextArea id={id} rows={3} maxLength={1000} autoFocus value={comment} onChange={(e) => setComment(e.target.value)} />}

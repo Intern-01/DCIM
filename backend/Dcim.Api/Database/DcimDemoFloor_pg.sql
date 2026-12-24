@@ -85,12 +85,12 @@ BEGIN
                        power_capacity_kw = 400, cooling_capacity_kw = 600, updated_at = now() WHERE id = v_hall;
   UPDATE locations SET cooling_capacity_kw = 600, updated_at = now() WHERE level = 'site' AND name = 'HQ Data Centre' AND cooling_capacity_kw = 300;
   UPDATE floor_plans SET length_m = 33, width_m = 26.4, tile_size_m = 0.6, updated_at = now() WHERE room_id = v_hall RETURNING id INTO STRICT v_plan;
-  INSERT INTO floor_areas (floor_plan_id, name, left_m, top_m, length_m, width_m, boundary, door_side, door_at_m) VALUES
-    (v_plan, 'Data hall',      0,    0,    16.8, 26.4, 'wall',  'right', 9.35),
-    (v_plan, 'Corridor',       16.8, 0,    1.8,  26.4, 'none',  NULL,    NULL),
-    (v_plan, 'UPS room',       18.6, 0,    6.6,  13.2, 'wall',  'left',  9.35),
-    (v_plan, 'Battery room',   18.6, 13.2, 6.6,  13.2, 'wall',  'left',  4.2),
-    (v_plan, 'Generator yard', 25.2, 0,    7.8,  26.4, 'fence', 'bottom', 3.6);
+  INSERT INTO floor_areas (floor_plan_id, name, left_m, top_m, length_m, width_m, boundary, doors) VALUES
+    (v_plan, 'Data hall',      0,    0,    16.8, 26.4, 'wall',  '[{"side":"right","atM":9.35,"widthM":1,"opens":"in"}]'),
+    (v_plan, 'Corridor',       16.8, 0,    1.8,  26.4, 'none',  '[]'),
+    (v_plan, 'UPS room',       18.6, 0,    6.6,  13.2, 'wall',  '[{"side":"left","atM":9.35,"widthM":1,"opens":"in"}]'),
+    (v_plan, 'Battery room',   18.6, 13.2, 6.6,  13.2, 'wall',  '[{"side":"left","atM":4.2,"widthM":1,"opens":"in"}]'),
+    (v_plan, 'Generator yard', 25.2, 0,    7.8,  26.4, 'fence', '[{"side":"bottom","atM":3.6,"widthM":3.6,"opens":"in"}]');
 
   -- floor vents fill the five cold aisles, where the rack fronts face each other: A–B, C–D, E–F, G–H, J–K
   UPDATE floor_plans SET vent_tiles = (

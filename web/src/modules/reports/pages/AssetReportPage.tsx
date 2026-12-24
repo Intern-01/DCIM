@@ -1,16 +1,18 @@
 import { mdiFileDelimitedOutline, mdiMicrosoftExcel } from "@mdi/js";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { useDeferredValue, useMemo, useState } from "react";
+import { useDeferredValue, useState } from "react";
 import type { CSSProperties } from "react";
 import { Link } from "react-router";
 
-import { flattenLocations, useLocationScope, useLocationTree } from "@/app/layout/locations";
+import { LocationPicker } from "@/app/layout/LocationPicker";
+import { useLocationScope } from "@/app/layout/locations";
 import { STATUSES, getItems } from "@/modules/assets/api";
 import { errorMessage } from "@/shared/api/apiFetch";
 import { formatNumber, humanize } from "@/shared/format";
 import { ITEM_CLASSES, classLabel } from "@/shared/itemClasses";
 import { Box } from "@/shared/ui/Box";
 import { Field, Select, TextInput } from "@/shared/ui/Field";
+import { InfoRow, InfoTable } from "@/shared/ui/InfoTable";
 import { Icon } from "@/shared/ui/Icon";
 import { StatusBadge } from "@/shared/ui/Status";
 
@@ -24,8 +26,6 @@ const LABELS = { "--label-width": "90px" } as CSSProperties;
 /** Asset report: items list filters → row count, first rows, Excel / CSV download. */
 export function AssetReportPage() {
   const scope = useLocationScope();
-  const tree = useLocationTree();
-  const locations = useMemo(() => flattenLocations(tree.data ?? []), [tree.data]);
   const [filter, setFilter] = useState<AssetReportFilter>({ search: "", itemClass: "", status: "", locationId: scope.locationId });
   const deferred = useDeferredValue(filter);
   const set = <K extends keyof AssetReportFilter>(k: K, v: AssetReportFilter[K]) => setFilter((f) => ({ ...f, [k]: v }));
@@ -41,17 +41,7 @@ export function AssetReportPage() {
         <Box primary title="Filter" className="w-[340px] shrink-0">
           <div className="form-horizontal" style={LABELS}>
             <Field label="Location">
-              {(id) => (
-                <Select id={id} value={filter.locationId ?? ""} onChange={(e) => set("locationId", Number(e.target.value) || null)}>
-                  <option value="">All locations</option>
-                  {locations.map((l) => (
-                    <option key={l.id} value={l.id}>
-                      {" ".repeat(l.depth * 3)}
-                      {l.name}
-                    </option>
-                  ))}
-                </Select>
-              )}
+              {(id) => <LocationPicker id={id} pick="filter" value={filter.locationId ?? null} onChange={(next) => set("locationId", next)} />}
             </Field>
             <Field label="Class">
               {(id) => (
@@ -81,10 +71,9 @@ export function AssetReportPage() {
               {(id) => <TextInput id={id} placeholder="Name, serial, asset tag, IP" value={filter.search} onChange={(e) => set("search", e.target.value)} />}
             </Field>
           </div>
-          <dl className="props mt-[14px] border-t border-[var(--color-line-soft)] pt-[10px]">
-            <dt>Rows</dt>
-            <dd>{items.data ? formatNumber(total, 0) : "—"}</dd>
-          </dl>
+          <InfoTable head={false} className="mt-[14px]">
+            <InfoRow label="Rows">{items.data ? formatNumber(total, 0) : "—"}</InfoRow>
+          </InfoTable>
           <div className="mt-[14px] flex gap-2">
             <a className="btn btn-primary" href={assetReportUrl(filter, "xlsx")} download aria-disabled={total === 0 || undefined}>
               <Icon path={mdiMicrosoftExcel} size={16} />

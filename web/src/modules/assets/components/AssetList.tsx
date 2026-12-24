@@ -2,7 +2,8 @@ import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { useSearchParams } from "react-router";
 
-import { flattenLocations, useLocationScope, useLocationTree } from "@/app/layout/locations";
+import { LocationPicker } from "@/app/layout/LocationPicker";
+import { useLocationScope } from "@/app/layout/locations";
 import { errorMessage } from "@/shared/api/apiFetch";
 import { useCan } from "@/shared/api/session";
 import { humanize } from "@/shared/format";
@@ -14,7 +15,7 @@ import { MenuButton } from "@/shared/ui/MenuButton";
 import { Modal } from "@/shared/ui/Modal";
 import { useStoredState } from "@/shared/useStoredState";
 
-import { STATUSES, exportUrl, getPlacedItems } from "../api";
+import { DEVICES, STATUSES, exportUrl, getPlacedItems } from "../api";
 import type { ItemRow } from "../api";
 import { ASSET_COLUMNS, AssetTable } from "./AssetTable";
 import { BulkEditDialog } from "./BulkEditDialog";
@@ -27,7 +28,6 @@ const DEFAULT_HIDDEN = ASSET_COLUMNS.filter((c) => c.defaultHidden).map((c) => c
 export function AssetList() {
   const canEdit = useCan("editor");
   const { locationId, setLocationId } = useLocationScope();
-  const locations = useLocationTree();
   const [params, setParams] = useSearchParams();
   const itemClass = params.get("class") ?? "";
   const status = params.get("status") ?? "";
@@ -40,6 +40,7 @@ export function AssetList() {
     queryKey: ["items", "by-location", filters],
     queryFn: ({ signal }) => getPlacedItems(filters, signal),
     placeholderData: keepPreviousData,
+    refetchInterval: 60_000,
     meta: { silent: true },
   });
   const rows = list.data?.items ?? NO_ROWS;
@@ -151,20 +152,13 @@ export function AssetList() {
         <label className="control-label" htmlFor="items-location">
           Location
         </label>
-        <Select id="items-location" className="auto" value={locationId ?? ""} onChange={(e) => setLocationId(e.target.value ? Number(e.target.value) : null)}>
-          <option value="">All</option>
-          {flattenLocations(locations.data ?? []).map((l) => (
-            <option key={l.id} value={l.id}>
-              {"\u00a0\u00a0".repeat(l.depth)}
-              {l.name}
-            </option>
-          ))}
-        </Select>
+        <LocationPicker id="items-location" className="w-[210px]" pick="filter" value={locationId} onChange={setLocationId} />
         <label className="control-label ml-3" htmlFor="items-class">
           Class
         </label>
         <Select id="items-class" className="auto" value={itemClass} onChange={(e) => filter("class", e.target.value)}>
           <option value="">All</option>
+          <option value={DEVICES}>All devices</option>
           {Object.entries(ITEM_CLASSES).map(([value, c]) => (
             <option key={value} value={value}>
               {c.label}

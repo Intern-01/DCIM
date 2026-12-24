@@ -45,8 +45,9 @@ BEGIN
   INSERT INTO makes (name) VALUES (p_make) ON CONFLICT (name) DO NOTHING;
   SELECT id INTO v_make FROM makes WHERE name = p_make;
   INSERT INTO models (make_id, name, item_class, mounting, ru_height, height_mm, width_mm, depth_mm, weight_kg,
-                      nameplate_w, typical_w, psu_count, total_u)
-  VALUES (v_make, p_name, p_class, p_mounting, p_ru, p_h, p_w, p_d, p_kg, p_nameplate, p_typical, p_psu, p_total_u)
+                      nameplate_w, typical_w, psu_count, total_u, full_depth)
+  VALUES (v_make, p_name, p_class, p_mounting, p_ru, p_h, p_w, p_d, p_kg, p_nameplate, p_typical, p_psu, p_total_u,
+          p_mounting = 'rackable' AND p_class IN ('server', 'network', 'storage'))
   RETURNING id INTO v_id;
   RETURN v_id;
 END $$;

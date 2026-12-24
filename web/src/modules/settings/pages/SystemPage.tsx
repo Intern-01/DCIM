@@ -7,6 +7,7 @@ import { formatDateTime } from "@/shared/format";
 import { Box } from "@/shared/ui/Box";
 import { Button } from "@/shared/ui/Button";
 import { Field, TextInput } from "@/shared/ui/Field";
+import { InfoRow, InfoTable } from "@/shared/ui/InfoTable";
 
 import { SettingsFrame } from "../SettingsFrame";
 import { useSettingsGroup } from "../useSettingsGroup";
@@ -115,20 +116,14 @@ export function SystemPage() {
           </Box>
 
           <Box title="Server" className="mt-[15px]">
-            <dl className="props">
-              <dt>Product</dt>
-              <dd>{info.data?.name ?? "—"}</dd>
-              <dt>Version</dt>
-              <dd>{info.data?.version ?? "—"}</dd>
-              <dt>Environment</dt>
-              <dd>{info.data?.environment ?? "—"}</dd>
-              <dt>Server time</dt>
-              <dd>{formatDateTime(info.data?.serverTimeUtc)}</dd>
-              <dt>API address</dt>
-              <dd>{apiBaseUrl}</dd>
-              <dt>User</dt>
-              <dd>{info.data?.currentUser ?? "—"}</dd>
-            </dl>
+            <InfoTable head={false}>
+              <InfoRow label="Product">{info.data?.name ?? "—"}</InfoRow>
+              <InfoRow label="Version">{info.data?.version ?? "—"}</InfoRow>
+              <InfoRow label="Environment">{info.data?.environment ?? "—"}</InfoRow>
+              <InfoRow label="Server time">{formatDateTime(info.data?.serverTimeUtc)}</InfoRow>
+              <InfoRow label="API address">{apiBaseUrl}</InfoRow>
+              <InfoRow label="User">{info.data?.currentUser ?? "—"}</InfoRow>
+            </InfoTable>
           </Box>
         </div>
 

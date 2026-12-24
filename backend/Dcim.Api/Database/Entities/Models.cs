@@ -14,9 +14,12 @@ public class ItemModel : Entity
 {
     public long MakeId { get; set; }
     public string Name { get; set; } = "";
+    public string? PartNumber { get; set; }
     public string ItemClass { get; set; } = ItemClasses.Server;
     public string Mounting { get; set; } = "none";         // rackable | zero_u | shelf | free_standing | none
     public int? RuHeight { get; set; }
+    /// <summary>Rack-mounted: as deep as the rack, so an item blocks the other face too.</summary>
+    public bool FullDepth { get; set; }
     public double? HeightMm { get; set; }
     public double? WidthMm { get; set; }
     public double? DepthMm { get; set; }
@@ -25,6 +28,8 @@ public class ItemModel : Entity
     public double? TypicalW { get; set; }
     public int? PsuCount { get; set; }
     public int? TotalU { get; set; }
+    /// <summary>Day the maker stops supporting the model.</summary>
+    public DateOnly? EndOfLife { get; set; }
     public string? FrontImagePath { get; set; }
     public string? RearImagePath { get; set; }
 }

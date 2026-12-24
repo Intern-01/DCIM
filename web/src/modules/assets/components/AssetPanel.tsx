@@ -7,25 +7,30 @@ import { Link, useBlocker, useNavigate, useSearchParams } from "react-router";
 import { toast } from "sonner";
 
 import { flattenLocations, useLocationScope, useLocationTree } from "@/app/layout/locations";
+import type { LocationNode } from "@/app/layout/locations";
 import { fieldError, formLine, getCustomFields, getModels, getRows, numberOrNull } from "@/modules/settings/api";
 import type { CustomField } from "@/modules/settings/api";
 import { useCan } from "@/shared/api/session";
 import { ApiError, errorMessage } from "@/shared/api/apiFetch";
 import { formatDate, formatDateTime, humanize } from "@/shared/format";
 import { ITEM_CLASSES, classLabel } from "@/shared/itemClasses";
+import { levelName } from "@/shared/locationLevels";
 import { Box } from "@/shared/ui/Box";
 import { Button } from "@/shared/ui/Button";
 import { ConfirmDialog } from "@/shared/ui/ConfirmDialog";
 import { Checkbox, Field, Select, TextArea, TextInput } from "@/shared/ui/Field";
+import { Clearable } from "@/shared/ui/Clearable";
+import { InfoRow, InfoTable } from "@/shared/ui/InfoTable";
 import { MenuButton } from "@/shared/ui/MenuButton";
 import { Modal } from "@/shared/ui/Modal";
 import { SizeLine } from "@/shared/ui/SizeInputs";
-import { StatusBadge } from "@/shared/ui/Status";
+import { StatusBadge, statusLevel } from "@/shared/ui/Status";
 
 import { POWER_CLASSES, SENSOR_POSITIONS, STATUSES, cloneItem, createItem, deleteItem, elevationKey, getItem, getItems, getRackElevation, itemKey, toWrite, updateItem } from "../api";
-import type { CustomValues, Item, RackElevation } from "../api";
-import { SHOWN_FIELDS, bodyFrom, fitFor, formFrom, sizeOf } from "../itemForm";
+import type { CustomValues, Item, RackElevation, RackItem } from "../api";
+import { SHOWN_FIELDS, bodyFrom, fitFor, formFrom, nextForm, sizeOf } from "../itemForm";
 import type { ItemForm, NewItemDefaults, TextKey } from "../itemForm";
+import { chainTo, placeBoxes, settle, withRoom } from "@/app/layout/place";
 import { useAssetPath } from "../useAssetPath";
 import { listId } from "../usePicklists";
 import { uRange } from "./AssetTable";
@@ -37,14 +42,13 @@ import { RackDrawing } from "./RackDrawing";
 import type { Face } from "./RackDrawing";
 import { conflictAt, firstFreeU } from "./RackElevation";
 import type { Placing } from "./RackElevation";
+import { RowView } from "./RowView";
 
 const AssetOverview = lazy(() => import("./AssetOverview"));
 
-const LABELS = { "--label-width": "112px" } as CSSProperties;
-
-function Section({ title, className, children }: { title: string; className?: string; children: ReactNode }) {
+function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
-    <div className={clsx("form-horizontal content-start", className)} style={LABELS}>
+    <div className="form-horizontal form-card form-rows">
       <div className="form-section">{title}</div>
       {children}
     </div>
@@ -60,36 +64,29 @@ function Plain({ title, children }: { title?: string; children: ReactNode }) {
   );
 }
 
-/** A room for a narrow box, which cuts the end off: its own name first, then where it is. */
-function roomFirst(path: string): string {
-  const parts = path.split(" › ");
-  const name = parts.pop()!;
-  return parts.length > 0 ? `${name} (${parts.join(" › ")})` : name;
-}
-
 // ---------------------------------------------------------------- custom fields
-function CustomFieldInput({ def, value, onChange, error }: { def: CustomField; value: CustomValues[string] | undefined; onChange: (v: CustomValues[string]) => void; error?: string }) {
+function CustomFieldInput({ def, value, editing, onChange, error }: { def: CustomField; value: CustomValues[string] | undefined; editing: boolean; onChange: (v: CustomValues[string]) => void; error?: string }) {
   const text = value === null || value === undefined ? "" : String(value);
   return (
     <Field label={def.label} required={def.isRequired} error={error}>
       {(id) => {
         switch (def.fieldType) {
           case "textarea":
-            return <TextArea id={id} rows={3} value={text} invalid={Boolean(error)} onChange={(e) => onChange(e.target.value)} />;
+            return <TextArea id={id} placeholder={editing ? undefined : "—"} rows={3} value={text} invalid={Boolean(error)} onChange={(e) => onChange(e.target.value)} />;
           case "number":
-            return <TextInput id={id} type="number" step="any" className="!w-[160px]" value={text} invalid={Boolean(error)} onChange={(e) => onChange(e.target.value)} />;
+            return <TextInput id={id} placeholder={editing ? undefined : "—"} type="number" step="any" className="!w-[160px]" value={text} invalid={Boolean(error)} onChange={(e) => onChange(e.target.value)} />;
           case "date":
-            return <TextInput id={id} type="date" className="!w-[160px]" value={text} invalid={Boolean(error)} onChange={(e) => onChange(e.target.value)} />;
+            return <TextInput id={id} placeholder={editing ? undefined : "—"} type="date" className="!w-[160px]" value={text} invalid={Boolean(error)} onChange={(e) => onChange(e.target.value)} />;
           case "checkbox":
             return (
-              <div className="pt-[6px]">
+              <div>
                 <Checkbox id={id} label="Yes" checked={value === true} onChange={(e) => onChange(e.target.checked)} />
               </div>
             );
           case "select":
             return (
               <Select id={id} value={text} invalid={Boolean(error)} onChange={(e) => onChange(e.target.value)}>
-                <option value="" />
+                <option value="">{editing ? "" : "—"}</option>
                 {def.options.map((o) => (
                   <option key={o} value={o}>
                     {o}
@@ -100,7 +97,7 @@ function CustomFieldInput({ def, value, onChange, error }: { def: CustomField; v
           case "multiselect": {
             const chosen = Array.isArray(value) ? value : [];
             return (
-              <div id={id} className="flex flex-wrap gap-x-4 gap-y-1 pt-[6px]">
+              <div id={id} className="flex flex-wrap gap-x-4 gap-y-1">
                 {def.options.map((o) => (
                   <Checkbox key={o} label={o} checked={chosen.includes(o)} onChange={(e) => onChange(e.target.checked ? [...chosen, o] : chosen.filter((c) => c !== o))} />
                 ))}
@@ -108,23 +105,53 @@ function CustomFieldInput({ def, value, onChange, error }: { def: CustomField; v
             );
           }
           default:
-            return <TextInput id={id} value={text} invalid={Boolean(error)} onChange={(e) => onChange(e.target.value)} />;
+            return <TextInput id={id} placeholder={editing ? undefined : "—"} value={text} invalid={Boolean(error)} onChange={(e) => onChange(e.target.value)} />;
         }
       }}
     </Field>
   );
 }
 
-/** The rack beside the form: a click on it, or a drag, moves the item in the form. The face in view follows the form. */
-function PlacingDrawing({ data, placing }: { data: RackElevation; placing: Placing }) {
-  const chosen: Face = placing.rails === "both" ? "front" : (placing.face ?? "front");
+interface PlacingDrawingProps {
+  data: RackElevation;
+  /** The face the form has the item on. */
+  chosen: Face;
+  /** An item with a U position: a click on the rack, or a drag, moves it in the form. */
+  placing: Placing | null;
+  sensor?: { name: string; position: string };
+  /** Outlined, e.g. the vertical PDU the form is about. */
+  pickedId?: number;
+}
+
+/** The rack beside the form, with the item where the form has it. The face in view follows the form. */
+function PlacingDrawing({ data, chosen, placing, sensor, pickedId }: PlacingDrawingProps) {
   const [face, setFace] = useState<Face>(chosen);
   const [followed, setFollowed] = useState(chosen);
   if (chosen !== followed) {
     setFollowed(chosen);
     setFace(chosen);
   }
-  return <RackDrawing data={data} face={face} onFace={setFace} placing={placing} />;
+  return <RackDrawing data={data} face={face} onFace={setFace} placing={placing} sensor={sensor} still={!placing} pickedId={pickedId} />;
+}
+
+const NO_RACK: RackElevation = {
+  cabinetId: 0, name: "", locationPath: "", rowName: null, status: "installed", totalU: 42, items: [], zeroU: [], unpositioned: [], reservations: [],
+  summary: {
+    cabinetId: 0, name: "", totalU: 42, usedU: 0, freeU: 42, reservedU: 0, largestFreeBlockU: 42, usedPct: 0, itemCount: 0, deviceCount: 0, budgetedW: 0, powerLimitKw: null, budgetPct: null,
+    measuredKw: null, weightKg: 0, maxWeightKg: null, ampsCapacity: null, budgetedAmps: 0, measuredAmps: null, btuCapacity: null, budgetedBtu: 0, measuredBtu: null, maxInletC: null,
+  },
+};
+
+/** Stands in the place of the rack until one is chosen (and has loaded). */
+function EmptyRack({ label }: { label: string | null }) {
+  return (
+    <div className="rack-none">
+      <div aria-hidden className="contents">
+        <RackDrawing data={NO_RACK} face="front" onFace={() => undefined} still />
+      </div>
+      {label ? <span>{label}</span> : null}
+    </div>
+  );
 }
 
 // ---------------------------------------------------------------- dialogs
@@ -164,7 +191,7 @@ function CloneDialog({ item, onClose }: { item: Item; onClose: () => void }) {
       <div className="form-horizontal" style={{ "--label-width": "110px" } as CSSProperties}>
         <Field label="Copies">{(id) => <TextInput id={id} type="number" min={1} max={50} className="!w-[90px]" value={count} onChange={(e) => setCount(e.target.value)} />}</Field>
         {item.itemClass === "cabinet" ? (
-          <Field label="Contents">{(id) => <div className="pt-[6px]"><Checkbox id={id} label={`With ${item.contentCount} items`} checked={withContents} onChange={(e) => setWithContents(e.target.checked)} /></div>}</Field>
+          <Field label="Contents">{(id) => <div><Checkbox id={id} label={`With ${item.contentCount} items`} checked={withContents} onChange={(e) => setWithContents(e.target.checked)} /></div>}</Field>
         ) : null}
         <label>Name</label>
         <Plain>{item.name}-copy-1…</Plain>
@@ -236,6 +263,8 @@ const TABS: ReadonlyArray<{ key: TabKey; label: string }> = [
   { key: "monitoring", label: "Monitoring" },
   { key: "history", label: "History" },
 ];
+/** A rack has one more: the row it stands in. */
+const RACK_TABS: typeof TABS = [...TABS, { key: "row", label: "Row" }];
 
 function ItemEditor({ item, defaults, tab: wantedTab, onTab: setTab }: EditorProps) {
   const canEdit = useCan("editor");
@@ -249,7 +278,8 @@ function ItemEditor({ item, defaults, tab: wantedTab, onTab: setTab }: EditorPro
   const [uCleared, setUCleared] = useState(false);
   const [errors, setErrors] = useState<Record<string, string[]>>({});
   const [formError, setFormError] = useState<string | null>(null);
-  const tab = isNew ? "details" : wantedTab;
+  const isCabinet = item?.itemClass === "cabinet";
+  const tab = isNew ? "details" : wantedTab === "row" && !isCabinet ? "overview" : wantedTab;
   const [cloning, setCloning] = useState(false);
   const [removing, setRemoving] = useState(false);
   // Going from asset to asset keeps this panel (and its 3D view) and starts it afresh.
@@ -264,15 +294,26 @@ function ItemEditor({ item, defaults, tab: wantedTab, onTab: setTab }: EditorPro
   }
   const [today] = useState(() => new Date().toISOString().slice(0, 10));
 
+  // ---- the place, chosen from the facility down; a level with one choice fills itself in
+  const tree = useLocationTree();
+  const roots = useMemo(() => withRoom(tree.data ?? []), [tree.data]);
+  /** How far down it is chosen while there is no room yet; undefined until a box is touched. */
+  const [placeId, setPlaceId] = useState<number | null>();
+
   // in view mode the panels show the item as the server has it now
-  const f = editing ? draft : formFrom(item, defaults);
+  const form = editing ? draft : formFrom(item, defaults);
+  const start = placeId === undefined ? settle(roots) : null;
+  const f = form.locationId || !start?.canContainAssets ? form : { ...form, locationId: String(start.id) };
+  const boxes = placeBoxes(roots, chainTo(roots, numberOrNull(f.locationId) ?? (placeId === undefined ? (start?.id ?? null) : placeId)));
+  const choosePlace = (node: LocationNode | null) => {
+    setPlaceId(node?.id ?? null);
+    setDraft((old) => ({ ...old, locationId: node?.canContainAssets ? String(node.id) : "", cabinetId: "", uPosition: "", rowId: "" }));
+  };
   const set = <K extends keyof ItemForm>(key: K, value: ItemForm[K]) => setDraft((old) => ({ ...old, [key]: value }));
   const bind = (key: TextKey) => ({ value: f[key], onChange: (e: { target: { value: string } }) => set(key, e.target.value) });
   const err = (key: string) => fieldError(errors, key);
 
   // ---- lookups
-  const tree = useLocationTree();
-  const rooms = useMemo(() => flattenLocations(tree.data ?? []).filter((l) => l.canContainAssets), [tree.data]);
   const modelQuery = { itemClass: f.itemClass, makeId: "", search: "", page: 1, pageSize: 500, sort: "makeName" };
   const models = useQuery({ queryKey: ["models", "list", modelQuery], queryFn: ({ signal }) => getModels(modelQuery, signal), meta: { silent: true } });
   const locationId = numberOrNull(f.locationId);
@@ -298,10 +339,12 @@ function ItemEditor({ item, defaults, tab: wantedTab, onTab: setTab }: EditorPro
 
   // ---- position in the rack: the first free U until one is chosen
   const inRack = fit === "rack" && cabinetId !== null;
+  // what hangs at the side or on the door has no U, but does have a place in the rack
+  const goesInRack = fit === "rack" || fit === "zero_u" || fit === "sensor";
   const elevation = useQuery({
     queryKey: elevationKey(cabinetId ?? 0),
     queryFn: ({ signal }) => getRackElevation(cabinetId!, signal),
-    enabled: editing && inRack,
+    enabled: editing && goesInRack && cabinetId !== null,
     meta: { silent: true },
   });
   const unit = {
@@ -310,6 +353,7 @@ function ItemEditor({ item, defaults, tab: wantedTab, onTab: setTab }: EditorPro
     mounting: mounting ?? "rackable",
     face: f.face === "back" ? ("back" as const) : ("front" as const),
     rails: f.rails === "both" ? ("both" as const) : null,
+    fullDepth: model?.fullDepth ?? false,
   };
   const rack = editing && inRack ? elevation.data : undefined;
   const freeU = rack && f.modelId ? firstFreeU(rack, unit) : null;
@@ -321,10 +365,29 @@ function ItemEditor({ item, defaults, tab: wantedTab, onTab: setTab }: EditorPro
         ...unit,
         name: f.name || (model ? model.name : "New item"),
         itemClass: f.itemClass,
+        modelName: model?.name ?? null,
+        status: f.status,
         u: numberOrNull(uPosition),
         onPlace: (u, face) => setDraft((old) => ({ ...old, uPosition: String(u), face: old.rails === "both" ? old.face : face })),
       }
     : null;
+
+  const shownName = f.name || (model ? model.name : "New item");
+  const drawnRack = (): ReactNode => {
+    if (!editing || !goesInRack) return null;
+    const data = cabinetId === null ? undefined : elevation.data;
+    if (!data) return <EmptyRack label={cabinetId === null ? "No rack chosen" : null} />;
+    if (placing) return <PlacingDrawing data={data} chosen={placing.rails === "both" ? "front" : (placing.face ?? "front")} placing={placing} />;
+    if (fit === "sensor") {
+      const position = f.sensorPosition && f.sensorPosition !== "room" ? f.sensorPosition : "front_mid";
+      return <PlacingDrawing data={data} chosen={position.startsWith("rear") ? "back" : "front"} placing={null} sensor={{ name: shownName, position }} />;
+    }
+    const strip: RackItem = {
+      id: unit.id, name: shownName, itemClass: f.itemClass, status: f.status, makeName: null, modelName: model?.name ?? null, mounting: "zero_u", uPosition: null, ruHeight: 0,
+      face: null, rails: null, zeroUSide: f.zeroUSide === "right" ? "right" : "left", budgetedW: null, weightKg: null, modelId: null, hasFrontImage: false, hasRearImage: false,
+    };
+    return <PlacingDrawing data={{ ...data, zeroU: [...data.zeroU.filter((i) => i.id !== strip.id), strip] }} chosen="front" placing={null} pickedId={strip.id} />;
+  };
 
   // ---- leaving with changes that are not saved
   const leaving = useRef(false);
@@ -341,19 +404,29 @@ function ItemEditor({ item, defaults, tab: wantedTab, onTab: setTab }: EditorPro
     await queryClient.invalidateQueries({ queryKey: ["locations"] });
   };
 
+  const formBox = useRef<HTMLDivElement>(null);
   const save = useMutation({
-    mutationFn: () => {
-      const body = bodyFrom({ ...draft, uPosition }, mounting);
+    /** `another`: the form of a new item stays open for the next one. */
+    mutationFn: (_another: boolean) => {
+      const body = bodyFrom({ ...draft, locationId: f.locationId, uPosition }, mounting);
       return item ? updateItem(item.id, body) : createItem(body);
     },
     onMutate: () => {
       setErrors({});
       setFormError(null);
     },
-    onSuccess: async (saved) => {
+    onSuccess: async (saved, another) => {
       toast.success(item ? `${saved.name} saved` : `${saved.name} added`);
       queryClient.setQueryData(itemKey(saved.id), saved);
       await refreshAll(saved.id);
+      if (another) {
+        const next = nextForm({ ...draft, locationId: f.locationId });
+        setDraft(next);
+        setAtStart(JSON.stringify(next));
+        setUCleared(false);
+        formBox.current?.querySelector<HTMLInputElement>(".asset-identity input")?.focus();
+        return;
+      }
       setEditing(false);
       if (!item) {
         leaving.current = true;
@@ -387,6 +460,7 @@ function ItemEditor({ item, defaults, tab: wantedTab, onTab: setTab }: EditorPro
     setAtStart(JSON.stringify(start));
     setTab("details");
     setUCleared(false);
+    setPlaceId(undefined);
     setErrors({});
     setFormError(null);
     setEditing(true);
@@ -501,7 +575,7 @@ function ItemEditor({ item, defaults, tab: wantedTab, onTab: setTab }: EditorPro
           <Field label="Phase" error={err("power.phase")}>
             {(id) => (
               <Select id={id} className="!w-[120px]" {...bind("phase")}>
-                <option value="" />
+                <option value="">{editing ? "" : "—"}</option>
                 <option value="1">1-phase</option>
                 <option value="3">3-phase</option>
               </Select>
@@ -514,7 +588,7 @@ function ItemEditor({ item, defaults, tab: wantedTab, onTab: setTab }: EditorPro
           {f.itemClass === "ups" || f.itemClass === "generator" ? text("redundancyGroup", "Redundancy group") : null}
           {f.itemClass === "generator" ? number("fuelTankL", "Fuel tank (L)", "power.fuelTankL") : null}
           {f.itemClass === "rack_pdu" || f.itemClass === "floor_pdu" ? (
-            <Field label="Metered">{(id) => <div className="pt-[6px]"><Checkbox id={id} label="Yes" checked={f.metered} onChange={(e) => set("metered", e.target.checked)} /></div>}</Field>
+            <Field label="Metered">{(id) => <div><Checkbox id={id} label="Yes" checked={f.metered} onChange={(e) => set("metered", e.target.checked)} /></div>}</Field>
           ) : null}
         </>
       ) : null}
@@ -523,7 +597,7 @@ function ItemEditor({ item, defaults, tab: wantedTab, onTab: setTab }: EditorPro
 
   const onNetwork = f.itemClass !== "cabinet" && f.itemClass !== "passive";
   const identity = (
-    <Section title="Identity" className="asset-identity">
+    <Section title="Identity">
       {text("name", "Name", { required: true })}
       {text("alias", "Alias")}
       {text("assetTag", "Asset tag")}
@@ -536,25 +610,38 @@ function ItemEditor({ item, defaults, tab: wantedTab, onTab: setTab }: EditorPro
     </Section>
   );
 
+  // a missing room is told at the box to fill in next
+  const missing = boxes.find((b) => b.node === null && b.options.length > 0)?.level ?? "room";
   const placement = (
     <Section title="Placement">
-      <Field label="Location" required error={err("locationId")}>
-        {(id) => !editing ? <Plain title={item?.locationPath}>{roomFirst(item?.locationPath ?? "—")}</Plain> : (
-          <Select
-            id={id}
-            value={f.locationId}
-            invalid={Boolean(err("locationId"))}
-            onChange={(e) => setDraft((old) => ({ ...old, locationId: e.target.value, cabinetId: "", uPosition: "", rowId: "" }))}
-          >
-            <option value="" />
-            {rooms.map((r) => (
-              <option key={r.id} value={r.id}>
-                {roomFirst(r.path)}
-              </option>
-            ))}
-          </Select>
-        )}
-      </Field>
+      {boxes.map(({ level, node, options, above }) => {
+        const problem = level === missing ? err("locationId")?.replace(/^Location is/, `${levelName(level)} is`) : undefined;
+        return (
+          <Field key={level} label={levelName(level)} required={level === "site" || options.length > 0} error={problem}>
+            {(id) => !editing ? <Plain title={node?.name}>{node?.name ?? "—"}</Plain> : (
+              <Clearable label={`Clear ${levelName(level).toLowerCase()}`} on={node !== null} onClear={() => choosePlace(above)}>
+                <Select
+                  id={id}
+                  value={node?.id ?? ""}
+                  disabled={options.length === 0}
+                  invalid={Boolean(problem)}
+                  onChange={(e) => {
+                    const chosen = options.filter((o) => String(o.id) === e.target.value);
+                    choosePlace(chosen.length > 0 ? settle(chosen) : above);
+                  }}
+                >
+                  <option value="" />
+                  {options.map((o) => (
+                    <option key={o.id} value={o.id}>
+                      {o.name}
+                    </option>
+                  ))}
+                </Select>
+              </Clearable>
+            )}
+          </Field>
+        );
+      })}
       {/* the rows belong to the chosen room, so the box waits for one that has rows */}
       {f.itemClass === "cabinet" && (rows.data ?? []).length > 0 ? (
         <Field label="Row" error={err("cabinet.rowId")}>
@@ -632,7 +719,7 @@ function ItemEditor({ item, defaults, tab: wantedTab, onTab: setTab }: EditorPro
                 {cabinetId === null ? <option value="" /> : null}
                 <option value="front">Front</option>
                 <option value="back">Back</option>
-                <option value="both">Front and back</option>
+                {model?.fullDepth && f.rails !== "both" ? null : <option value="both">Front and back</option>}
               </Select>
             )}
           </Field>
@@ -680,7 +767,11 @@ function ItemEditor({ item, defaults, tab: wantedTab, onTab: setTab }: EditorPro
   const status = (
     <Section title="Status">
       <Field label="Status" required error={err("status")}>
-        {(id) => (
+        {(id) => !editing ? (
+          <Plain title={humanize(f.status)}>
+            <span className={`text-level-${statusLevel(f.status)}`}>{humanize(f.status)}</span>
+          </Plain>
+        ) : (
           <Select id={id} className="!w-[160px]" invalid={Boolean(err("status"))} {...bind("status")}>
             {STATUSES.map((s) => (
               <option key={s} value={s}>
@@ -723,11 +814,20 @@ function ItemEditor({ item, defaults, tab: wantedTab, onTab: setTab }: EditorPro
       {text("vendor", "Vendor", { list: "vendor" })}
     </Section>
   );
+  const notes = (
+    <Section title="Notes">
+      <div className="col-span-2">
+        <TextArea aria-label="Notes" className="asset-notes" placeholder={editing ? undefined : "—"} invalid={Boolean(err("notes"))} {...bind("notes")} />
+        {err("notes") ? <span className="help-error">{err("notes")}</span> : null}
+      </div>
+    </Section>
+  );
   const customFields = defs.map((d) => (
     <CustomFieldInput
       key={d.id}
       def={d}
       value={f.customFields[String(d.id)]}
+      editing={editing}
       error={err(`customFields.${d.id}`)}
       onChange={(v) => set("customFields", { ...f.customFields, [String(d.id)]: v })}
     />
@@ -735,19 +835,22 @@ function ItemEditor({ item, defaults, tab: wantedTab, onTab: setTab }: EditorPro
 
   const submit = (e: { preventDefault: () => void }) => {
     e.preventDefault();
-    if (editing && !save.isPending) save.mutate();
+    if (editing && !save.isPending) save.mutate(false);
   };
   const fields = clsx("asset-fields", !editing && "view");
   // the files are saved by themselves, so they stand outside the form
   const details = (
-    <div className="asset-edit">
-      <div className="asset-form">
+    <div className="asset-edit" ref={formBox}>
+      <div className={clsx("asset-form", editing && "form-typing")}>
         <form className="asset-fields" onSubmit={submit}>
           <button type="submit" hidden />
           <fieldset disabled={!editing} className={fields}>
-            <div className="asset-column">{hardware}</div>
             <div className="asset-column">
-              {identity}
+              {hardware}
+              {notes}
+            </div>
+            <div className="asset-column">
+              <div className={clsx("asset-identity", isNew && "asset-identity-new")}>{identity}</div>
               {placement}
             </div>
             <div>
@@ -757,12 +860,12 @@ function ItemEditor({ item, defaults, tab: wantedTab, onTab: setTab }: EditorPro
           </fieldset>
         </form>
         {item || (customDefs.data ?? []).length > 0 ? (
-          <div className="asset-extra">
+          <div className="asset-extra form-card">
             <div className="form-section">{item ? "Custom fields and files" : "Custom fields"}</div>
             {defs.length > 0 ? (
               <form onSubmit={submit}>
                 <button type="submit" hidden />
-                <fieldset disabled={!editing} className={clsx("form-horizontal", !editing && "view")} style={LABELS}>
+                <fieldset disabled={!editing} className={clsx("form-horizontal form-rows", !editing && "view")}>
                   {customFields}
                 </fieldset>
               </form>
@@ -772,7 +875,7 @@ function ItemEditor({ item, defaults, tab: wantedTab, onTab: setTab }: EditorPro
               </Plain>
             )}
             {item ? (
-              <div className="form-horizontal" style={LABELS}>
+              <div className="form-horizontal form-rows">
                 <label>Files</label>
                 <FilesList key={item.id} item={item} />
               </div>
@@ -780,7 +883,7 @@ function ItemEditor({ item, defaults, tab: wantedTab, onTab: setTab }: EditorPro
           </div>
         ) : null}
       </div>
-      <div className="asset-rack">{rack && placing ? <PlacingDrawing data={rack} placing={placing} /> : null}</div>
+      {isNew || goesInRack ? <div className="asset-rack">{drawnRack()}</div> : null}
     </div>
   );
 
@@ -807,9 +910,14 @@ function ItemEditor({ item, defaults, tab: wantedTab, onTab: setTab }: EditorPro
           <>
             {editing ? (
               <>
-                <Button size="sm" variant="primary" busy={save.isPending} onClick={() => save.mutate()}>
+                <Button size="sm" variant="primary" busy={save.isPending} onClick={() => save.mutate(false)}>
                   Save
                 </Button>
+                {isNew ? (
+                  <Button size="sm" disabled={save.isPending} onClick={() => save.mutate(true)}>
+                    Save & add another
+                  </Button>
+                ) : null}
                 <Button size="sm" onClick={cancel}>
                   Cancel
                 </Button>
@@ -834,7 +942,7 @@ function ItemEditor({ item, defaults, tab: wantedTab, onTab: setTab }: EditorPro
       >
         {isNew ? null : (
           <div className="nav-tabs flex-none" role="tablist" aria-label="Asset">
-            {TABS.map((t) => (
+            {(isCabinet ? RACK_TABS : TABS).map((t) => (
               <button key={t.key} type="button" role="tab" aria-selected={tab === t.key} className={tab === t.key ? "active" : undefined} onClick={() => setTab(t.key)}>
                 {t.label}
               </button>
@@ -851,6 +959,7 @@ function ItemEditor({ item, defaults, tab: wantedTab, onTab: setTab }: EditorPro
           {item && tab === "power" ? <PowerTab key={item.id} item={item} /> : null}
           {item && tab === "monitoring" ? <MonitoringTab key={item.id} item={item} /> : null}
           {item && tab === "history" ? <HistoryTab key={item.id} item={item} /> : null}
+          {item && tab === "row" ? <RowView item={item} onOpen={() => setTab("overview")} /> : null}
         </div>
       </Box>
 
@@ -861,31 +970,24 @@ function ItemEditor({ item, defaults, tab: wantedTab, onTab: setTab }: EditorPro
         onConfirm={() => blocker.proceed?.()}
         onClose={() => blocker.reset?.()}
       >
-        <dl className="props">
-          <dt>Not saved</dt>
-          <dd>{f.name || "New item"}</dd>
-        </dl>
+        <InfoTable head={false}>
+          <InfoRow label="Not saved">{f.name || "New item"}</InfoRow>
+        </InfoTable>
       </ConfirmDialog>
       {cloning && item ? <CloneDialog item={item} onClose={() => setCloning(false)} /> : null}
       <ConfirmDialog open={removing} title={`Delete ${item?.name ?? ""}`} busy={remove.isPending} onConfirm={() => remove.mutate()} onClose={() => setRemoving(false)}>
         {item ? (
-          <dl className="props">
-            <dt>Class</dt>
-            <dd>{classLabel(item.itemClass)}</dd>
-            <dt>Location</dt>
-            <dd>{item.locationPath}</dd>
+          <InfoTable>
+            <InfoRow label="Class">{classLabel(item.itemClass)}</InfoRow>
+            <InfoRow label="Location">{item.locationPath}</InfoRow>
             {item.cabinetName ? (
-              <>
-                <dt>Rack</dt>
-                <dd>
-                  {item.cabinetName}
-                  {item.uPosition ? `  U${item.uPosition}` : ""}
-                </dd>
-              </>
+              <InfoRow label="Rack">
+              {item.cabinetName}
+              {item.uPosition ? `  U${item.uPosition}` : ""}
+              </InfoRow>
             ) : null}
-            <dt>Status</dt>
-            <dd>{humanize(item.status)}</dd>
-          </dl>
+            <InfoRow label="Status">{humanize(item.status)}</InfoRow>
+          </InfoTable>
         ) : null}
       </ConfirmDialog>
     </>

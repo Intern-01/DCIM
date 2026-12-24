@@ -406,7 +406,7 @@ Rule for phase 6+: UI text is labels, values, tables and short validation messag
 ## After phase 15 – 200-rack demo floor (22-Dec-2026)
 
 - `DcimDemoFloor_pg.sql` (run by `reset-db.ps1` after the seed) turns Data Hall 1 into "Data Centre Floor", 33.0 × 26.4 m: 200 racks in 10 rows, 12 CRACs, 10 floor PDUs, 4 UPS, 2 generators. Data Hall 2, UPS Room and Generator Yard are moved in and removed.
-- New table `floor_areas`: walls, fences, doors and names on a floor plan, drawn in 2D and 3D; a heat map stays inside its area. There is no screen to edit areas: they are set in the database.
+- New table `floor_areas`: walls, fences, doors and names on a floor plan, drawn in 2D and 3D; a heat map stays inside its area. Areas were set in the database at first; since 24-Dec-2026 they are edited in Edit layout.
 - The scene and the dashboard read all racks in a fixed number of queries; the 3D view gets every rack front in one request (`rack-fronts`).
 - Simulator: all 709 demo devices answer (docs/SIMULATOR.md).
 - 3D with 200 racks on Intel UHD graphics, development build, 1600 × 900: about 8–10 s to open, 29 frames a second while turning. Most of the opening time is the graphics driver building shaders.
@@ -465,3 +465,132 @@ Rule for phase 6+: UI text is labels, values, tables and short validation messag
 
 - A click on one of these in 2D or 3D, or in the equipment list, opens a pop-up laid out like the rack's: readings and asset facts at the left, the machine in 3D in the middle. At the side: what a UPS, generator or floor PDU feeds, or the supply and return air of a CRAC over 1 h to 7 d (`EquipmentPopup.tsx`).
 - The details box beside the map is left for sensors and for Edit layout. After the pop-up of a power source closes, a small box "Fed from …" says why other racks are faded and clears it.
+
+## After phase 15 – NetBox round 1: full depth, asset tag, bars (23-Dec-2026)
+
+Items 4, 14, 12 and 7 of docs/NETBOX_COMPARISON.md.
+
+- Models have **Full depth** (yes / no, rack-mounted models only; a new model starts at yes). An item of such a model blocks the other face as well, for items and for reservations. "Front and back" on the asset stays for models that are not full depth.
+- A model already in use can become full depth only when nothing is mounted or reserved behind its items; the message names the first clash.
+- Rack drawings (Assets, Reports, pop-up) show a full-depth item striped on the face behind it.
+- Demo models set to full depth: servers, switches and storage; not patch panels, blanking panels and cable managers.
+- **Asset tag** belongs to one asset, whatever the capitals. Checked in the form and in imports, and by a unique index. The name of the holder is shown only to users who may see it.
+- Assets list: Space and the new Power column are bars for racks, green, orange or red by the limits in Settings › System. Power is what the rack PDUs measure; without a measurement it is the budget, marked "budget". The Power column is left out when the list has no racks. The list refreshes every minute.
+- The rack summary uses the same bars for space, power, budget and weight, in place of the lamp.
+- An existing database needs: `ALTER TABLE models ADD COLUMN full_depth boolean NOT NULL DEFAULT false;` and `CREATE UNIQUE INDEX ux_items_asset_tag ON items(lower(asset_tag));` (fails if two assets share a tag: change one first). Backup from before: `backups/before-full-depth-20261223.dump`.
+
+## After phase 15 – rack picture in the form of an asset (23-Dec-2026)
+
+- The form shows the rack for everything that goes in one: also a vertical PDU (at its side) and a sensor (on the front or back, at its position). Only an item with a U position can be moved there.
+- Without a rack chosen, an empty outline "No rack chosen" holds the place. Floor equipment has no picture.
+- + Add item starts with the rack that is open.
+
+## After phase 15 – place of an asset, planned items (23-Dec-2026)
+
+- The form asks for Facility, Building, Floor and Room in four boxes, each with what is in the one above; a level with one choice fills itself in (web/src/app/layout/place.ts). Locations that lead to no room for assets are left out.
+- Add item has the page to itself: no location tree there. Everywhere else under Assets the tree stays.
+- Planned items in the rack elevation: pale with a dashed blue outline and "Planned", in place of the red outline of plan step 10.3 (it read as a fault). Red is for alarms and conflicts.
+- On screens up to 860 px high the form has closer lines, so it still fits without scrolling.
+
+## After phase 15 – status dots (23-Dec-2026)
+
+- In a summary the dot stands right after its figure (Temperature 28.1 °C, dot), not in a column of its own, so all values share one left edge. Drawing the dots as panel lamps was tried and taken back: too fussy at that size. The developer wants a dot there, not a word.
+
+## After phase 15 – All locations (23-Dec-2026)
+
+- First line of the asset tree, always in sight: opens the table of all assets and sets its Location filter back to all (Class and Status stay). Highlighted while the table shows every location.
+
+## After phase 15 – user menu (23-Dec-2026)
+
+- As in the picture the developer supplied: name and role beside an avatar, an icon on every line, Log out below a line of its own with a red icon. Same entries as before.
+
+## After phase 15 – one box for choosing a location (23-Dec-2026)
+
+- `web/src/app/layout/LocationPicker.tsx` is in place of every location drop-down: closed it shows only the name, open it asks for Facility, Building, Floor and Room. ×, Esc or a click elsewhere closes it without a change.
+- Floor plans, Floor map, Rack elevation report: a room, taken as soon as it is chosen; never empty.
+- No location box in the top bar any more (it stood beside the page's own). Dashboard, Power and Events have it in the page header (`LocationFilter.tsx`), Alarm rules above its table; they share one choice with the assets list. The alarm count in the top bar is for all locations. Floor map offers every room.
+- The box is named "Location" everywhere, also where it takes a room.
+- Those pages, the assets list, asset and alarm reports, notifications: any level with Apply; × in the box goes back to All locations.
+- Locations, Parent: only the levels above that may hold the location; never empty.
+- Each of the four boxes, in the panel and in the asset form, has a × that empties it and what is below it. The page changes only when a room is chosen, or with Apply.
+- Users keep their tick boxes: a user can have several locations.
+
+## After phase 15 – tables as in the developer's picture (23-Dec-2026)
+
+- Facts about one thing are a Property / Value table (`web/src/shared/ui/InfoTable.tsx`) on every page and in every dialog, in place of the bold right-aligned label lists. One or two lines, and those beside gauges, go without the heading line.
+- All tables: a grey heading line, a line between rows, the name that leads somewhere in bold blue. A light border around the table (`--color-table-line`); a darker one was tried and was too much for the developer. A table that fills its box shares the border of the box. The sort arrow stands on the sorted column; on the others it shows under the pointer.
+- A box about a table has its name on white; boxes with a picture, chart or form keep the grey band.
+- Floor map: Display settings (can be closed with –) and Room information are one card; temperature and humidity in a table of average and maximum. Racks has the count, a search box and headings that sort; a new colour mode starts with its own order again.
+- The Details tab of an asset stays a form, so nothing moves when Edit is clicked.
+
+## After phase 15 – one rack elevation (24-Dec-2026)
+
+- The rack pop-up of the floor map uses the elevation of the asset page (`RackDrawing`): vertical PDUs at the sides, reservations, planned items. Its own simpler drawing and the Zero-U table under it are gone. Nothing can be moved in the pop-up.
+
+## After phase 15 – round 2 of the NetBox comparison (24-Dec-2026)
+
+- Locations: Racks and Devices in place of Items, each with what is in the locations below; a click opens the assets list with that location and class. "Devices" (`class=device`) is every class but Rack, also in the Class filter of the list. Save & add another keeps level, parent, status, space type and time zone.
+- Models: part number, end of life (marked "Ended" when passed), Clone. A clone takes the pictures, monitoring points and power ports along (`POST /api/models?copyFrom=ID`), not the part number and end of life. The search takes make and model together, and the part number.
+- Height, full depth and mounting of a model in use: allowed when every mounted item still fits, else refused with the first clash (overlap, above the top, reserved U). Before, every change of the height was refused.
+- Reserved U: last day of a reservation; it counts until the end of that day. A day in the past is refused.
+- Assets: notes (also in export and import; a clone does not take them), and Save & add another, which keeps class, make, model, place, rack and status and moves on to the next free U.
+- Top search: assets, locations and models in groups. Models only for administrators, because their page is in Settings.
+- Existing databases need: `ALTER TABLE models ADD COLUMN part_number text, ADD COLUMN end_of_life date; ALTER TABLE items ADD COLUMN notes text;`
+- Messages (toasts): bottom right above the status bar, as in the developer's picture: white card, coloured strip at the left, icon, × at the right. Green done, orange warning, red error, blue information.
+
+## After phase 15 – round 3 of the NetBox comparison (24-Dec-2026)
+
+- Models: Import from catalogue. 5,696 ready-made models (racks, servers, network, storage, passive, rack PDUs, UPS) in `backend/Dcim.Api/Database/catalogue.tsv`, which is part of the software: no internet needed. An import makes the make when it is new and opens the model's page.
+- Source: the NetBox device type library (CC0 1.0), commit aa64d8eb. Newer list: clone https://github.com/netbox-community/devicetype-library, then `node scripts/build-catalogue.mjs <folder>`. The source has no classes: the script guesses them from name and ports, so the class can be changed before the import.
+- The source mostly has no width, depth and watts for devices. They stay empty and the usual sizes apply.
+- Rack drawings (asset page, item form, rack pop-up): the Pictures button shows the devices as they look. Off at first, kept per browser. No pictures of makers are downloaded. Uploaded model pictures stay in the rack report.
+- The device fronts of the flat rack drawing follow the developer's picture (`assets/components/devicePlates.ts`): black honeycomb fronts, green drive lights (blue for storage), name on a black label at the top left; patch panel, cable manager and blanking panel each with their own front, told apart by the model name. Planned items get a pale front without drives. The 3D view has its own fronts (`three/faceplates.ts`), after a second picture of the developer: black textured metal, screwed ears, white name labels, grey drive carriers; only the rears are the same.
+- No device front shows a figure or the colour of its class: the numbers on the PDU displays were made up, and the developer had the class strip taken off.
+
+## After phase 15 – round 4 of the NetBox comparison (24-Dec-2026)
+
+- Rack page: the front and the back stand side by side (`AssetOverview.tsx`), a chosen device is marked on both, and the buttons over the 3D turn only the 3D. The form of an asset, the rack pop-up and the report are as they were.
+- Row tab on every rack (`RowView.tsx`): all racks of its row on one floor line, front or back, free U below, a box with the figures of the rack and device pointed at; a click opens the rack. A rack without a row shows the racks of its room that have none either.
+- `GET /api/racks/{id}/row` gives the elevations of the whole row in a fixed number of queries.
+- A row of 20 racks fits a 1366 px screen without scrolling; device names are drawn only where a rack is at least 100 px wide.
+- Checks: 172 server tests, 128 web tests, seen in the browser at 1366 × 768 and 1920 × 1080.
+- The Row tab follows the picture the developer supplied: U scale at the left, light frames, the free U under each rack, legend. Left out with their agreement: "Show by" and zoom. The device colours stay ours.
+- The box of the Row tab names the device pointed at first, with its own position and status, then its rack. Vertical PDUs are drawn on the back only there, on both faces of the rack page; the developer chose to leave that.
+
+## After phase 15 – details as cards (24-Dec-2026)
+
+- The Details tab of an asset follows the picture the developer supplied: every section is a card with a grey title band, one line per field, the name on light grey at the left. The status is coloured text there.
+- `.form-card` and `.form-rows` in `index.css` make the look; `--line` is the height of a line, the same for text and for a box to type in, so Edit moves nothing. On the asset form it follows the height of the screen (24 to 34 px): the longest column ends above the edge from 1366 × 768 up.
+- The space for the rack picture is kept only for what can go in a rack and for a new item; a rack or floor unit uses the full width.
+- Same look: Add item, the device connection form, and every table of facts (`InfoTable`). A box with facts and nothing else (device status, test read, power chain, server) has its title band as the heading, in place of Property / Value; the other fact tables keep that line, from the earlier picture.
+- While typing (Edit, Add item, a device connection) the cards are a plain form: no lines, no grey behind the names (`.form-typing`), every field in the same place. Identity keeps room for nine fields only on Add item, inside its card; an existing asset has no gap above Placement. The red * stands at the right of the name on every form.
+- The Power, Monitoring and History tabs use the same cards (`SectionCard.tsx`, `.table-card`, `.card-stack`): the title on the grey band, the names of columns or lines on light grey, no Property / Value line.
+- Text is 15 px everywhere, the size of the asset table (it was 13 px): set once on `body`. Smaller on purpose: status labels, small buttons and notes 14; status bar, legends and gauge names 13; drawings, 3D tags and chart axes as before or 1 px up. Below 1600 px wide an open asset is smaller (12 to 14 px), so it still fits without scrolling.
+
+## After phase 15 – areas and doors in Edit layout (24-Dec-2026)
+
+- Two more buttons in the Add box: Area (drag a box on the map; walls at once, whole tiles) and Door (click on a wall). Both open a panel at the right: Name, Length, Width, Border for an area; Position, Width, Opens for a door. An area has any number of doors.
+- A chosen area is dragged by its floor in whole tiles; a door slides along its own wall in steps of 0.1 m. Undo, Redo, Cancel and the Delete key work for both. Moving an area does not move the assets in it.
+- Doors are drawn with their leaf and swing in 2D; a gate in a fence has two leaves, also in 3D.
+- Two doors cannot overlap, also from the two sides of a shared wall. A room cannot be made smaller than its areas.
+- `floor_areas.doors` (jsonb) takes the place of `door_side` and `door_at_m`. An existing database needs, before the new server starts:
+
+  ```sql
+  BEGIN;
+  ALTER TABLE floor_areas ADD COLUMN doors jsonb NOT NULL DEFAULT '[]'::jsonb;
+  UPDATE floor_areas SET doors = jsonb_build_array(jsonb_build_object('side', door_side, 'atM', door_at_m, 'widthM', CASE boundary WHEN 'fence' THEN 3.6 ELSE 1 END, 'opens', 'in'))
+    WHERE door_side IS NOT NULL AND door_at_m IS NOT NULL;
+  ALTER TABLE floor_areas DROP COLUMN door_side, DROP COLUMN door_at_m;
+  COMMIT;
+  ```
+
+- Then, for the rotation of areas:
+
+  ```sql
+  ALTER TABLE floor_areas ADD COLUMN rotation_deg integer NOT NULL DEFAULT 0 CHECK (rotation_deg IN (0,90,180,270));
+  ```
+
+- The local database was changed on 24-Dec-2026; backups before each change: `backups/before-area-doors-20261224.dump`, `backups/before-area-rotation-20261224.dump`.
+- Rotation is the same choice of 0°, 90°, 180°, 270° everywhere (`RotationPick.tsx`): while placing, on a placed asset and on an area; R goes to the next one. An area turns with its doors, not with the assets in it. The whole drawn door can be clicked and dragged, also its open leaf outside the area. The map shows what is typed in the two panels before Save; choosing something else without Save drops it.
+- Checks: 173 server tests, 137 web tests, seen in the browser at 1366 × 768 on a throwaway copy of the demo floor.
+- Pop-ups stand in the middle of the screen (`dialog.modal`, they were pinned 30 px from the top). So a pop-up must keep its height while it loads: keep the space for what is still to come.

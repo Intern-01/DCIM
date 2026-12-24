@@ -11,18 +11,16 @@ import { Field, Select, TextInput } from "@/shared/ui/Field";
 import { Modal } from "@/shared/ui/Modal";
 import { StatusBadge } from "@/shared/ui/Status";
 import { ConfirmDialog } from "@/shared/ui/ConfirmDialog";
+import { InfoRow, InfoTable } from "@/shared/ui/InfoTable";
 
 import { ATTACHMENT_KINDS, attachmentUrl, deleteAttachment, elevationKey, getAttachments, getHistory, getRackElevation, uploadAttachment } from "../api";
 import type { Attachment, Item } from "../api";
 import { isSource } from "@/modules/power/api";
 import { DownstreamTables, PortsTable, TraceLines } from "@/modules/power/components/PowerPanels";
 import { RackSummaryTable } from "./RackSummaryTable";
+import { SectionCard } from "./SectionCard";
 
-export type TabKey = "overview" | "details" | "power" | "monitoring" | "history";
-
-function Heading({ children }: { children: ReactNode }) {
-  return <h3 className="form-section mx-[14px] mt-[14px]">{children}</h3>;
-}
+export type TabKey = "overview" | "details" | "power" | "monitoring" | "history" | "row";
 
 function Empty({ cols, children }: { cols: number; children: ReactNode }) {
   return (
@@ -40,16 +38,16 @@ function RackPower({ item }: { item: Item }) {
   if (!elevation.data) return <div className="table-empty">{elevation.isError ? errorMessage(elevation.error) : "Loading…"}</div>;
   const strips = elevation.data.zeroU.filter((i) => i.itemClass === "rack_pdu");
   return (
-    <>
-      <Heading>Rack power</Heading>
-      <RackSummaryTable summary={elevation.data.summary} only={["Power actual", "Power budget", "Current", "Heat"]} />
+    <div className="card-stack">
+      <SectionCard title="Rack power">
+        <RackSummaryTable summary={elevation.data.summary} only={["Power actual", "Power budget", "Current", "Heat"]} />
+      </SectionCard>
       {strips.map((pdu) => (
-        <div key={pdu.id}>
-          <Heading>{pdu.name}</Heading>
+        <SectionCard key={pdu.id} title={pdu.name}>
           <TraceLines itemId={pdu.id} />
-        </div>
+        </SectionCard>
       ))}
-    </>
+    </div>
   );
 }
 
@@ -58,33 +56,32 @@ export function PowerTab({ item }: { item: Item }) {
   const source = isSource(item.itemClass);
   const trace =
     item.itemClass === "generator" ? null : (
-      <>
-        <Heading>Trace</Heading>
+      <SectionCard title="Trace">
         <TraceLines itemId={item.id} />
-      </>
+      </SectionCard>
     );
   const ports = (
-    <>
-      <Heading>Ports</Heading>
+    <SectionCard title="Ports">
       <PortsTable itemId={item.id} itemName={item.name} canFeed={source} />
-    </>
+    </SectionCard>
   );
   if (!source) {
     return (
-      <>
+      <div className="card-stack">
         {ports}
         {trace}
-      </>
+      </div>
     );
   }
   // both lists can be long: each has its own half, so all sections show at once
   return (
     <div className="asset-halves">
-      <div>{ports}</div>
-      <div>
+      <div className="card-stack">{ports}</div>
+      <div className="card-stack">
         {trace}
-        <Heading>Feeds</Heading>
-        <DownstreamTables itemId={item.id} />
+        <SectionCard title="Feeds">
+          <DownstreamTables itemId={item.id} />
+        </SectionCard>
       </div>
     </div>
   );
@@ -168,34 +165,39 @@ export function FilesList({ item }: { item: Item }) {
   });
 
   return (
-    <div className="grid justify-items-start gap-[4px] pt-[6px]">
-      {list.data?.length === 0 ? <span className="text-muted">None</span> : null}
-      {(list.data ?? []).map((a) => (
-        <div key={a.id} className="flex items-center gap-2" title={[a.description, a.uploadedBy, formatDateTime(a.createdAt, false)].filter(Boolean).join(", ")}>
-          <a href={attachmentUrl(a.id)} target="_blank" rel="noreferrer">
-            {a.fileName}
-          </a>
-          <span className="text-muted">
-            {humanize(a.kind)}, {size(a.sizeBytes)}
-          </span>
-          {canEdit ? <ToolButton icon={mdiDeleteOutline} label={`Delete ${a.fileName}`} onClick={() => setRemoving(a)} /> : null}
-        </div>
-      ))}
+    <>
+      <div className="gap-[4px]">
+        {list.data?.length === 0 ? <span className="text-muted">None</span> : null}
+        {(list.data ?? []).map((a) => (
+          <div key={a.id} className="flex items-center gap-2" title={[a.description, a.uploadedBy, formatDateTime(a.createdAt, false)].filter(Boolean).join(", ")}>
+            <a href={attachmentUrl(a.id)} target="_blank" rel="noreferrer">
+              {a.fileName}
+            </a>
+            <span className="text-muted">
+              {humanize(a.kind)}, {size(a.sizeBytes)}
+            </span>
+            {canEdit ? <ToolButton icon={mdiDeleteOutline} label={`Delete ${a.fileName}`} onClick={() => setRemoving(a)} /> : null}
+          </div>
+        ))}
+        {adding ? <AddFileDialog item={item} onClose={() => setAdding(false)} onDone={refresh} /> : null}
+        <ConfirmDialog open={removing !== null} title="Delete file" busy={remove.isPending} onConfirm={() => removing && remove.mutate(removing)} onClose={() => setRemoving(null)}>
+          <InfoTable>
+            <InfoRow label="File">{removing?.fileName}</InfoRow>
+            <InfoRow label="Kind">{humanize(removing?.kind)}</InfoRow>
+          </InfoTable>
+        </ConfirmDialog>
+      </div>
       {canEdit ? (
-        <Button size="sm" icon={mdiPlus} onClick={() => setAdding(true)}>
-          Add file
-        </Button>
+        <>
+          <span />
+          <div className="file-add">
+            <Button size="sm" icon={mdiPlus} onClick={() => setAdding(true)}>
+              Add file
+            </Button>
+          </div>
+        </>
       ) : null}
-      {adding ? <AddFileDialog item={item} onClose={() => setAdding(false)} onDone={refresh} /> : null}
-      <ConfirmDialog open={removing !== null} title="Delete file" busy={remove.isPending} onConfirm={() => removing && remove.mutate(removing)} onClose={() => setRemoving(null)}>
-        <dl className="props">
-          <dt>File</dt>
-          <dd>{removing?.fileName}</dd>
-          <dt>Kind</dt>
-          <dd>{humanize(removing?.kind)}</dd>
-        </dl>
-      </ConfirmDialog>
-    </div>
+    </>
   );
 }
 
@@ -215,54 +217,56 @@ export function HistoryTab({ item }: { item: Item }) {
   const pages = Math.max(1, Math.ceil(total / pageSize));
 
   return (
-    <>
-      <table className="table">
-        <thead>
-          <tr>
-            <th>Time</th>
-            <th>User</th>
-            <th>Action</th>
-            <th>Field</th>
-            <th>Old value</th>
-            <th>New value</th>
-          </tr>
-        </thead>
-        <tbody>
-          {history.data?.items.length === 0 ? <Empty cols={6}>No changes</Empty> : null}
-          {(history.data?.items ?? []).map((h, n) => (
-            <tr key={`${h.ts}-${n}`}>
-              <td className="whitespace-nowrap">{formatDateTime(h.ts)}</td>
-              <td>{h.username}</td>
-              <td>
-                <StatusBadge level={ACTION_LEVEL[h.action as keyof typeof ACTION_LEVEL] ?? "off"}>{humanize(h.action)}</StatusBadge>
-              </td>
-              <td>{h.entityType === "items" ? humanize(h.field) : `${humanize(h.entityType.replace(/_details$/, ""))}: ${humanize(h.field)}`}</td>
-              <td className="max-w-[260px] truncate" title={h.oldValue ?? undefined}>
-                {h.oldValue ?? "—"}
-              </td>
-              <td className="max-w-[260px] truncate" title={h.newValue ?? undefined}>
-                {h.newValue ?? "—"}
-              </td>
+    <div className="card-stack">
+      <SectionCard title="Changes">
+        <table className="table">
+          <thead>
+            <tr>
+              <th>Time</th>
+              <th>User</th>
+              <th>Action</th>
+              <th>Field</th>
+              <th>Old value</th>
+              <th>New value</th>
             </tr>
-          ))}
-        </tbody>
-      </table>
-      {pages > 1 ? (
-        <div className="flex items-center gap-3 px-[10px] py-2">
-          <span>{total.toLocaleString("en-GB")} changes</span>
-          <nav className="pagination ml-auto" aria-label="Pages">
-            <button type="button" disabled={page <= 1} onClick={() => setPage(page - 1)}>
-              Previous
-            </button>
-            <button type="button" className="active" aria-current="page">
-              {page} / {pages}
-            </button>
-            <button type="button" disabled={page >= pages} onClick={() => setPage(page + 1)}>
-              Next
-            </button>
-          </nav>
-        </div>
-      ) : null}
-    </>
+          </thead>
+          <tbody>
+            {history.data?.items.length === 0 ? <Empty cols={6}>No changes</Empty> : null}
+            {(history.data?.items ?? []).map((h, n) => (
+              <tr key={`${h.ts}-${n}`}>
+                <td className="whitespace-nowrap">{formatDateTime(h.ts)}</td>
+                <td>{h.username}</td>
+                <td>
+                  <StatusBadge level={ACTION_LEVEL[h.action as keyof typeof ACTION_LEVEL] ?? "off"}>{humanize(h.action)}</StatusBadge>
+                </td>
+                <td>{h.entityType === "items" ? humanize(h.field) : `${humanize(h.entityType.replace(/_details$/, ""))}: ${humanize(h.field)}`}</td>
+                <td className="max-w-[260px] truncate" title={h.oldValue ?? undefined}>
+                  {h.oldValue ?? "—"}
+                </td>
+                <td className="max-w-[260px] truncate" title={h.newValue ?? undefined}>
+                  {h.newValue ?? "—"}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        {pages > 1 ? (
+          <div className="flex items-center gap-3 px-[10px] py-2">
+            <span>{total.toLocaleString("en-GB")} changes</span>
+            <nav className="pagination ml-auto" aria-label="Pages">
+              <button type="button" disabled={page <= 1} onClick={() => setPage(page - 1)}>
+                Previous
+              </button>
+              <button type="button" className="active" aria-current="page">
+                {page} / {pages}
+              </button>
+              <button type="button" disabled={page >= pages} onClick={() => setPage(page + 1)}>
+                Next
+              </button>
+            </nav>
+          </div>
+        ) : null}
+      </SectionCard>
+    </div>
   );
 }

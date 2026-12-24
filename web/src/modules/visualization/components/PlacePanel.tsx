@@ -1,7 +1,8 @@
 import { classLabel } from "@/shared/itemClasses";
-import { Button, ButtonGroup } from "@/shared/ui/Button";
+import { Button } from "@/shared/ui/Button";
 import { Select, TextInput } from "@/shared/ui/Field";
 import { NO_SIZE_TEXT, SizeInputs } from "@/shared/ui/SizeInputs";
+import { RotationPick } from "./RotationPick";
 import type { Size, SizeText } from "@/shared/ui/SizeInputs";
 
 import type { Model, UnplacedItem } from "../api";
@@ -45,13 +46,6 @@ interface PlacePanelProps {
   onPlace: () => void;
   onCancel: () => void;
 }
-
-const ROTATION_OPTIONS = [
-  { value: "0", label: "0°" },
-  { value: "90", label: "90°" },
-  { value: "180", label: "180°" },
-  { value: "270", label: "270°" },
-] as const;
 
 /** Right panel while placing: link the outline to an existing asset or describe a new one, then Place. */
 export function PlacePanel({
@@ -163,7 +157,7 @@ export function PlacePanel({
       )}
 
       <span className="control-label pt-[6px] text-right">Rotation</span>
-      <ButtonGroup size="sm" label="Rotation" value={String(rotation) as "0" | "90" | "180" | "270"} onChange={(v) => onRotation(Number(v))} options={ROTATION_OPTIONS} />
+      <RotationPick value={rotation} onChange={onRotation} />
 
       <span className="control-label pt-[6px] text-right">Tile</span>
       <div className="pt-[6px]">

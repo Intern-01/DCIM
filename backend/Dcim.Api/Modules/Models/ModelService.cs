@@ -4,13 +4,14 @@ using Dcim.Api.Common.Paging;
 using Dcim.Api.Database;
 using Dcim.Api.Database.Entities;
 using Dcim.Api.Modules.FloorPlans;
+using Dcim.Api.Modules.Racks;
 using FluentValidation;
 using Microsoft.EntityFrameworkCore;
 
 namespace Dcim.Api.Modules.Models;
 
 public sealed class ModelService(
-    DcimDbContext db, IFileStorage files, FloorPlanRules floorRules,
+    DcimDbContext db, IFileStorage files, FloorPlanRules floorRules, RackRules rackRules,
     IValidator<MakeWriteDto> makeValidator, IValidator<ModelWriteDto> modelValidator,
     IValidator<PointTemplateDto> pointValidator, IValidator<PowerPortTemplateDto> portValidator)
 {
@@ -39,21 +40,50 @@ public sealed class ModelService(
         if (!string.IsNullOrWhiteSpace(itemClass)) q = q.Where(m => m.ItemClass == itemClass);
         if (makeId is not null) q = q.Where(m => m.MakeId == makeId);
         if (!string.IsNullOrWhiteSpace(search))
-            q = q.Where(m => EF.Functions.ILike(m.Name, $"%{search}%") || EF.Functions.ILike(m.MakeName, $"%{search}%"));
+            q = q.Where(m => EF.Functions.ILike(m.MakeName + " " + m.Name, $"%{search.Trim()}%") || EF.Functions.ILike(m.PartNumber ?? "", $"%{search.Trim()}%"));
         return await q.ToPagedAsync(page, nameof(ModelDto.Name), ct);
     }
 
     public async Task<ModelDto> GetAsync(long id, CancellationToken ct) =>
         await Query().FirstOrDefaultAsync(m => m.Id == id, ct) ?? throw ApiException.NotFound("Model", id);
 
-    public async Task<ModelDto> CreateAsync(ModelWriteDto dto, CancellationToken ct)
+    public async Task<ModelDto> CreateAsync(ModelWriteDto dto, long? copyFrom, CancellationToken ct)
     {
         await ValidateAsync(dto, null, ct);
+        var source = copyFrom is null ? null
+            : await db.Models.AsNoTracking().FirstOrDefaultAsync(m => m.Id == copyFrom, ct) ?? throw ApiException.NotFound("Model", copyFrom.Value);
         var model = new ItemModel();
         Apply(model, dto);
+        // part of the caller's transaction when there is one (import from the catalogue)
+        await using var tx = db.Database.CurrentTransaction is null ? await db.Database.BeginTransactionAsync(ct) : null;
         db.Models.Add(model);
         await db.SaveChangesAsync(ct);
+        if (source is not null) await CopyPartsAsync(source, model, ct);
+        if (tx is not null) await tx.CommitAsync(ct);
         return await GetAsync(model.Id, ct);
+    }
+
+    /// <summary>What a model has besides its own fields: pictures (as files of its own), points and power ports.</summary>
+    private async Task CopyPartsAsync(ItemModel source, ItemModel copy, CancellationToken ct)
+    {
+        db.ModelPointTemplates.AddRange((await db.ModelPointTemplates.AsNoTracking().Where(t => t.ModelId == source.Id).OrderBy(t => t.Id).ToListAsync(ct))
+            .Select(t => new ModelPointTemplate
+            {
+                ModelId = copy.Id, Name = t.Name, Role = t.Role, Address = t.Address, DataType = t.DataType, Scale = t.Scale, Offset = t.Offset,
+                Unit = t.Unit, DefaultLow = t.DefaultLow, DefaultHigh = t.DefaultHigh, DefaultSeverity = t.DefaultSeverity,
+            }));
+        db.ModelPowerPortTemplates.AddRange((await db.ModelPowerPortTemplates.AsNoTracking().Where(t => t.ModelId == source.Id).OrderBy(t => t.Id).ToListAsync(ct))
+            .Select(p => new ModelPowerPortTemplate { ModelId = copy.Id, Name = p.Name, PortIndex = p.PortIndex, Kind = p.Kind, Connector = p.Connector }));
+        copy.FrontImagePath = await CopyImageAsync(source.FrontImagePath, ct);
+        copy.RearImagePath = await CopyImageAsync(source.RearImagePath, ct);
+        await db.SaveChangesAsync(ct);
+    }
+
+    private async Task<string?> CopyImageAsync(string? path, CancellationToken ct)
+    {
+        if (path is null || !files.Exists(path)) return null;
+        await using var stream = files.OpenRead(path);
+        return await files.SaveAsync("models", "image" + Path.GetExtension(path), stream, ct);
     }
 
     public async Task<ModelDto> UpdateAsync(long id, ModelWriteDto dto, CancellationToken ct)
@@ -61,7 +91,9 @@ public sealed class ModelService(
         var model = await db.Models.FirstOrDefaultAsync(m => m.Id == id, ct) ?? throw ApiException.NotFound("Model", id);
         await ValidateAsync(dto, model, ct);
         var size = (model.WidthMm, model.DepthMm);
+        var inRack = new RackRules.ModelShape(model.Mounting, model.RuHeight, model.FullDepth);
         Apply(model, dto);
+        await rackRules.CheckModelAsync(model, inRack, ct);
         if ((model.WidthMm, model.DepthMm) != size) await floorRules.CheckModelSizeAsync(model, ct);
         await db.SaveChangesAsync(ct);
         return await GetAsync(id, ct);
@@ -169,9 +201,9 @@ public sealed class ModelService(
         join mk in db.Makes on m.MakeId equals mk.Id
         select new ModelDto
         {
-            Id = m.Id, MakeId = m.MakeId, MakeName = mk.Name, Name = m.Name, ItemClass = m.ItemClass, Mounting = m.Mounting,
+            Id = m.Id, MakeId = m.MakeId, MakeName = mk.Name, Name = m.Name, PartNumber = m.PartNumber, EndOfLife = m.EndOfLife, ItemClass = m.ItemClass, Mounting = m.Mounting,
             RuHeight = m.RuHeight, HeightMm = m.HeightMm, WidthMm = m.WidthMm, DepthMm = m.DepthMm, WeightKg = m.WeightKg,
-            NameplateW = m.NameplateW, TypicalW = m.TypicalW, PsuCount = m.PsuCount, TotalU = m.TotalU,
+            NameplateW = m.NameplateW, TypicalW = m.TypicalW, PsuCount = m.PsuCount, TotalU = m.TotalU, FullDepth = m.FullDepth,
             HasFrontImage = m.FrontImagePath != null, HasRearImage = m.RearImagePath != null,
             ItemCount = db.Items.Count(i => i.ModelId == m.Id),
         };
@@ -185,16 +217,16 @@ public sealed class ModelService(
             throw ApiException.Conflict($"This make already has a model named {name}.");
         if (current is not null && current.ItemClass != dto.ItemClass && await db.Items.AnyAsync(i => i.ModelId == current.Id, ct))
             throw ApiException.Conflict("The class of a model that is in use cannot be changed.");
-        if (current is not null && dto.RuHeight != current.RuHeight && await db.Items.AnyAsync(i => i.ModelId == current.Id && i.UPosition != null, ct))
-            throw ApiException.Conflict("The U height of a model that is mounted in racks cannot be changed.");
     }
 
     private static void Apply(ItemModel m, ModelWriteDto d)
     {
-        m.MakeId = d.MakeId; m.Name = d.Name.Trim(); m.ItemClass = d.ItemClass; m.Mounting = d.Mounting;
+        m.MakeId = d.MakeId; m.Name = d.Name.Trim(); m.PartNumber = string.IsNullOrWhiteSpace(d.PartNumber) ? null : d.PartNumber.Trim();
+        m.EndOfLife = d.EndOfLife; m.ItemClass = d.ItemClass; m.Mounting = d.Mounting;
         m.RuHeight = d.Mounting is "rackable" or "shelf" ? d.RuHeight : d.Mounting == "zero_u" ? 0 : d.RuHeight;
         m.HeightMm = d.HeightMm; m.WidthMm = d.WidthMm; m.DepthMm = d.DepthMm; m.WeightKg = d.WeightKg;
         m.NameplateW = d.NameplateW; m.TypicalW = d.TypicalW; m.PsuCount = d.PsuCount;
+        m.FullDepth = d.FullDepth && d.Mounting is "rackable" or "shelf";
         m.TotalU = d.ItemClass == ItemClasses.Cabinet ? d.TotalU ?? ModelRules.DefaultCabinetU : null;
     }
 
@@ -228,9 +260,12 @@ public sealed class ModelDto
     public long MakeId { get; set; }
     public string MakeName { get; set; } = "";
     public string Name { get; set; } = "";
+    public string? PartNumber { get; set; }
+    public DateOnly? EndOfLife { get; set; }
     public string ItemClass { get; set; } = "";
     public string Mounting { get; set; } = "";
     public int? RuHeight { get; set; }
+    public bool FullDepth { get; set; }
     public double? HeightMm { get; set; }
     public double? WidthMm { get; set; }
     public double? DepthMm { get; set; }

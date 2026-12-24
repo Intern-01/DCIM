@@ -1,30 +1,41 @@
 import type { ReactNode } from "react";
 
+import { LEVEL_LABEL } from "@/shared/thresholds";
 import type { Level } from "@/shared/thresholds";
+import { InfoRow, InfoTable } from "@/shared/ui/InfoTable";
 import { Led } from "@/shared/ui/Status";
+import { UsageBar } from "@/shared/ui/UsageBar";
 
 export interface Fact {
   label: string;
   value: ReactNode;
-  /** Lamp before the value. */
+  /** Dot after the value. */
   level?: Level | null;
+  /** Share of the limit: the value stands on a bar in the colour of the level, in place of the dot. */
+  pct?: number | null;
 }
 
-/** Label and value, with a lamp where there is a limit; what is not known is left out. */
+function Value({ fact: { value, level, pct } }: { fact: Fact }) {
+  if (typeof pct === "number" && typeof value === "string") return <UsageBar text={value} pct={pct} level={level ?? "ok"} />;
+  if (!level) return value;
+  return (
+    <span className="with-led">
+      {value}
+      <Led level={level} label={LEVEL_LABEL[level]} />
+    </span>
+  );
+}
+
+/** Label and value, with a dot where there is a limit; what is not known is left out. */
 export function FactsTable({ label, rows }: { label: string; rows: ReadonlyArray<Fact> }) {
   const shown = rows.filter((r) => r.value !== null && r.value !== undefined && r.value !== "");
-  const lamps = shown.some((r) => r.level);
   return (
-    <table className="table facts" aria-label={label}>
-      <tbody>
-        {shown.map((r) => (
-          <tr key={r.label}>
-            <th>{r.label}</th>
-            {lamps ? <td className="w-[18px] !px-0">{r.level ? <Led level={r.level} /> : null}</td> : null}
-            <td>{r.value}</td>
-          </tr>
-        ))}
-      </tbody>
-    </table>
+    <InfoTable label={label}>
+      {shown.map((r) => (
+        <InfoRow key={r.label} label={r.label}>
+          <Value fact={r} />
+        </InfoRow>
+      ))}
+    </InfoTable>
   );
 }

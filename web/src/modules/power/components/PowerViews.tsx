@@ -3,6 +3,7 @@ import { Fragment } from "react";
 import { Link } from "react-router";
 
 import { formatNumber } from "@/shared/format";
+import { InfoRow, InfoTable } from "@/shared/ui/InfoTable";
 import { classLabel } from "@/shared/itemClasses";
 import { StatusBadge } from "@/shared/ui/Status";
 
@@ -82,7 +83,7 @@ export function TraceLines({ itemId }: { itemId: number }) {
         ) : null}
         {paths.map((p, pi) => (
           <tr key={pi}>
-            <th className="w-[80px]">Feed {p.feed}</th>
+            <th scope="row">Feed {p.feed}</th>
             <td>
               <span className="trace-line">
                 {p.hops.slice(1).map((h, hi) => (
@@ -123,14 +124,11 @@ export function DownstreamTables({ itemId, onRoom, compact, currentRoomId }: {
   const loads = d?.items.filter((i) => i.budgetW !== null).length ?? 0;
   return (
     <>
-      <dl className="props px-[10px] py-[8px]">
-        <dt>Loads</dt>
-        <dd>{d ? loads : "—"}</dd>
-        <dt>Budget</dt>
-        <dd>{d ? kw(d.budgetW) : "—"}</dd>
-        <dt>Lost if it fails</dt>
-        <dd>{d ? `${lost} loads, ${kw(d.budgetLostW)}` : "—"}</dd>
-      </dl>
+      <InfoTable>
+        <InfoRow label="Loads">{d ? loads : "—"}</InfoRow>
+        <InfoRow label="Budget">{d ? kw(d.budgetW) : "—"}</InfoRow>
+        <InfoRow label="Lost if it fails">{d ? `${lost} loads, ${kw(d.budgetLostW)}` : "—"}</InfoRow>
+      </InfoTable>
       {compact && rooms.length > 0 ? (
         <table className="table">
           <thead>

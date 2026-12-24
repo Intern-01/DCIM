@@ -8,7 +8,7 @@ namespace Dcim.Api.Modules.FloorPlans;
 [Route("api")]
 [Tags("Floor plans")]
 [Authorize(Policy = Policies.Viewer)]
-public class FloorPlansController(FloorPlanService service, SceneService scene) : ControllerBase
+public class FloorPlansController(FloorPlanService service, SceneService scene, FloorAreaService areas) : ControllerBase
 {
     /// <summary>Room size, tile size, grid labels and background info. 404 if the room has no floor plan yet.</summary>
     [HttpGet("floorplans/{roomId:long}")]
@@ -63,6 +63,26 @@ public class FloorPlansController(FloorPlanService service, SceneService scene) 
     [HttpPatch("floorplans/{roomId:long}/vents")]
     [Authorize(Policy = Policies.Editor)]
     public Task<List<TileDto>> Vents(long roomId, VentsPatchDto dto, CancellationToken ct) => service.PatchVentsAsync(roomId, dto, ct);
+
+    /// <summary>Add an area (walls, a fence or only a name) with its doors.</summary>
+    [HttpPost("floorplans/{roomId:long}/areas")]
+    [Authorize(Policy = Policies.Editor)]
+    public async Task<ActionResult<SceneAreaDto>> AddArea(long roomId, AreaWriteDto dto, CancellationToken ct) =>
+        StatusCode(StatusCodes.Status201Created, await areas.CreateAsync(roomId, dto, ct));
+
+    /// <summary>Change an area and its doors. Doors that are left out are removed.</summary>
+    [HttpPut("floorplans/{roomId:long}/areas/{areaId:long}")]
+    [Authorize(Policy = Policies.Editor)]
+    public Task<SceneAreaDto> ChangeArea(long roomId, long areaId, AreaWriteDto dto, CancellationToken ct) => areas.UpdateAsync(roomId, areaId, dto, ct);
+
+    /// <summary>Remove an area with its walls and doors. What stands in it stays.</summary>
+    [HttpDelete("floorplans/{roomId:long}/areas/{areaId:long}")]
+    [Authorize(Policy = Policies.Editor)]
+    public async Task<IActionResult> RemoveArea(long roomId, long areaId, CancellationToken ct)
+    {
+        await areas.DeleteAsync(roomId, areaId, ct);
+        return NoContent();
+    }
 
     /// <summary>Place, move or (with null column/row) remove an item in its own room.</summary>
     [HttpPut("items/{id:long}/placement")]

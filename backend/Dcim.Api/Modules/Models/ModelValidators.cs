@@ -21,6 +21,7 @@ public sealed class ModelWriteValidator : AbstractValidator<ModelWriteDto>
     {
         RuleFor(x => x.MakeId).GreaterThan(0);
         RuleFor(x => x.Name).NotEmpty().MaximumLength(200);
+        RuleFor(x => x.PartNumber).MaximumLength(100);
         RuleFor(x => x.ItemClass).Must(c => ItemClasses.All.Contains(c)).WithMessage("Unknown item class.");
         RuleFor(x => x.Mounting).Must(m => ModelRules.Mountings.Contains(m)).WithMessage("Mounting must be rackable, zero_u, shelf, free_standing or none.");
         RuleFor(x => x.RuHeight).NotNull().InclusiveBetween(1, 60).When(x => x.Mounting == "rackable")

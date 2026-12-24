@@ -6,6 +6,7 @@ import { App } from "@/app/App";
 import { routes } from "@/app/routes";
 
 import "../components/EquipmentPopup"; // loaded on demand in the page: read here so the first pop-up does not wait for it
+import type { SceneArea } from "../api";
 import { gridLabels } from "../geometry";
 
 // jsdom has no canvas
@@ -40,6 +41,8 @@ const CRAC1 = {
 /** New place of A01 after it was dragged. */
 let moved: Record<string, unknown> = {};
 let vents: Array<{ col: number; row: number }> = [];
+let areas: SceneArea[] = [];
+let areaId = 0;
 let calls: Array<{ method: string; url: string; body: unknown }> = [];
 /** When set, every placement is refused with this message (a rule only the server knows). */
 let refusal: string | null = null;
@@ -52,6 +55,8 @@ beforeEach(() => {
   placed = [];
   moved = {};
   vents = [];
+  areas = [];
+  areaId = 0;
   calls = [];
   refusal = null;
   localStorage.clear();
@@ -69,7 +74,12 @@ beforeEach(() => {
       if (url.includes("/api/power/downstream/2")) return json(DOWN);
       if (url.includes("/api/power/downstream/4")) return json({ ...DOWN, itemId: 4, items: [] });
       if (url.includes("/api/telemetry/trend")) return json({ bucket: "5m", series: [{ pointId: 5, name: "Supply air", unit: "°C", values: [{ ts: "2026-12-23T08:00:00Z", avg: 18.3, min: 18.1, max: 18.6 }] }] });
-      if (url.endsWith("/api/floorplans/4/scene")) return json({ roomId: 4, roomName: "Data Hall 1", spaceType: "white", grid: GRID, background: null, objects: [{ ...A01, ...moved }, ...placed], vents, unplacedCount: placed.length ? 0 : 1, generatedAt: "2026-12-21T00:00:00Z", environment: null });
+      if (url.endsWith("/api/floorplans/4/scene")) return json({ roomId: 4, roomName: "Data Hall 1", spaceType: "white", grid: GRID, background: null, objects: [{ ...A01, ...moved }, ...placed], vents, areas, unplacedCount: placed.length ? 0 : 1, generatedAt: "2026-12-21T00:00:00Z", environment: null });
+      if (url.includes("/api/floorplans/4/areas")) {
+        const id = Number(url.split("/areas/")[1]) || ++areaId;
+        areas = method === "DELETE" ? areas.filter((a) => a.id !== id) : [...areas.filter((a) => a.id !== id), { ...body, id }];
+        return method === "DELETE" ? json(null, 204) : json({ ...body, id }, method === "POST" ? 201 : 200);
+      }
       if (url.endsWith("/api/floorplans/4/vents")) {
         type T = (typeof vents)[number];
         vents = [...vents.filter((v) => !body.remove.some((r: T) => r.col === v.col && r.row === v.row)), ...body.add];
@@ -188,9 +198,13 @@ test("edit layout: an asset on the map is dragged without a Move button and keep
 
   // a press without movement stays a click
   const a01 = await within(map).findByRole("button", { name: "A01, G5–G6" });
-  await waitFor(() => expect((screen.getByRole("button", { name: "Rotate" }) as HTMLButtonElement).disabled).toBe(false));
+  await waitFor(() => expect((screen.getByRole("button", { name: "Remove from plan" }) as HTMLButtonElement).disabled).toBe(false));
   drag(a01, at(6, 4), at(6, 4))();
   expect(calls.length).toBe(1);
+
+  // turned with the same four buttons as while placing
+  fireEvent.click(within(screen.getByRole("group", { name: "Rotation" })).getByRole("button", { name: "180°" }));
+  await waitFor(() => expect(calls.at(-1)!.body).toEqual({ gridCol: 6, gridRow: 4, rotationDeg: 180 }));
 });
 
 test("edit layout: an asset is dragged from the list onto the map; a taken tile, a drop outside and Escape change nothing", async () => {
@@ -282,6 +296,113 @@ test("edit layout: floor vents are dragged along an aisle, taken away by a click
   expect(button().getAttribute("aria-pressed")).toBe("false");
 });
 
+test("edit layout: an area is dragged out and named, gets a door that slides along its wall, and all of it can be undone", async () => {
+  const { map, bar } = await openEditor();
+  const button = (name: string) => within(bar).getByRole("button", { name }) as HTMLButtonElement;
+  const changes = async (n: number) => {
+    await waitFor(() => expect(within(bar).getByText(n === 1 ? "1 change" : `${n} changes`)).toBeTruthy());
+    await waitFor(() => expect(button("Undo").disabled).toBe(false));
+  };
+  const url = "/api/floorplans/4/areas";
+
+  fireEvent.click(screen.getByRole("button", { name: "Area" }));
+  const letGo = drag(map, at(4, 1), at(6, 3), at(8, 5));
+  expect(within(map).getByText("3.0 × 3.0 m")).toBeTruthy();
+  letGo();
+  await changes(1);
+  const box = { leftM: 2.4, topM: 0.6, lengthM: 3, widthM: 3, boundary: "wall", rotationDeg: 0, doors: [] };
+  expect(calls).toEqual([{ method: "POST", url, body: { name: "Area 1", ...box } }]);
+
+  // the new area is chosen and can be named at once
+  const name = (await screen.findByLabelText("Name")) as HTMLInputElement;
+  const save = () => screen.getByRole("button", { name: "Save" }) as HTMLButtonElement;
+  expect(save().disabled).toBe(true);
+  fireEvent.change(name, { target: { value: "UPS room" } });
+  fireEvent.click(save());
+  await changes(2);
+  expect(calls.at(-1)).toEqual({ method: "PUT", url: `${url}/1`, body: { name: "UPS room", ...box } });
+
+  // away from a wall nothing happens; on the left wall (x = 2.4 m) a door comes in
+  fireEvent.click(screen.getByRole("button", { name: "Door" }));
+  fireEvent.click(map, at(6, 3));
+  expect((await within(bar).findByRole("alert")).textContent).toBe("Click on a wall.");
+  fireEvent.click(map, { clientX: 24 + 4 * 36 + 3, clientY: 24 + 3.5 * 36 });
+  await changes(3);
+  const door = { side: "left", atM: 1.5, widthM: 1, opens: "in" };
+  expect(calls.at(-1)!.body).toEqual({ name: "UPS room", ...box, doors: [door] });
+
+  // slid up its wall, then set to open outwards
+  drag(await within(map).findByRole("button", { name: "UPS room door 1" }), { clientX: 24 + 4 * 36, clientY: 24 + 3.5 * 36 }, { clientX: 24 + 4 * 36, clientY: 24 + 2.5 * 36 })();
+  await changes(4);
+  expect(calls.at(-1)!.body).toMatchObject({ doors: [{ ...door, atM: 0.9 }] });
+  fireEvent.change(await screen.findByLabelText("Opens"), { target: { value: "out" } });
+  fireEvent.click(save());
+  await changes(5);
+  expect(areas[0]!.doors).toEqual([{ ...door, atM: 0.9, opens: "out" }]);
+
+  // the Delete key takes away the chosen door, then the area; undone, the area comes back with its door under a new number
+  fireEvent.keyDown(window, { key: "Delete" });
+  await changes(6);
+  expect(areas[0]!.doors).toEqual([]);
+  fireEvent.keyDown(window, { key: "Delete" });
+  await changes(7);
+  expect(areas).toEqual([]);
+  for (const left of [6, 5, 4]) {
+    fireEvent.click(button("Undo"));
+    await changes(left);
+  }
+  expect(areas).toEqual([{ id: 2, name: "UPS room", ...box, doors: [{ ...door, atM: 0.9 }] }]);
+  fireEvent.click(button("Cancel"));
+  await waitFor(() => expect(areas).toEqual([]));
+});
+
+test("edit layout: a chosen area is dragged by its floor", async () => {
+  areas = [{ id: 5, name: "Cage", leftM: 0, topM: 1.2, lengthM: 1.2, widthM: 1.2, boundary: "fence", rotationDeg: 0, doors: [] }];
+  const { map, bar } = await openEditor();
+  const cage = () => within(map).getByRole("button", { name: "Cage area" });
+  // not chosen yet: a drag over it moves nothing
+  drag(cage(), at(0, 2), at(3, 4))();
+  expect(calls).toEqual([]);
+  fireEvent.click(cage());
+  await waitFor(() => expect(cage().getAttribute("aria-pressed")).toBe("true"));
+  drag(cage(), at(0, 2), at(3, 4))();
+  await waitFor(() => expect(within(bar).getByText("1 change")).toBeTruthy());
+  expect(calls.map((c) => [c.method, c.url, c.body])).toEqual([["PUT", "/api/floorplans/4/areas/5", { name: "Cage", leftM: 1.8, topM: 2.4, lengthM: 1.2, widthM: 1.2, boundary: "fence", rotationDeg: 0, doors: [] }]]);
+});
+
+test("edit layout: the map shows a changed door or area before Save, and an area turns with its doors", async () => {
+  const door = { side: "left", atM: 0.6, widthM: 1, opens: "in" } as const;
+  const cage: SceneArea = { id: 5, name: "Cage", leftM: 1.2, topM: 1.2, lengthM: 2.4, widthM: 1.2, boundary: "wall", rotationDeg: 0, doors: [door] };
+  areas = [cage];
+  const { map, bar } = await openEditor();
+  const part = (name: string) => within(map).getByRole("button", { name });
+  const drawn = () => map.innerHTML;
+
+  fireEvent.click(part("Cage door 1"));
+  const inward = drawn();
+  fireEvent.change(await screen.findByLabelText("Opens"), { target: { value: "out" } });
+  await waitFor(() => expect(drawn()).not.toBe(inward));
+  // the open leaf belongs to the door, not to the floor under it
+  fireEvent.click(part("Cage door 1").querySelector("path")!);
+  expect(part("Cage door 1").getAttribute("aria-pressed")).toBe("true");
+  // choosing something else without Save puts it back
+  fireEvent.click(part("Cage area"));
+  fireEvent.click(part("Cage door 1"));
+  await waitFor(() => expect(drawn()).toBe(inward));
+  expect(calls).toEqual([]);
+
+  fireEvent.click(part("Cage area"));
+  const width = part("Cage area").getAttribute("width");
+  fireEvent.change(await screen.findByLabelText("Length (m)"), { target: { value: "4.8" } });
+  await waitFor(() => expect(Number(part("Cage area").getAttribute("width"))).toBe(Number(width) * 2));
+  fireEvent.change(screen.getByLabelText("Length (m)"), { target: { value: "2.4" } });
+
+  fireEvent.click(within(screen.getByRole("group", { name: "Rotation" })).getByRole("button", { name: "90°" }));
+  await waitFor(() => expect(within(bar).getByText("1 change")).toBeTruthy());
+  const { id: _, ...body } = cage;
+  expect(calls.map((c) => c.body)).toEqual([{ ...body, rotationDeg: 90, lengthM: 1.2, widthM: 2.4, doors: [{ ...door, side: "top" }] }]);
+});
+
 test("a click on a UPS or a cooling unit opens its pop-up, as for a rack; in Edit layout it does not", async () => {
   HTMLDialogElement.prototype.showModal = function () { this.open = true; };
   HTMLDialogElement.prototype.close = function () { this.open = false; };
@@ -312,6 +433,6 @@ test("a click on a UPS or a cooling unit opens its pop-up, as for a rack; in Edi
 
   fireEvent.click(screen.getByRole("button", { name: "Edit layout" }));
   fireEvent.click(within(map).getByRole("button", { name: /^UPS-1/ }));
-  expect(await screen.findByRole("button", { name: "Rotate" })).toBeTruthy();
+  expect(await screen.findByRole("group", { name: "Rotation" })).toBeTruthy();
   expect(screen.queryByRole("dialog")).toBeNull();
 });

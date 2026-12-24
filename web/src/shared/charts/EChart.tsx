@@ -16,7 +16,7 @@ const FONT = '"Segoe UI", "Open Sans", "Helvetica Neue", Helvetica, Arial, sans-
 /** House style shared by every chart; each chart's own option is merged over it. */
 const BASE: EChartsCoreOption = {
   color: CHART_COLORS,
-  textStyle: { fontFamily: FONT, fontSize: 12, color: "#333333" },
+  textStyle: { fontFamily: FONT, fontSize: 13, color: "#333333" },
   animationDuration: 200,
   grid: { left: 48, right: 16, top: 28, bottom: 28, containLabel: false },
   tooltip: {
@@ -25,17 +25,17 @@ const BASE: EChartsCoreOption = {
     borderColor: "#cfd3d8",
     borderWidth: 1,
     padding: [6, 9],
-    textStyle: { color: "#333333", fontSize: 12, fontFamily: FONT },
+    textStyle: { color: "#333333", fontSize: 13, fontFamily: FONT },
     extraCssText: "border-radius:2px;box-shadow:0 3px 8px rgba(0,0,0,.18);",
   },
-  legend: { top: 0, right: 0, itemWidth: 14, itemHeight: 8, textStyle: { color: "#333333", fontSize: 12 } },
+  legend: { top: 0, right: 0, itemWidth: 14, itemHeight: 8, textStyle: { color: "#333333", fontSize: 13 } },
 };
 
 /** Axis styling to spread into xAxis / yAxis of a chart option. */
 export const AXIS = {
   axisLine: { lineStyle: { color: "#9aa1a8" } },
   axisTick: { lineStyle: { color: "#9aa1a8" } },
-  axisLabel: { color: "#646b72", fontSize: 11.5 },
+  axisLabel: { color: "#646b72", fontSize: 12.5 },
   splitLine: { lineStyle: { color: "#eceef1" } },
 } as const;
 

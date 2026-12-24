@@ -3,6 +3,7 @@ import { useIsFetching, useQueryClient } from "@tanstack/react-query";
 import { Navigate, useNavigate, useParams, useSearchParams } from "react-router";
 
 import { Workspace } from "@/app/layout/AppLayout";
+import { LocationFilter } from "@/app/layout/LocationFilter";
 import { useLocationScope } from "@/app/layout/locations";
 import { DASHBOARD_TABS } from "@/app/pages/sections";
 import { TREND_RANGES } from "@/modules/reports/api";
@@ -25,7 +26,7 @@ export function rangeHours(value: string | null): number {
   return TREND_RANGES.find((r) => r.value === value)?.hours ?? 24;
 }
 
-/** Dashboard › Overview / Inventory / Space / Power / Environment / Alarms, for the top-bar location. */
+/** Dashboard › Overview / Inventory / Space / Power / Environment / Alarms, for the chosen location. */
 export function DashboardPage() {
   const { page } = useParams();
   const navigate = useNavigate();
@@ -45,6 +46,7 @@ export function DashboardPage() {
   return (
     <>
       <PageHeader title="Dashboard" breadcrumb={[{ label: "Dashboard" }, { label }]}>
+        <LocationFilter />
         {RANGE_PAGES.includes(page) ? (
           <ButtonGroup
             label="Trend range"

@@ -11,6 +11,7 @@ import { Box } from "@/shared/ui/Box";
 import { Button, ToolButton } from "@/shared/ui/Button";
 import { ConfirmDialog } from "@/shared/ui/ConfirmDialog";
 import { Checkbox, Field, Select, TextArea, TextInput } from "@/shared/ui/Field";
+import { InfoRow, InfoTable } from "@/shared/ui/InfoTable";
 import { Modal } from "@/shared/ui/Modal";
 
 import {
@@ -214,14 +215,11 @@ function CustomFieldsBox() {
 
       {editing ? <FieldDialog key={editing === "new" ? "new" : editing.id} field={editing === "new" ? null : editing} nextOrder={nextOrder} onClose={() => setEditing(null)} /> : null}
       <ConfirmDialog open={removing !== null} title="Delete custom field" busy={remove.isPending} onClose={() => setRemoving(null)} onConfirm={() => removing && remove.mutate(removing.id)}>
-        <dl className="props">
-          <dt>Field</dt>
-          <dd>{removing?.label}</dd>
-          <dt>Type</dt>
-          <dd>{FIELD_TYPE_LABEL[removing?.fieldType ?? ""]}</dd>
-          <dt>Values removed</dt>
-          <dd>{removing?.usedBy.toLocaleString("en-GB")} item(s)</dd>
-        </dl>
+        <InfoTable>
+          <InfoRow label="Field">{removing?.label}</InfoRow>
+          <InfoRow label="Type">{FIELD_TYPE_LABEL[removing?.fieldType ?? ""]}</InfoRow>
+          <InfoRow label="Values removed">{removing?.usedBy.toLocaleString("en-GB")} item(s)</InfoRow>
+        </InfoTable>
       </ConfirmDialog>
     </Box>
   );

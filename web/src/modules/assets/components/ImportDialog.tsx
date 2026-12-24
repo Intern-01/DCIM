@@ -5,6 +5,7 @@ import { toast } from "sonner";
 
 import { errorMessage } from "@/shared/api/apiFetch";
 import { Button } from "@/shared/ui/Button";
+import { InfoRow, InfoTable } from "@/shared/ui/InfoTable";
 import { Icon } from "@/shared/ui/Icon";
 import { Modal } from "@/shared/ui/Modal";
 import { StatusBadge } from "@/shared/ui/Status";
@@ -82,9 +83,8 @@ export function ImportDialog({ onClose }: { onClose: () => void }) {
 
       {report ? (
         <>
-          <dl className="props mt-4">
-            <dt>Result</dt>
-            <dd>
+          <InfoTable className="mt-4">
+            <InfoRow label="Result">
               {report.committed ? (
                 <StatusBadge level="ok">Imported</StatusBadge>
               ) : report.errors.length === 0 ? (
@@ -92,14 +92,11 @@ export function ImportDialog({ onClose }: { onClose: () => void }) {
               ) : (
                 <StatusBadge level="crit">Errors</StatusBadge>
               )}
-            </dd>
-            <dt>Rows</dt>
-            <dd>{report.rows}</dd>
-            <dt>Valid</dt>
-            <dd>{report.valid}</dd>
-            <dt>Errors</dt>
-            <dd>{report.errors.length}</dd>
-          </dl>
+            </InfoRow>
+            <InfoRow label="Rows">{report.rows}</InfoRow>
+            <InfoRow label="Valid">{report.valid}</InfoRow>
+            <InfoRow label="Errors">{report.errors.length}</InfoRow>
+          </InfoTable>
           {report.errors.length > 0 ? (
             <div className="mt-3 max-h-[320px] overflow-auto border border-[var(--color-line)]">
               <table className="table table-bordered">

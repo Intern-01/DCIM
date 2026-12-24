@@ -15,6 +15,7 @@ import { Box } from "@/shared/ui/Box";
 import { Button, ButtonGroup, ToolButton } from "@/shared/ui/Button";
 import { Drawer } from "@/shared/ui/Drawer";
 import { Checkbox, Field, Select, TextArea, TextInput } from "@/shared/ui/Field";
+import { InfoRow, InfoTable } from "@/shared/ui/InfoTable";
 import { Icon } from "@/shared/ui/Icon";
 import { Modal } from "@/shared/ui/Modal";
 import { PageHeader } from "@/shared/ui/PageHeader";
@@ -184,20 +185,17 @@ export function KitPage() {
               <StatusBadge status="planned" />
               <StatusBadge status="storage" />
             </div>
-            <dl className="props mt-3">
-              <dt>UPS-1</dt>
-              <dd className="flex items-center gap-2">
+            <InfoTable className="mt-3">
+              <InfoRow label="UPS-1">
                 <Led level="ok" label="Online" /> Online
-              </dd>
-              <dt>GEN-1</dt>
-              <dd className="flex items-center gap-2">
+              </InfoRow>
+              <InfoRow label="GEN-1">
                 <Led level="off" label="Stopped" /> Stopped
-              </dd>
-              <dt>CRAC-2</dt>
-              <dd className="flex items-center gap-2">
+              </InfoRow>
+              <InfoRow label="CRAC-2">
                 <Led level="crit" label="Alarm" /> Alarm
-              </dd>
-            </dl>
+              </InfoRow>
+            </InfoTable>
           </Box>
           <Box title="Inlet temperature">
             <ThresholdLegend label="Inlet temperature" thresholds={DEFAULT_THRESHOLDS.inletTempC} unit="°C" />
@@ -235,26 +233,18 @@ export function KitPage() {
         }
       >
         {selected ? (
-          <dl className="props">
-            <dt>Class</dt>
-            <dd>{humanize(selected.itemClass)}</dd>
-            <dt>Status</dt>
-            <dd>
+          <InfoTable>
+            <InfoRow label="Class">{humanize(selected.itemClass)}</InfoRow>
+            <InfoRow label="Status">
               <StatusBadge status={selected.status} />
-            </dd>
-            <dt>Make</dt>
-            <dd>{selected.makeName ?? "—"}</dd>
-            <dt>Model</dt>
-            <dd>{selected.modelName ?? "—"}</dd>
-            <dt>Rack</dt>
-            <dd>{selected.cabinetName ?? "—"}</dd>
-            <dt>U position</dt>
-            <dd>{selected.uPosition ?? "—"}</dd>
-            <dt>Serial no.</dt>
-            <dd>{selected.serialNo ?? "—"}</dd>
-            <dt>Created</dt>
-            <dd>{formatDateTime(selected.createdAt)}</dd>
-          </dl>
+            </InfoRow>
+            <InfoRow label="Make">{selected.makeName ?? "—"}</InfoRow>
+            <InfoRow label="Model">{selected.modelName ?? "—"}</InfoRow>
+            <InfoRow label="Rack">{selected.cabinetName ?? "—"}</InfoRow>
+            <InfoRow label="U position">{selected.uPosition ?? "—"}</InfoRow>
+            <InfoRow label="Serial no.">{selected.serialNo ?? "—"}</InfoRow>
+            <InfoRow label="Created">{formatDateTime(selected.createdAt)}</InfoRow>
+          </InfoTable>
         ) : null}
       </Drawer>
 

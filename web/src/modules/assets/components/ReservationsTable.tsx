@@ -1,9 +1,10 @@
 import { mdiDeleteOutline, mdiPlus } from "@mdi/js";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import dayjs from "dayjs";
+import { useEffect, useRef, useState } from "react";
 
 import { useCan } from "@/shared/api/session";
-import { formatDateTime, humanize } from "@/shared/format";
+import { formatDate, humanize } from "@/shared/format";
 import { Button, ToolButton } from "@/shared/ui/Button";
 import { Select, TextInput } from "@/shared/ui/Field";
 
@@ -11,14 +12,26 @@ import { createReservation, deleteReservation, elevationKey } from "../api";
 import type { RackElevation } from "../api";
 import type { Face } from "./RackDrawing";
 
-/** Reserved U of a rack: list, add on the face in view, remove. */
-export function ReservationsTable({ data, face, onFace }: { data: RackElevation; face: Face; onFace: (face: Face) => void }) {
+/** Reserved U of a rack: list, add, remove. */
+export function ReservationsTable({ data }: { data: RackElevation }) {
+  const [face, setFace] = useState<Face>("front");
   const canEdit = useCan("editor");
   const queryClient = useQueryClient();
-  const [reserve, setReserve] = useState<{ uFrom: string; uTo: string; reservedFor: string } | null>(null);
+  const [reserve, setReserve] = useState<{ uFrom: string; uTo: string; reservedFor: string; until: string } | null>(null);
+  // the lines to add one open at the bottom of the column: keep them in view
+  const foot = useRef<HTMLTableSectionElement>(null);
+  const adding = reserve !== null;
+  useEffect(() => {
+    if (adding) foot.current?.scrollIntoView?.({ block: "nearest" });
+  }, [adding]);
   const refresh = () => queryClient.invalidateQueries({ queryKey: elevationKey(data.cabinetId) });
   const add = useMutation({
-    mutationFn: () => createReservation(data.cabinetId, { uFrom: Number(reserve?.uFrom), uTo: Number(reserve?.uTo || reserve?.uFrom), face, reservedFor: reserve?.reservedFor.trim() || null }),
+    mutationFn: () =>
+      createReservation(data.cabinetId, {
+        uFrom: Number(reserve?.uFrom), uTo: Number(reserve?.uTo || reserve?.uFrom), face, reservedFor: reserve?.reservedFor.trim() || null,
+        // the chosen day is the last one of the reservation
+        expiresAt: reserve?.until ? dayjs(reserve.until).endOf("day").toISOString() : null,
+      }),
     onSuccess: async () => {
       setReserve(null);
       await refresh();
@@ -33,27 +46,29 @@ export function ReservationsTable({ data, face, onFace }: { data: RackElevation;
           <th>Reserved U</th>
           <th>Face</th>
           <th>For</th>
+          <th>Until</th>
           <th className="actions">
-            {canEdit ? <ToolButton icon={mdiPlus} label="Reserve U" onClick={() => setReserve({ uFrom: "", uTo: "", reservedFor: "" })} /> : null}
+            {canEdit ? <ToolButton icon={mdiPlus} label="Reserve U" onClick={() => setReserve({ uFrom: "", uTo: "", reservedFor: "", until: "" })} /> : null}
           </th>
         </tr>
       </thead>
       <tbody>
         {data.reservations.length === 0 && !reserve ? (
           <tr>
-            <td colSpan={4} className="table-empty">
+            <td colSpan={5} className="table-empty">
               No reservations
             </td>
           </tr>
         ) : null}
         {data.reservations.map((r) => (
           <tr key={r.id} className={r.expired ? "text-muted" : undefined}>
-            <td title={r.expiresAt ? `Expires ${formatDateTime(r.expiresAt, false)}` : undefined}>
-              {r.uFrom === r.uTo ? `U${r.uFrom}` : `U${r.uFrom}–${r.uTo}`}
-              {r.expired ? " (expired)" : ""}
-            </td>
+            <td>{r.uFrom === r.uTo ? `U${r.uFrom}` : `U${r.uFrom}–${r.uTo}`}</td>
             <td>{humanize(r.face)}</td>
             <td>{r.reservedFor ?? "—"}</td>
+            <td className="whitespace-nowrap">
+              {formatDate(r.expiresAt)}
+              {r.expired ? " (expired)" : ""}
+            </td>
             <td className="actions">
               {canEdit ? <ToolButton icon={mdiDeleteOutline} label={`Remove reservation U${r.uFrom}`} onClick={() => remove.mutate(r.id)} /> : null}
             </td>
@@ -61,7 +76,7 @@ export function ReservationsTable({ data, face, onFace }: { data: RackElevation;
         ))}
       </tbody>
       {reserve ? (
-        <tfoot>
+        <tfoot ref={foot}>
           <tr>
             <td>
               <div className="flex items-center gap-1">
@@ -69,13 +84,18 @@ export function ReservationsTable({ data, face, onFace }: { data: RackElevation;
                 <TextInput type="number" min={1} max={data.totalU} className="num !w-[52px]" aria-label="To U" placeholder="To" value={reserve.uTo} onChange={(e) => setReserve({ ...reserve, uTo: e.target.value })} />
               </div>
             </td>
-            <td>
-              <Select aria-label="Reservation face" value={face} onChange={(e) => onFace(e.target.value as Face)}>
+            <td colSpan={2}>
+              <Select aria-label="Reservation face" value={face} onChange={(e) => setFace(e.target.value as Face)}>
                 <option value="front">Front</option>
                 <option value="back">Back</option>
               </Select>
             </td>
-            <td>
+            <td colSpan={2}>
+              <TextInput type="date" aria-label="Reserved until" min={dayjs().format("YYYY-MM-DD")} value={reserve.until} onChange={(e) => setReserve({ ...reserve, until: e.target.value })} />
+            </td>
+          </tr>
+          <tr>
+            <td colSpan={4}>
               <TextInput aria-label="Reserved for" placeholder="For" value={reserve.reservedFor} onChange={(e) => setReserve({ ...reserve, reservedFor: e.target.value })} />
             </td>
             <td className="actions">

@@ -19,15 +19,23 @@ export const PALETTE: ReadonlyArray<{ itemClass: string; label: string }> = [
   { itemClass: "generator", label: "Generator" },
 ];
 
+/** Tools that change the floor itself, not the assets on it. */
+export type FloorTool = "vents" | "area" | "door";
+const FLOOR_TOOLS: ReadonlyArray<{ tool: FloorTool; label: string }> = [
+  { tool: "vents", label: "Floor vent" },
+  { tool: "area", label: "Area" },
+  { tool: "door", label: "Door" },
+];
+
 interface EditPaletteProps {
   activeClass: string | null;
   activeItemId: number | null;
   unplaced: ReadonlyArray<UnplacedItem>;
   loading: boolean;
   disabled: boolean;
-  /** The Floor vent tool is on. */
-  ventsActive: boolean;
-  onVents: () => void;
+  /** The floor tool that is on. */
+  floorTool: FloorTool | null;
+  onFloorTool: (tool: FloorTool) => void;
   onPickClass: (itemClass: string) => void;
   onPickItem: (item: UnplacedItem) => void;
   /** A press on a line of the list, which may become a drag onto the map. */
@@ -35,7 +43,7 @@ interface EditPaletteProps {
 }
 
 /** Left panel in edit mode: palette of new objects and the assets of this room that are not on the plan yet. */
-export function EditPalette({ activeClass, activeItemId, unplaced, loading, disabled, ventsActive, onVents, onPickClass, onPickItem, onGrabItem }: EditPaletteProps) {
+export function EditPalette({ activeClass, activeItemId, unplaced, loading, disabled, floorTool, onFloorTool, onPickClass, onPickItem, onGrabItem }: EditPaletteProps) {
   return (
     <div className="flex min-h-0 w-[250px] flex-none flex-col gap-[15px]">
       <Box title="Add">
@@ -54,17 +62,20 @@ export function EditPalette({ activeClass, activeItemId, unplaced, loading, disa
               {p.label}
             </button>
           ))}
-          <button
-            type="button"
-            className="btn-tile !w-auto"
-            aria-pressed={ventsActive}
-            style={ventsActive ? { borderColor: "var(--color-primary)", background: "var(--color-primary-tint)" } : undefined}
-            disabled={disabled}
-            onClick={onVents}
-          >
-            <Icon path={mdiPlus} size={20} />
-            Floor vent
-          </button>
+          {FLOOR_TOOLS.map((t) => (
+            <button
+              type="button"
+              key={t.tool}
+              className="btn-tile !w-auto"
+              aria-pressed={floorTool === t.tool}
+              style={floorTool === t.tool ? { borderColor: "var(--color-primary)", background: "var(--color-primary-tint)" } : undefined}
+              disabled={disabled}
+              onClick={() => onFloorTool(t.tool)}
+            >
+              <Icon path={mdiPlus} size={20} />
+              {t.label}
+            </button>
+          ))}
         </div>
       </Box>
 

@@ -61,6 +61,10 @@ public sealed class FloorPlanRules(DcimDbContext db)
         var outside = placed.Where(p => !p.Box.Inside(cols, rows)).Select(p => p.Obj.Name).ToList();
         if (outside.Count > 0)
             throw ApiException.Conflict($"The new size would leave {string.Join(", ", outside.Take(5))}{(outside.Count > 5 ? $" and {outside.Count - 5} more" : "")} outside the room. Move them first.");
+        var cut = await (from a in db.FloorAreas join p in db.FloorPlans on a.FloorPlanId equals p.Id
+                         where p.RoomId == roomId && (a.LeftM + a.LengthM > lengthM + FloorAreaService.ToleranceM || a.TopM + a.WidthM > widthM + FloorAreaService.ToleranceM)
+                         orderby a.Id select a.Name).ToListAsync(ct);
+        if (cut.Count > 0) throw ApiException.Conflict($"The new size would cut off {string.Join(", ", cut)}. Make these areas smaller on the floor map first.");
         var solid = placed.Where(p => FloorPlanGeometry.TakesTiles(p.Obj.ItemClass)).ToList();
         for (var a = 0; a < solid.Count; a++)
             for (var b = a + 1; b < solid.Count; b++)

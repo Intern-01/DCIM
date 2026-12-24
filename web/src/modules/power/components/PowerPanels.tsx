@@ -7,6 +7,7 @@ import { formatNumber } from "@/shared/format";
 import { ConfirmDialog } from "@/shared/ui/ConfirmDialog";
 import { StatusBadge } from "@/shared/ui/Status";
 import { ToolButton } from "@/shared/ui/Button";
+import { InfoRow, InfoTable } from "@/shared/ui/InfoTable";
 
 import { POWER_KEY, deleteLink, getLinks, getPorts } from "../api";
 import type { PortUse } from "../api";
@@ -130,14 +131,11 @@ export function PortsTable({ itemId, itemName, canFeed }: { itemId: number; item
         onClose={() => setRemoving(null)}
       >
         {removing ? (
-          <dl className="props">
-            <dt>{removing.kind === "inlet" ? "From" : "To"}</dt>
-            <dd>{`${removing.otherItemName ?? ""}  ${removing.otherPortName ?? ""}`}</dd>
-            <dt>{removing.kind === "inlet" ? "Inlet" : "Outlet"}</dt>
-            <dd>{`${itemName}  ${removing.name}`}</dd>
-            <dt>Feed</dt>
-            <dd>{removing.feed}</dd>
-          </dl>
+          <InfoTable>
+            <InfoRow label={removing.kind === "inlet" ? "From" : "To"}>{`${removing.otherItemName ?? ""}  ${removing.otherPortName ?? ""}`}</InfoRow>
+            <InfoRow label={removing.kind === "inlet" ? "Inlet" : "Outlet"}>{`${itemName}  ${removing.name}`}</InfoRow>
+            <InfoRow label="Feed">{removing.feed}</InfoRow>
+          </InfoTable>
         ) : null}
       </ConfirmDialog>
     </>

@@ -9,6 +9,7 @@ import { formatNumber, formatValue, humanize } from "@/shared/format";
 import { LEVEL_COLOR, levelFor } from "@/shared/thresholds";
 import type { Level } from "@/shared/thresholds";
 import { Box } from "@/shared/ui/Box";
+import { InfoRow, InfoTable } from "@/shared/ui/InfoTable";
 import { Led, StatusBadge } from "@/shared/ui/Status";
 
 import { lowLevel, modeLevel, rackPopupObject } from "../api";
@@ -82,7 +83,7 @@ export function Gauge({ value, label, warn, crit, low, height = 124 }: {
           axisTick: { show: false },
           splitLine: { show: false },
           axisLabel: { show: false },
-          title: { offsetCenter: [0, "58%"], fontSize: 12, color: "#646b72" },
+          title: { offsetCenter: [0, "58%"], fontSize: 13, color: "#646b72" },
           detail: {
             offsetCenter: [0, "4%"],
             fontSize: 20,
@@ -100,14 +101,13 @@ export function Gauge({ value, label, warn, crit, low, height = 124 }: {
 
 function Props({ rows }: { rows: Array<[string, ReactNode]> }) {
   return (
-    <dl className="props props-compact">
+    <InfoTable head={false}>
       {rows.map(([k, v]) => (
-        <div key={k} className="contents">
-          <dt>{k}</dt>
-          <dd>{v}</dd>
-        </div>
+        <InfoRow key={k} label={k}>
+          {v}
+        </InfoRow>
       ))}
-    </dl>
+    </InfoTable>
   );
 }
 
@@ -172,7 +172,7 @@ export function GeneratorBox({ gen }: { gen: GeneratorTile }) {
       }
       className="dash-device"
     >
-      <div className="grid grid-cols-2 items-center gap-1">
+      <div className="grid grid-cols-[1fr_2fr] items-center gap-1">
         <Gauge value={fuel} label="Fuel" warn={50} crit={20} low />
         <Props
           rows={[
@@ -312,7 +312,7 @@ export function RackBars({ racks, metric, thresholds, height = 260, label }: {
             markLine: {
               silent: true,
               symbol: "none",
-              label: { formatter: "{b}", position: "insideEndTop", fontSize: 10.5 },
+              label: { formatter: "{b}", position: "insideEndTop", fontSize: 12 },
               data: [
                 { name: "Warning", yAxis: thresholds.temperature.warn, lineStyle: { color: LEVEL_COLOR.warn, type: "dashed" } },
                 { name: "Critical", yAxis: thresholds.temperature.crit, lineStyle: { color: LEVEL_COLOR.crit, type: "dashed" } },

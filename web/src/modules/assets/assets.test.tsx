@@ -10,12 +10,20 @@ import { DEFAULT_THRESHOLDS } from "@/shared/thresholds";
 import type { Item, ItemRow, RackElevation, RackItem, RackSummary } from "./api";
 import { assetTree, keysAbove, roomGroups, toggled, visibleNodes } from "./assetTree";
 import type { AssetNode } from "./assetTree";
-import { spaceOf, uRange } from "./components/AssetTable";
-import { blockedFaces, conflictAt, firstFreeU, placeAt, uAt, uTop } from "./components/RackElevation";
+import { powerText, spaceOf, uRange } from "./components/AssetTable";
+import { FactsTable } from "./components/FactsTable";
+import { RackElevation as ElevationView, blockedFaces, conflictAt, firstFreeU, placeAt, throughRack, uAt, uTop } from "./components/RackElevation";
 import { summaryRows } from "./components/RackSummaryTable";
-import { bodyFrom, fitFor, formFrom, sizeOf } from "./itemForm";
+import { bodyFrom, fitFor, formFrom, nextForm, sizeOf } from "./itemForm";
+import { chainTo, placeBoxes, settle, withRoom } from "@/app/layout/place";
 
 // ---------------------------------------------------------------- fixtures
+// jsdom has no canvas
+vi.mock("./components/devicePlates", () => ({
+  platePicture: (plate: { name: string }, rear: boolean) => `${rear ? "rear" : "front"}:${plate.name}`,
+  powerStripPicture: () => "strip",
+}));
+
 const rackItem = (id: number, name: string, u: number | null, ru = 1, extra: Partial<RackItem> = {}): RackItem => ({
   id, name, itemClass: "server", status: "installed", makeName: "Dell", modelName: "PowerEdge R750", mounting: "rackable",
   uPosition: u, ruHeight: ru, face: "front", rails: null, zeroUSide: null, budgetedW: 400, weightKg: 20, modelId: 2,
@@ -35,6 +43,7 @@ const elevation = (): RackElevation => ({
   unpositioned: [],
   reservations: [{ id: 1, uFrom: 25, uTo: 26, face: "front", reservedFor: "Project", requestedBy: null, expiresAt: null, expired: false }],
   summary: summary(),
+  status: "installed",
 });
 
 const item = (extra: Partial<Item> = {}): Item => ({
@@ -42,7 +51,7 @@ const item = (extra: Partial<Item> = {}): Item => ({
   widthMm: null, heightMm: null, depthMm: null, locationId: 4, locationPath: "HQ Data Centre › Data Hall 1", cabinetId: 5, cabinetName: "A04", uPosition: 10, face: "front", rails: null, zeroUSide: null,
   sensorPosition: null, gridCol: null, gridRow: null, rotationDeg: 0, serialNo: "SN1", assetTag: null, function: null, owner: null, department: null,
   customer: null, hostname: null, mgmtIp: null, budgetedW: 400, status: "installed", poNo: null, purchaseDate: null, installDate: "2025-03-01",
-  warrantyExpiry: null, vendor: null, customFields: {}, cabinet: null, power: null, powerPorts: [], contentCount: 0, attachmentCount: 0,
+  warrantyExpiry: null, vendor: null, notes: null, customFields: {}, cabinet: null, power: null, powerPorts: [], contentCount: 0, attachmentCount: 0,
   createdAt: "2026-12-21T11:00:00Z", updatedAt: null, ...extra,
 });
 
@@ -67,6 +76,64 @@ test("conflicts follow the server rules: shared face, shelves exempt, rails both
   expect(conflictAt(data, srv, 42)).toBe("Reaches U43");
   expect(blockedFaces({ face: "back", rails: null })).toEqual(["back"]);
   expect(blockedFaces({ face: "front", rails: "both" })).toEqual(["front", "back"]);
+});
+
+test("a planned item is pale with a dashed outline, not red", () => {
+  const data = { ...elevation(), items: [rackItem(20, "NEW-1", 5, 1, { status: "planned" }), rackItem(21, "OLD-1", 7, 1)] };
+  render(<ElevationView data={data} face="front" />);
+  const planned = screen.getByRole("link", { name: "NEW-1, U5" });
+  const outline = [...planned.querySelectorAll("rect")].at(-1)!;
+  expect(outline.getAttribute("stroke-dasharray")).toBeTruthy();
+  expect(outline.getAttribute("stroke")).toBe("#2b78b0");
+  expect(within(planned as HTMLElement).getByText("Planned")).toBeTruthy();
+  expect(screen.getByRole("link", { name: "OLD-1, U7" }).textContent).not.toContain("Planned");
+});
+
+test("the place of an asset: one box per level, each with what is in the one above", () => {
+  const n = (id: number, level: string, children: LocationNode[] = []): LocationNode => node(id, `L${id}`, level, children, children.length === 0 && level === "room") as LocationNode;
+  const roots = withRoom([
+    n(1, "site", [n(2, "building", [n(3, "floor", [n(4, "room"), n(5, "room")])]), n(8, "building"), n(9, "room")]),
+  ]);
+  const ids = (id: number | null) => placeBoxes(roots, chainTo(roots, id)).map((b) => [b.node?.id ?? null, b.options.map((o) => o.id)]);
+  expect(ids(null)).toEqual([[null, [1]], [null, []], [null, []], [null, []]]);
+  expect(ids(1)).toEqual([[1, [1]], [null, [2]], [null, []], [null, [9]]]); // building 8 leads to no room; room 9 has no building
+  expect(ids(5)).toEqual([[1, [1]], [2, [2]], [3, [3]], [5, [4, 5]]]);
+  expect(settle(roots)?.id).toBe(1); // two ways on
+  expect(settle(roots[0]!.children.slice(0, 1))?.id).toBe(3); // one floor: only the room is left to choose
+  expect(settle([n(1, "site", [n(2, "building", [n(4, "room")])])])?.id).toBe(4);
+});
+
+test("a full-depth item blocks both faces, and is striped only on the one behind it", () => {
+  const deep = rackItem(20, "DEEP-1", 5, 2, { fullDepth: true });
+  const data = { ...elevation(), items: [deep, ...elevation().items] };
+  const back = { id: 0, ruHeight: 1, mounting: "rackable", face: "back" as const, rails: null };
+  expect(conflictAt(data, back, 6)).toBe("DEEP-1");
+  expect(conflictAt(data, back, 10)).toBeNull(); // SRV-01 is not full depth
+  expect(conflictAt(data, { ...back, fullDepth: true }, 10)).toBe("SRV-01");
+  expect(throughRack(deep, "front")).toBe(false);
+  expect(throughRack(deep, "back")).toBe(true);
+  expect(throughRack({ ...deep, rails: "both" }, "back")).toBe(false);
+
+  const fillOf = (name: string) => screen.getByRole("link", { name }).querySelector("rect")!.getAttribute("fill");
+  const { rerender } = render(<ElevationView data={data} face="back" />);
+  expect(fillOf("DEEP-1, U5–6")).toBe("url(#rack-depth)");
+  rerender(<ElevationView data={data} face="front" />);
+  expect(fillOf("DEEP-1, U5–6")).not.toContain("url");
+});
+
+test("bars: a figure with a limit fills one in the colour of its level, the others stay text", () => {
+  const t = { temperature: DEFAULT_THRESHOLDS.inletTempC, power: DEFAULT_THRESHOLDS.powerPct, space: DEFAULT_THRESHOLDS.uUsedPct };
+  render(<FactsTable label="Rack" rows={summaryRows(summary({ usedU: 39, usedPct: 92.9, powerLimitKw: null, budgetPct: null }), t)} />);
+  const used = screen.getByText("39 / 42 U (93 %)", { normalizer: (s) => s.replace(/\s+/g, " ") }).parentElement!;
+  expect(used.className).toBe("usage usage-crit");
+  expect(used.querySelector("i")!.style.width).toBe("92.9%");
+  expect(screen.getByText("1.10 kW").closest(".usage")).toBeNull();
+
+  const row = { id: 5, name: "A04", itemClass: "cabinet", measuredKw: 3.1, budgetedKw: 4, powerLimitKw: 6 } as ItemRow;
+  expect(powerText(row)).toBe("3.10 / 6.0 kW");
+  expect(powerText({ ...row, measuredKw: null })).toBe("4.00 / 6.0 kW budget");
+  expect(powerText({ ...row, powerLimitKw: null })).toBe("3.10 kW");
+  expect(powerText({ ...row, itemClass: "server", measuredKw: null, budgetedKw: null })).toBe("");
 });
 
 test("placing: the first free U, and a click fits the item around what is there", () => {
@@ -256,6 +323,10 @@ beforeEach(() => {
         return json({ itemId: 10, name: "SRV-01", itemClass: "server", paths: [path("A", hop(13, "A04-PDU-A", "rack_pdu"), hop(30, "UPS-1", "ups")), path("B", hop(14, "A04-PDU-B", "rack_pdu"))] });
       }
       if (url === "/api/racks/5/elevation") return json(elevation());
+      if (url === "/api/racks/5/row") {
+        const other = { ...elevation(), cabinetId: 6, name: "A12", items: [rackItem(21, "SRV-12", 3, 2, { status: "planned" })], zeroU: [], reservations: [], summary: summary({ cabinetId: 6, name: "A12", usedU: 2, freeU: 40 }) };
+        return json({ rowName: "A", locationPath: "HQ › Data Hall 1", racks: [other, elevation()] });
+      }
       if (url === "/api/models") {
         return json({ items: [{ id: 2, name: "PowerEdge R750", makeName: "Dell", makeId: 1, itemClass: "server", mounting: "rackable", ruHeight: 2, nameplateW: 1400 }], total: 1, page: 1, pageSize: 500 });
       }
@@ -280,6 +351,11 @@ afterEach(() => {
 
 const renderAt = (path: string) => render(<App router={createMemoryRouter(routes, { initialEntries: [path] })} />);
 
+/** Through the location box above the table. */
+const chooseRoom = (id: string) => {
+  fireEvent.click(screen.getByLabelText("Location"));
+  fireEvent.change(within(screen.getByRole("dialog", { name: "Choose location" })).getByLabelText("Room"), { target: { value: id } });
+};
 const theTree = () => screen.findByRole("list", { name: "Assets by location" });
 const heading = (name: string) => screen.findByRole("heading", { level: 2, name });
 
@@ -301,7 +377,8 @@ test("assets: locations and rows only open and close; a rack or a device opens a
   // a rack: its figures and reservations; its devices show in the tree
   expect(tree.queryByRole("link", { name: /^SRV-01/ })).toBeNull();
   fireEvent.click(tree.getByRole("link", { name: /^A04/ }));
-  const drawn = await screen.findByRole("link", { name: "SRV-01, U10–11" }, { timeout: 8000 }); // the 3D code loads first
+  const front = await screen.findByRole("group", { name: "A04 front elevation" }, { timeout: 8000 }); // the 3D code loads first
+  const drawn = within(front).getByRole("link", { name: "SRV-01, U10–11" });
   expect(within(screen.getByRole("table", { name: "Summary" })).getByText("U used")).toBeTruthy();
   expect(screen.getByText("Project")).toBeTruthy();
   expect(tree.getByRole("link", { name: /^SRV-01/ })).toBeTruthy();
@@ -324,9 +401,7 @@ test("the list of assets by location and class", async () => {
   const table = within(await screen.findByRole("table", { name: "Assets" }));
   expect((await table.findByRole("link", { name: "A04" })).closest("tr")!.textContent).toContain("4 / 42 U");
   expect(table.getByRole("link", { name: "UPS-1" })).toBeTruthy();
-  const location = screen.getByLabelText("Location") as HTMLSelectElement; // one box: the top bar has none here
-  await waitFor(() => expect(location.options.length).toBeGreaterThan(2));
-  fireEvent.change(location, { target: { value: "4" } });
+  chooseRoom("4"); // one box: the top bar has none here
   await waitFor(() => expect(table.queryByRole("link", { name: "UPS-1" })).toBeNull());
   expect(localStorage.getItem("dcim.location")).toBe("4");
   fireEvent.change(screen.getByLabelText("Class"), { target: { value: "server" } });
@@ -345,6 +420,28 @@ test("a link to an asset anywhere shows its line; a search leaves only what it f
   expect(await tree.findByRole("link", { name: /^SRV-02/ })).toBeTruthy(); // its rack opened by itself
   expect(tree.queryByRole("button", { name: /^UPS Room/ })).toBeNull();
   expect(await heading("UPS-1")).toBeTruthy(); // what is open stays
+});
+
+test("All locations at the top of the tree brings the whole table back", async () => {
+  localStorage.setItem("dcim.location", "4");
+  renderAt("/assets/10");
+  expect(await heading("A04 › SRV-01")).toBeTruthy();
+  const all = screen.getByRole("link", { name: /^All locations/ });
+  expect(all.getAttribute("aria-current")).toBeNull();
+  fireEvent.click(all);
+  expect(await heading("All assets")).toBeTruthy();
+  expect(all.getAttribute("aria-current")).toBe("true");
+  expect(await within(await screen.findByRole("table", { name: "Assets" })).findByRole("link", { name: "UPS-1" })).toBeTruthy(); // in another room
+  expect(screen.getByLabelText("Location").textContent).toBe("All locations");
+
+  // one room chosen in the table: no longer all; the class stays when all come back
+  fireEvent.change(screen.getByLabelText("Class"), { target: { value: "server" } });
+  chooseRoom("4");
+  expect(screen.getByLabelText("Location").textContent).toBe("Data Hall 1");
+  expect(all.getAttribute("aria-current")).toBeNull();
+  fireEvent.click(screen.getByRole("link", { name: /^All locations/ }));
+  expect(screen.getByLabelText("Location").textContent).toBe("All locations");
+  expect((screen.getByLabelText("Class") as HTMLSelectElement).value).toBe("server");
 });
 
 test("bulk edit from the More menu sends only the changed fields of the ticked assets", async () => {
@@ -388,6 +485,7 @@ test("open asset: five tabs, edit in place, a warning before changes are lost, a
   expect([name.value, name.matches(":disabled")]).toEqual(["SRV-01", false]);
   fireEvent.change(name, { target: { value: "SRV-01-NEW" } });
   fireEvent.change(screen.getByLabelText("Department"), { target: { value: "Infrastructure" } });
+  fireEvent.change(screen.getByLabelText("Notes"), { target: { value: "Spare fan in the drawer." } });
 
   // another asset clicked with changes open: asked first, and Cancel keeps them
   fireEvent.click(await within(await theTree()).findByRole("link", { name: /^SRV-02/ }));
@@ -398,7 +496,7 @@ test("open asset: five tabs, edit in place, a warning before changes are lost, a
 
   await waitFor(() => expect(calls.some((c) => c.method === "PUT" && c.url === "/api/items/10")).toBe(true));
   const put = calls.find((c) => c.method === "PUT")!;
-  expect(put.body).toMatchObject({ name: "SRV-01-NEW", department: "Infrastructure", itemClass: "server", modelId: 2, locationId: 4, cabinetId: 5, uPosition: 10, face: "front", status: "installed", installDate: "2025-03-01" });
+  expect(put.body).toMatchObject({ name: "SRV-01-NEW", department: "Infrastructure", notes: "Spare fan in the drawer.", itemClass: "server", modelId: 2, locationId: 4, cabinetId: 5, uPosition: 10, face: "front", status: "installed", installDate: "2025-03-01" });
   expect(await screen.findByRole("button", { name: "Edit" })).toBeTruthy();
 
   // the More menu: a new status in two clicks
@@ -413,8 +511,7 @@ test("new rack: the Row box shows only once the chosen room has rows", async () 
   fireEvent.change(await screen.findByLabelText("Class"), { target: { value: "cabinet" } });
   expect(screen.queryByLabelText("Row")).toBeNull();
 
-  // not the location filter in the top bar
-  const location = screen.getAllByLabelText("Location").find((el) => el.closest("fieldset")) as HTMLSelectElement;
+  const location = screen.getByLabelText("Room") as HTMLSelectElement;
   await waitFor(() => expect(location.options.length).toBeGreaterThan(2));
   fireEvent.change(location, { target: { value: "4" } });
   const row = (await screen.findByLabelText("Row")) as HTMLSelectElement;
@@ -429,9 +526,9 @@ test("new item: the same sections for every class; what a class does not have is
   renderAt("/assets/new");
   const itemClass = await screen.findByLabelText("Class");
   const sections = () => [...document.querySelectorAll(".asset-form .form-section")].map((s) => s.textContent);
-  await waitFor(() => expect(sections()).toHaveLength(6));
+  await waitFor(() => expect(sections()).toHaveLength(7));
   const all = sections();
-  expect(all).toEqual(["Hardware", "Identity", "Placement", "Status", "Purchase", "Custom fields"]);
+  expect(all).toEqual(["Hardware", "Notes", "Identity", "Placement", "Status", "Purchase", "Custom fields"]);
   // a server's position boxes wait for a rack
   expect((screen.getByLabelText("U position") as HTMLInputElement).disabled).toBe(true);
   expect(screen.getByLabelText("Hostname")).toBeTruthy();
@@ -448,7 +545,7 @@ test("new item: the same sections for every class; what a class does not have is
 
 test("new server: the position fills itself in, and a click on the rack changes it", async () => {
   renderAt("/assets/new");
-  const location = (await screen.findAllByLabelText("Location")).find((el) => el.closest("fieldset")) as HTMLSelectElement;
+  const location = (await screen.findByLabelText("Room")) as HTMLSelectElement;
   await waitFor(() => expect(location.options.length).toBeGreaterThan(2));
   fireEvent.change(location, { target: { value: "4" } });
   await screen.findByRole("option", { name: "A04" });
@@ -480,6 +577,137 @@ test("new server: the position fills itself in, and a click on the rack changes 
   fireEvent.click(screen.getByRole("button", { name: "Save" }));
   await waitFor(() => expect(calls.some((c) => c.method === "POST" && c.url === "/api/items")).toBe(true));
   expect(calls.find((c) => c.method === "POST")!.body).toMatchObject({ name: "SRV-NEW", cabinetId: 5, uPosition: 30, face: "back", rails: null });
+});
+
+test("save and add another: the form stays with the class, model and place, and the rest empty", async () => {
+  const kept = nextForm({ ...formFrom(item({ notes: "Mine", owner: "IT" })), status: "installed" });
+  expect(kept).toMatchObject({ itemClass: "server", modelId: "2", cabinetId: "5", locationId: "4", status: "installed", face: "front", name: "", serialNo: "", uPosition: "", owner: "", notes: "", budgetedW: "" });
+
+  renderAt("/assets/new?cabinetId=5");
+  await screen.findByRole("option", { name: "Dell PowerEdge R750 (2 U)" });
+  fireEvent.change(screen.getByLabelText("Model"), { target: { value: "2" } });
+  const box = (label: string) => screen.getByLabelText(label) as HTMLInputElement;
+  await waitFor(() => expect(box("U position").value).toBe("1"));
+  fireEvent.change(box("Name"), { target: { value: "SRV-A" } });
+  fireEvent.change(box("Serial number"), { target: { value: "SN-9" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save & add another" }));
+
+  await waitFor(() => expect(box("Name").value).toBe(""));
+  expect(document.activeElement).toBe(box("Name"));
+  expect(calls.find((c) => c.method === "POST" && c.url === "/api/items")!.body).toMatchObject({ name: "SRV-A", serialNo: "SN-9", cabinetId: 5, uPosition: 1 });
+  expect([box("Class").value, box("Model").value, box("Room").value, box("Rack").value, box("Serial number").value]).toEqual(["server", "2", "4", "5", ""]);
+  expect(await heading("New item")).toBeTruthy();
+});
+
+test("pictures: the rack drawing shows how the devices look, with the names on top, and the choice stays", async () => {
+  renderAt("/assets/5");
+  await heading("A04");
+  const drawing = await screen.findByRole("group", { name: "A04 front elevation" });
+  expect(drawing.querySelectorAll("image")).toHaveLength(0);
+  fireEvent.click(screen.getByRole("button", { name: "Pictures" }));
+  await waitFor(() => expect(drawing.querySelectorAll("image").length).toBeGreaterThan(0));
+  const hrefs = [...drawing.querySelectorAll("image")].map((i) => i.getAttribute("href"));
+  expect(hrefs).toContain("front:SRV-01");
+  expect(hrefs).toContain("strip");
+  expect([...drawing.querySelectorAll('[data-slot="name-label"]')].map((l) => l.textContent)).toContain("SRV-01");
+
+  cleanup();
+  renderAt("/assets/5");
+  expect((await screen.findByRole("button", { name: "Pictures" })).getAttribute("aria-pressed")).toBe("true");
+  fireEvent.click(screen.getByRole("button", { name: "Pictures" }));
+  expect((await screen.findByRole("group", { name: "A04 front elevation" })).querySelectorAll("image")).toHaveLength(0);
+});
+
+test("front and back of a rack stand side by side, with a device marked on both", async () => {
+  renderAt("/assets/10");
+  await heading("A04 › SRV-01");
+  const front = await screen.findByRole("group", { name: "A04 front elevation" });
+  const back = screen.getByRole("group", { name: "A04 back elevation" });
+  for (const face of [front, back]) expect(within(face).getByRole("link", { name: "SRV-01, U10–11" }).querySelector('[stroke-width="3"]')).toBeTruthy();
+  expect(within(back).getByRole("link", { name: "SRV-02, U20" }).getAttribute("tabindex")).toBe("0");
+  expect(screen.queryByRole("tab", { name: "Row" })).toBeNull();
+});
+
+test("row tab: the racks of the row in order, the open one marked; a click opens a rack", async () => {
+  renderAt("/assets/5");
+  await heading("A04");
+  fireEvent.click(screen.getByRole("tab", { name: "Row" }));
+  expect(await screen.findByRole("heading", { name: "Row A" })).toBeTruthy();
+  const racks = screen.getAllByRole("button", { name: /U free$/ });
+  expect(racks.map((r) => r.getAttribute("aria-label"))).toEqual(["A04, 38 U free", "A12, 40 U free"]);
+  expect(racks.map((r) => r.getAttribute("aria-current"))).toEqual(["true", null]);
+  expect(racks[0]!.textContent).toContain("38U");
+  expect(within(screen.getAllByRole("list", { name: "Legend" }).at(-1)!).getByText("Reserved")).toBeTruthy();
+
+  fireEvent.pointerMove(racks[1]!.querySelector('[data-item="21"]')!);
+  const card = () => [...screen.getByRole("tooltip").querySelectorAll("th, td")].map((c) => c.textContent);
+  const rackLines = ["Rack", "A12", "U used", "2 / 42", "Largest free", "30 U"];
+  expect(card()).toEqual(["SRV-12", "Position", "U3–4", "Status", "Planned", ...rackLines]);
+  fireEvent.pointerMove(racks[1]!);
+  expect(card()).toEqual(["A12", "Position", "—", "Status", "Installed", ...rackLines]);
+
+  // vertical power strips hang at the back
+  expect(racks[0]!.querySelector('[data-item="13"]')).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Back" }));
+  expect(racks[0]!.querySelector('[data-item="13"]')).toBeTruthy();
+
+  fireEvent.click(racks[0]!);
+  expect((await screen.findByRole("tab", { name: "Overview" })).getAttribute("aria-selected")).toBe("true");
+});
+
+test("a reservation is kept until the end of its last day", async () => {
+  renderAt("/assets/5");
+  await heading("A04");
+  fireEvent.click(await screen.findByRole("button", { name: "Reserve U" }));
+  fireEvent.change(screen.getByLabelText("From U"), { target: { value: "30" } });
+  fireEvent.change(screen.getByLabelText("Reserved until"), { target: { value: "2099-01-31" } });
+  fireEvent.click(screen.getByRole("button", { name: "Add" }));
+  await waitFor(() => expect(calls.some((c) => c.url === "/api/racks/5/reservations")).toBe(true));
+  const body = calls.find((c) => c.url === "/api/racks/5/reservations")!.body as { uFrom: number; uTo: number; expiresAt: string };
+  expect([body.uFrom, body.uTo]).toEqual([30, 30]);
+  const last = new Date(body.expiresAt);
+  expect([last.getFullYear(), last.getMonth(), last.getDate(), last.getHours(), last.getMinutes()]).toEqual([2099, 0, 31, 23, 59]);
+});
+
+test("new item from an open rack: the rack is chosen, and its picture shows whatever goes in a rack", async () => {
+  renderAt("/assets/5");
+  await heading("A04");
+  const add = screen.getByRole("link", { name: "Add item" });
+  await waitFor(() => expect(add.getAttribute("href")).toBe("/assets/new?cabinetId=5"));
+  fireEvent.click(add);
+
+  const itemClass = await screen.findByLabelText("Class");
+  const picture = (face: string) => screen.findByRole("group", { name: `A04 ${face} elevation` });
+  await picture("front");
+  fireEvent.change(itemClass, { target: { value: "sensor" } });
+  fireEvent.change(await screen.findByLabelText("Sensor position"), { target: { value: "rear_top" } });
+  expect(within(await picture("back")).getByRole("img", { name: "New item, rear top" })).toBeTruthy();
+  fireEvent.change(itemClass, { target: { value: "rack_pdu" } });
+  fireEvent.change(await screen.findByLabelText("Zero-U side"), { target: { value: "right" } });
+  const front = within(await picture("front"));
+  expect(front.getByRole("link", { name: "New item, zero-U right" })).toBeTruthy();
+  expect(front.getByRole("link", { name: "PDU-A, zero-U left" })).toBeTruthy();
+  expect(document.querySelector('[data-slot="strip-label"]')).toBeNull(); // alone on its side: the name is on the strip
+  fireEvent.change(screen.getByLabelText("Zero-U side"), { target: { value: "left" } });
+  expect(document.querySelector('[data-slot="strip-label"]')!.textContent).toBe("New item");
+
+  // the form has the page to itself, and the place of the rack is filled in
+  expect(screen.queryByLabelText("Search assets")).toBeNull();
+  const value = (label: string) => (screen.getByLabelText(label) as HTMLSelectElement).value;
+  expect([value("Facility"), value("Building"), value("Room"), value("Rack")]).toEqual(["1", "", "4", "5"]);
+
+  // the × of a box empties it and what is below it
+  fireEvent.click(screen.getByRole("button", { name: "Clear room" }));
+  expect([value("Facility"), value("Room"), value("Rack")]).toEqual(["1", "", ""]);
+  fireEvent.change(screen.getByLabelText("Room"), { target: { value: "4" } });
+  await screen.findByRole("option", { name: "A04" });
+  fireEvent.change(screen.getByLabelText("Rack"), { target: { value: "5" } });
+
+  // no rack: its place is held; floor equipment has none
+  fireEvent.change(screen.getByLabelText("Rack"), { target: { value: "" } });
+  expect(await screen.findByText("No rack chosen")).toBeTruthy();
+  fireEvent.change(itemClass, { target: { value: "ups" } });
+  expect(screen.queryByText("No rack chosen")).toBeNull();
 });
 
 test("monitoring tab: an asset is connected on its own page and reads at once; a rack lists what is in it", async () => {

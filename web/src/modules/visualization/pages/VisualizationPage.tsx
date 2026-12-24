@@ -6,6 +6,7 @@ import { Link, useSearchParams } from "react-router";
 import { toast } from "sonner";
 
 import { Workspace } from "@/app/layout/AppLayout";
+import { LocationPicker } from "@/app/layout/LocationPicker";
 import { flattenLocations, useLocationScope, useLocationTree } from "@/app/layout/locations";
 import { useCan } from "@/shared/api/session";
 import { ApiError, apiUrl, errorMessage } from "@/shared/api/apiFetch";
@@ -13,21 +14,25 @@ import { formatNumber } from "@/shared/format";
 import { Box } from "@/shared/ui/Box";
 import { Button, ButtonGroup, ToolButton } from "@/shared/ui/Button";
 import { Select } from "@/shared/ui/Field";
+import { InfoRow, InfoTable } from "@/shared/ui/InfoTable";
 import { PageHeader } from "@/shared/ui/PageHeader";
 import { NO_SIZE, parseSize } from "@/shared/ui/SizeInputs";
 import type { Size } from "@/shared/ui/SizeInputs";
 import { useStoredState } from "@/shared/useStoredState";
 
-import { discardCreatedItem, getModels, getScene, getUnplaced, movePlacement, patchVents, placeItem, removePlacement, resizePlacement, sceneKey, unplacedKey } from "../api";
-import type { PlacementWrite, SceneObject, Tile, UnplacedItem } from "../api";
+import { changeArea, createArea, deleteArea, discardCreatedItem, getModels, getScene, getUnplaced, movePlacement, patchVents, placeItem, removePlacement, resizePlacement, sceneKey, unplacedKey } from "../api";
+import type { PlacementWrite, SceneArea, SceneObject, Tile, UnplacedItem } from "../api";
 import { ventChange } from "../aisles";
+import { areaBody, doorGap, doorMiddle, doorNear, doorsMeet, draggedBox, movedArea, nextAreaName, slidDoor, turnedArea } from "../areas";
 import type { ColourMode, ModeThresholds } from "../colours";
 import { DisplayPanel } from "../components/DisplayPanel";
 import { useSystemThresholds } from "../useSystemThresholds";
 import { POWER_KEY, getDownstream, isSource } from "@/modules/power/api";
+import { AreaPanel, DoorPanel } from "../components/AreaPanels";
 import { EditPalette } from "../components/EditPalette";
+import type { FloorTool } from "../components/EditPalette";
 import { FloorMap2D } from "../components/FloorMap2D";
-import type { FloorMapApi, Ghost } from "../components/FloorMap2D";
+import type { AreaPart, FloorMapApi, Ghost } from "../components/FloorMap2D";
 import { ObjectPanel } from "../components/ObjectPanel";
 import { EMPTY_DRAFT, PlacePanel } from "../components/PlacePanel";
 import type { NewAssetDraft } from "../components/PlacePanel";
@@ -63,8 +68,11 @@ const VIEWS: ReadonlyArray<{ value: View; label: string }> = [
 type Tool =
   | { kind: "none" }
   | { kind: "place"; itemClass: string; source: "existing" | "new"; itemId: number | null; draft: NewAssetDraft; rotation: number; pinned: Tile | null }
-  /** Floor vents: `from` is where a drag started and `to` where the pointer is; both null between drags. */
-  | { kind: "vents"; from: Tile | null; to: Tile | null }
+  /** Floor vents and new areas: `from` is where a drag started and `to` where the pointer is; both null between drags. */
+  | { kind: "vents" | "area"; from: Tile | null; to: Tile | null }
+  | { kind: "door" }
+  /** An area or a door being dragged: `draft` is drawn in place of the area. It stays until the server has answered. */
+  | { kind: "shift"; draft: SceneArea; dropped: boolean }
   | DragTool;
 
 /** An asset being dragged on the map, or onto it from the "Not on the plan" list. */
@@ -113,12 +121,13 @@ export function VisualizationPage() {
   const { data: tree } = useLocationTree();
   const { locationId } = useLocationScope();
 
-  const rooms = useMemo(() => {
-    const all = flattenLocations(tree ?? []);
+  const all = useMemo(() => flattenLocations(tree ?? []), [tree]);
+  const rooms = useMemo(() => all.filter((l) => l.level === "room"), [all]);
+  // opens on a room of the location chosen elsewhere, but every room can be chosen here
+  const fallbackRoom = useMemo(() => {
     const scope = all.find((l) => l.id === locationId);
-    return all.filter((l) => l.level === "room" && (!scope || l.path === scope.path || l.path.startsWith(`${scope.path} › `)));
-  }, [tree, locationId]);
-  const fallbackRoom = useMemo(() => defaultRoom(rooms), [rooms]);
+    return defaultRoom(rooms.filter((r) => scope && (r.id === scope.id || r.path.startsWith(`${scope.path} › `)))) ?? defaultRoom(rooms);
+  }, [all, rooms, locationId]);
   const room = rooms.find((r) => r.id === Number(params.get("room"))) ?? fallbackRoom;
   const roomId = room?.id ?? 0;
 
@@ -134,7 +143,17 @@ export function VisualizationPage() {
   // Always opens in 3D; the 2D/3D choice lasts until the page is left.
   const [view, setView] = useState<View>("3d");
   const [zoom, setZoom] = useState(1);
-  const [selectedId, setSelectedId] = useState<number | null>(null);
+  const [selectedId, setSelectedObject] = useState<number | null>(null);
+  /** Edit mode: the chosen area or door. One thing is chosen at a time, an asset or a part of the floor. */
+  const [part, setPart] = useState<AreaPart | null>(null);
+  const setSelectedId = useCallback((id: number | null) => {
+    setSelectedObject(id);
+    setPart(null);
+  }, []);
+  const selectPart = useCallback((next: AreaPart | null) => {
+    setSelectedObject(null);
+    setPart(next);
+  }, []);
   /** Rack or floor unit shown in the pop-up and sensor shown in the trend dialog. */
   const [popupId, setPopupId] = useState<number | null>(null);
   const [trendId, setTrendId] = useState<number | null>(null);
@@ -164,6 +183,14 @@ export function VisualizationPage() {
     for (const [key, value] of alias.current) if (value === oldId) alias.current.set(key, newId);
     alias.current.set(oldId, newId);
   }, []);
+
+  // The same for areas: their ids have nothing to do with those of assets.
+  const areaAlias = useRef(new Map<number, number>());
+  const curArea = (id: number) => areaAlias.current.get(id) ?? id;
+  const rebindArea = (oldId: number, newId: number) => {
+    for (const [key, value] of areaAlias.current) if (value === oldId) areaAlias.current.set(key, newId);
+    areaAlias.current.set(oldId, newId);
+  };
 
   const sceneQuery = useQuery({
     queryKey: sceneKey(roomId),
@@ -218,7 +245,16 @@ export function VisualizationPage() {
     if (hasPopup(o)) setPopupId(o.id);
     else if (o.sensor) setTrendId(o.id);
   }, []);
-  const select3d = useCallback((o: SceneObject | null) => setSelectedId(o?.id ?? null), []);
+  const select3d = useCallback((o: SceneObject | null) => setSelectedId(o?.id ?? null), [setSelectedId]);
+
+  const areas = useMemo(() => scene?.areas ?? [], [scene]);
+  const partArea = editing && part ? (areas.find((a) => a.id === part.areaId) ?? null) : null;
+  const partDoor = partArea && part?.door != null ? (partArea.doors[part.door] ?? null) : null;
+  /** The chosen area or door with what is typed in its panel, before Save. */
+  const [preview, setPreview] = useState<SceneArea | null>(null);
+  /** What the map draws: the scene, with the area being dragged or changed as it will be. */
+  const shifted = tool.kind === "shift" ? tool.draft : editing ? preview : null;
+  const mapScene = useMemo(() => (scene && shifted ? { ...scene, areas: areas.map((a) => (a.id === shifted.id ? shifted : a)) } : scene), [scene, areas, shifted]);
 
   const clearFeeds = () => {
     const next = new URLSearchParams(params);
@@ -242,13 +278,14 @@ export function VisualizationPage() {
     latestHistory.current = EMPTY_HISTORY;
     setEditError(null);
     alias.current.clear();
+    areaAlias.current.clear();
   };
 
   // ------------------------------------------------------------------ ghost outline
   /** Outline of the object being placed or dragged with the pointer at `anchor`: placing holds it by its first tile, dragging where it was grabbed. */
   const ghostAt = useCallback(
     (anchor: Tile | null): Ghost | null => {
-      if (!scene || tool.kind === "none" || tool.kind === "vents" || !anchor) return null;
+      if (!scene || (tool.kind !== "place" && tool.kind !== "drag") || !anchor) return null;
       let base: { cols: number; rows: number };
       let label: string;
       let itemClass: string;
@@ -275,12 +312,31 @@ export function VisualizationPage() {
   );
   const ghost = useMemo(() => ghostAt(tool.kind === "place" ? (tool.pinned ?? hover) : tool.kind === "drag" ? (tool.dropped ?? hover) : hover), [ghostAt, tool, hover]);
 
-  const ventDraft = useMemo(() => {
-    if (!scene || tool.kind !== "vents" || !tool.from || !tool.to) return null;
+  const boxDraft = useMemo(() => {
+    if (!scene || (tool.kind !== "vents" && tool.kind !== "area") || !tool.from || !tool.to) return null;
+    if (tool.kind === "area") {
+      const box = draggedBox(tool.from, tool.to, scene.grid);
+      const t = scene.grid.tileSizeM;
+      return { rect: { col: box.leftM / t, row: box.topM / t, cols: box.lengthM / t, rows: box.widthM / t }, remove: false, label: `${formatNumber(box.lengthM, 1)} × ${formatNumber(box.widthM, 1)} m` };
+    }
     const { rect, add, remove } = ventChange(scene, tool.from, tool.to);
     const count = add.length + remove.length;
     return { rect, remove: remove.length > 0, label: `${remove.length > 0 ? "Remove" : "Add"} ${count} ${count === 1 ? "vent" : "vents"}` };
   }, [scene, tool]);
+
+  /** The door a click at this point of the grid would add. */
+  const doorTarget = useCallback(
+    (at: Tile | null) => {
+      if (!scene || !at) return null;
+      const near = doorNear(areas, { x: at.col * scene.grid.tileSizeM, y: at.row * scene.grid.tileSizeM });
+      if (!near) return null;
+      const area: SceneArea = { ...near.area, doors: [...near.area.doors, near.door] };
+      const index = near.area.doors.length;
+      return { from: near.area, area, index, gap: doorGap(area, near.door, index)!, ok: !doorsMeet(area, areas) };
+    },
+    [scene, areas],
+  );
+  const doorDraft = useMemo(() => (tool.kind === "door" ? doorTarget(hover) : null), [tool.kind, doorTarget, hover]);
 
   // ------------------------------------------------------------------ layout changes
   const run = (action: () => Promise<EditHistory | void>): Promise<boolean> => {
@@ -371,10 +427,11 @@ export function VisualizationPage() {
       });
     });
 
-  const rotateSelected = () => {
+  const rotateSelected = (rotationDeg: number) => {
+    if (busy) return;
     if (selected?.gridCol === null || selected?.gridRow === null || !selected) return;
     const from = { gridCol: selected.gridCol, gridRow: selected.gridRow, rotationDeg: selected.rotationDeg };
-    void change(selected, from, { ...from, rotationDeg: nextRotation(from.rotationDeg) }, "Rotate");
+    void change(selected, from, { ...from, rotationDeg }, "Rotate");
   };
 
   /** The size belongs to the asset: the Assets page and the rack drawings read it too. */
@@ -407,12 +464,113 @@ export function VisualizationPage() {
     });
   };
 
+  // ------------------------------------------------------------------ areas and their doors
+  /** Every change sends the whole area with its doors, so taking it back is sending what it was. */
+  const saveArea = (from: SceneArea, to: SceneArea, label: string) =>
+    run(async () => {
+      await changeArea(roomId, from.id, areaBody(to));
+      return pushStep(history, {
+        label,
+        undo: async () => void (await changeArea(roomId, curArea(from.id), areaBody(from))),
+        redo: async () => void (await changeArea(roomId, curArea(from.id), areaBody(to))),
+      });
+    });
+  const addArea = async (from: Tile, to: Tile) => {
+    if (!scene || busy) return;
+    const body = { name: nextAreaName(areas), ...draggedBox(from, to, scene.grid), boundary: "wall" as const, rotationDeg: 0, doors: [] };
+    const added: AreaPart = { areaId: 0, door: null };
+    const ok = await run(async () => {
+      const created = await createArea(roomId, body);
+      added.areaId = created.id;
+      return pushStep(history, {
+        label: `Add ${created.name}`,
+        undo: () => deleteArea(roomId, curArea(created.id)),
+        redo: async () => rebindArea(curArea(created.id), (await createArea(roomId, body)).id),
+      });
+    });
+    setTool(NO_TOOL);
+    if (ok) selectPart(added);
+  };
+  const addDoor = async (at: Tile) => {
+    if (busy) return;
+    const target = doorTarget(at);
+    if (!target) return setEditError(areas.some((a) => a.boundary !== "none") ? "Click on a wall." : "This room has no walls. Add an area first.");
+    if (!target.ok) return setEditError("There is a door already.");
+    if (!(await saveArea(target.from, target.area, `Add door to ${target.area.name}`))) return;
+    setTool(NO_TOOL);
+    selectPart({ areaId: target.area.id, door: target.index });
+  };
+  const rotatePart = (rotationDeg: number) => {
+    if (!scene || !partArea || busy) return;
+    const turned = turnedArea(partArea, rotationDeg, scene.grid);
+    if (!turned) return setEditError(`${partArea.name} does not fit in the room when turned.`);
+    void saveArea(partArea, turned, `Rotate ${partArea.name}`);
+  };
+  const removePart = () => {
+    if (!partArea) return;
+    const area = partArea;
+    if (partDoor) {
+      void saveArea(area, { ...area, doors: area.doors.filter((d) => d !== partDoor) }, `Remove door from ${area.name}`).then((ok) => ok && selectPart({ areaId: area.id, door: null }));
+      return;
+    }
+    void run(async () => {
+      await deleteArea(roomId, area.id);
+      selectPart(null);
+      return pushStep(history, {
+        label: `Remove ${area.name}`,
+        undo: async () => rebindArea(curArea(area.id), (await createArea(roomId, areaBody(area))).id),
+        redo: () => deleteArea(roomId, curArea(area.id)),
+      });
+    });
+  };
+  const dropShift = async (from: SceneArea, to: SceneArea, door: number | null) => {
+    if (JSON.stringify(from) === JSON.stringify(to)) return setTool(NO_TOOL);
+    setTool({ kind: "shift", draft: to, dropped: true });
+    await saveArea(from, to, door === null ? `Move ${from.name}` : `Move door of ${from.name}`);
+    setTool(NO_TOOL);
+  };
+  const latestShift = useRef(dropShift);
+  useLayoutEffect(() => {
+    latestShift.current = dropShift;
+  });
+  const grabPart = ({ areaId, door }: AreaPart, e: PressEvent) => {
+    const from = areas.find((a) => a.id === areaId);
+    const start = map.current?.tileAt(e.clientX, e.clientY);
+    if (!scene || !from || !start) return;
+    const { grid } = scene;
+    // the door keeps its distance to the pointer, which may hold it by its open leaf
+    const middle = door === null ? null : doorMiddle(from, from.doors[door]!);
+    let draft = from;
+    press(e, {
+      onStart: () => {
+        setEditError(null);
+        setFieldErrors({});
+        selectPart({ areaId, door });
+      },
+      onMove: (x, y) => {
+        const at = map.current?.tileAt(x, y);
+        if (!at) return;
+        const next =
+          door === null || !middle
+            ? movedArea(from, start, at, grid)
+            : slidDoor(from, door, { x: middle.x + (at.col - start.col) * grid.tileSizeM, y: middle.y + (at.row - start.row) * grid.tileSizeM });
+        // A door stops at the next one.
+        if (doorsMeet(next, areas)) return;
+        draft = next;
+        setTool({ kind: "shift", draft, dropped: false });
+      },
+      onDrop: () => void latestShift.current(from, draft, door),
+      onCancel: () => setTool(NO_TOOL),
+    });
+  };
+
   // ------------------------------------------------------------------ floor vents
-  const toggleVents = () => {
+  const toggleFloorTool = (kind: FloorTool) => {
     setSelectedId(null);
+    setHover(null);
     setEditError(null);
     setFieldErrors({});
-    setTool((t) => (t.kind === "vents" ? NO_TOOL : { kind: "vents", from: null, to: null }));
+    setTool((t) => (t.kind === kind ? NO_TOOL : kind === "door" ? { kind } : { kind, from: null, to: null }));
   };
   const changeVents = async (from: Tile, to: Tile) => {
     if (!scene || busy) return;
@@ -432,28 +590,30 @@ export function VisualizationPage() {
     // The outline stays until the vents are drawn; the tool stays on for the next aisle.
     setTool((t) => (t.kind === "vents" ? { ...t, from: null, to: null } : t));
   };
-  const latestVents = useRef(changeVents);
+  const latestBox = useRef({ vents: changeVents, area: addArea });
   useLayoutEffect(() => {
-    latestVents.current = changeVents;
+    latestBox.current = { vents: changeVents, area: addArea };
   });
   const pressFloor = (e: PressEvent) => {
     const from = map.current?.tileAt(e.clientX, e.clientY);
-    if (!from) return;
+    if (!from || (tool.kind !== "vents" && tool.kind !== "area")) return;
+    const { kind } = tool;
     // Past the edge of the map the outline keeps the last tile it reached.
     let to = from;
     press(e, {
-      onStart: () => setTool({ kind: "vents", from, to }),
+      onStart: () => setTool({ kind, from, to }),
       onMove: (x, y) => {
         to = map.current?.tileAt(x, y) ?? to;
-        setTool({ kind: "vents", from, to });
+        setTool({ kind, from, to });
       },
-      onDrop: () => void latestVents.current(from, to),
-      onCancel: () => setTool({ kind: "vents", from: null, to: null }),
+      onDrop: () => void latestBox.current[kind](from, to),
+      onCancel: () => setTool({ kind, from: null, to: null }),
     });
   };
 
   const onTileClick = (tile: Tile) => {
     if (tool.kind === "vents") void changeVents(tile, tile);
+    else if (tool.kind === "door") void addDoor(tile);
     else setTool((t) => (t.kind === "place" ? { ...t, pinned: tile } : t));
   };
 
@@ -527,15 +687,17 @@ export function VisualizationPage() {
     setEditError(null);
     setFieldErrors({});
     setTool({ kind: "place", itemClass: item.itemClass, source: "existing", itemId: item.id, draft: EMPTY_DRAFT, rotation: 0, pinned: null });
-  }, []);
+  }, [setSelectedId]);
 
   const finishEditing = () => {
     setEditing(false);
+    setPart(null);
     setTool(NO_TOOL);
     setHistory(EMPTY_HISTORY);
     latestHistory.current = EMPTY_HISTORY;
     setEditError(null);
     alias.current.clear();
+    areaAlias.current.clear();
     if (params.has("edit") || params.has("place")) {
       const next = new URLSearchParams(params);
       next.delete("edit");
@@ -567,31 +729,33 @@ export function VisualizationPage() {
   }
 
   // ------------------------------------------------------------------ keyboard: R rotate, Esc cancel, Del remove
-  const keys = useRef({ tool, editing, busy, rotateSelected, removeSelected, cancelDrag });
+  const removeChosen = partArea ? removePart : removeSelected;
+  const rotateChosen = () => (partArea ? rotatePart(nextRotation(partArea.rotationDeg)) : selected ? rotateSelected(nextRotation(selected.rotationDeg)) : undefined);
+  const keys = useRef({ tool, editing, busy, rotateChosen, removeChosen, cancelDrag });
   useEffect(() => {
-    keys.current = { tool, editing, busy, rotateSelected, removeSelected, cancelDrag };
+    keys.current = { tool, editing, busy, rotateChosen, removeChosen, cancelDrag };
   });
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const k = keys.current;
       if (!k.editing || isTyping(e.target) || e.ctrlKey || e.metaKey || e.altKey) return;
       // Let go already: the change is on its way to the server.
-      if (k.tool.kind === "drag" && k.tool.dropped) return;
+      if ((k.tool.kind === "drag" || k.tool.kind === "shift") && k.tool.dropped) return;
       if (e.key === "Escape") {
         k.cancelDrag();
-        if (k.tool.kind === "vents" && k.tool.from) setTool({ kind: "vents", from: null, to: null });
+        if ((k.tool.kind === "vents" || k.tool.kind === "area") && k.tool.from) setTool({ kind: k.tool.kind, from: null, to: null });
         else if (k.tool.kind !== "none") setTool(NO_TOOL);
         else setSelectedId(null);
       } else if (e.key === "r" || e.key === "R") {
-        if (k.tool.kind !== "none") setTool((t) => (t.kind === "none" || t.kind === "vents" ? t : { ...t, rotation: nextRotation(t.rotation) }));
-        else if (!k.busy) k.rotateSelected();
+        if (k.tool.kind !== "none") setTool((t) => (t.kind === "place" || t.kind === "drag" ? { ...t, rotation: nextRotation(t.rotation) } : t));
+        else if (!k.busy) k.rotateChosen();
       } else if ((e.key === "Delete" || e.key === "Backspace") && k.tool.kind === "none" && !k.busy) {
-        k.removeSelected();
+        k.removeChosen();
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, []);
+  }, [setSelectedId]);
 
   // ------------------------------------------------------------------ render
   const background = scene?.background;
@@ -603,25 +767,20 @@ export function VisualizationPage() {
   return (
     <>
       <PageHeader title="Floor map" breadcrumb={room ? room.path.split(" › ").map((label) => ({ label })) : undefined}>
-        <label htmlFor="viz-room">Room</label>
-        <Select
+        <label htmlFor="viz-room">Location</label>
+        <LocationPicker
           id="viz-room"
-          className="auto min-w-[170px]"
-          value={room?.id ?? ""}
+          className="w-[200px]"
+          pick="room"
+          value={room?.id ?? null}
           disabled={rooms.length === 0 || (editing && history.done.length > 0)}
-          onChange={(e) => {
+          onChange={(id) => {
             leaveRoomState();
             const next = new URLSearchParams(params);
-            next.set("room", e.target.value);
+            next.set("room", String(id));
             setParams(next, { replace: true });
           }}
-        >
-          {rooms.map((r) => (
-            <option key={r.id} value={r.id}>
-              {r.name}
-            </option>
-          ))}
-        </Select>
+        />
         <label htmlFor="viz-refresh">Refresh</label>
         <Select id="viz-refresh" className="auto" value={refreshS} onChange={(e) => setRefreshS(Number(e.target.value))}>
           {REFRESH_OPTIONS.map((o) => (
@@ -632,6 +791,7 @@ export function VisualizationPage() {
         </Select>
         {!editing && canEdit ? (
           <Button
+            variant="primary"
             icon={mdiPencil}
             disabled={!scene}
             onClick={() => {
@@ -680,8 +840,8 @@ export function VisualizationPage() {
             unplaced={unplaced}
             loading={unplacedQuery.isLoading}
             disabled={busy || !scene}
-            ventsActive={tool.kind === "vents"}
-            onVents={toggleVents}
+            floorTool={tool.kind === "vents" || tool.kind === "area" || tool.kind === "door" ? tool.kind : null}
+            onFloorTool={toggleFloorTool}
             onPickClass={startPlaceClass}
             onPickItem={startPlaceItem}
             onGrabItem={grabItem}
@@ -704,23 +864,36 @@ export function VisualizationPage() {
             hasVents={Boolean(scene?.vents?.length)}
             hasAisles={!show3d && heatmap === "off"}
           >
-            <Box title="Room">
-              <dl className="props">
-                <dt>Size</dt>
-                <dd>{scene ? `${formatNumber(scene.grid.lengthM, 1)} × ${formatNumber(scene.grid.widthM, 1)} m` : "—"}</dd>
-                <dt>Tiles</dt>
-                <dd>{scene ? `${scene.grid.cols} × ${scene.grid.rows} at ${scene.grid.tileSizeM} m` : "—"}</dd>
-                <dt>Racks</dt>
-                <dd>{scene ? racks.length : "—"}</dd>
-                <dt>Not on plan</dt>
-                <dd>{scene?.unplacedCount ?? "—"}</dd>
-                <dt>Sensors</dt>
-                <dd>{env?.sensorCount ?? "—"}</dd>
-                <dt>Temperature</dt>
-                <dd>{env?.avgTempC != null ? `${formatNumber(env.avgTempC, 1)} °C avg, ${formatNumber(env.maxTempC, 1)} °C max` : "—"}</dd>
-                <dt>Humidity</dt>
-                <dd>{env?.avgHumidityPct != null ? `${formatNumber(env.avgHumidityPct, 0)} % avg, ${formatNumber(env.maxHumidityPct, 0)} % max` : "—"}</dd>
-              </dl>
+            <Box title="Room information">
+              <InfoTable label="Room information">
+                <InfoRow label="Size">{scene ? `${formatNumber(scene.grid.lengthM, 1)} × ${formatNumber(scene.grid.widthM, 1)} m` : "—"}</InfoRow>
+                <InfoRow label="Tiles">{scene ? `${scene.grid.cols} × ${scene.grid.rows}` : "—"}</InfoRow>
+                <InfoRow label="Tile size">{scene ? `${scene.grid.tileSizeM} m` : "—"}</InfoRow>
+                <InfoRow label="Racks">{scene ? racks.length : "—"}</InfoRow>
+                <InfoRow label="Not on plan">{scene?.unplacedCount ?? "—"}</InfoRow>
+                <InfoRow label="Sensors">{env?.sensorCount ?? "—"}</InfoRow>
+              </InfoTable>
+              <table className="table info mt-[14px]" aria-label="Room climate">
+                <thead>
+                  <tr>
+                    <th>Metric</th>
+                    <th>Avg.</th>
+                    <th>Max.</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <th scope="row">Temperature</th>
+                    <td>{env?.avgTempC != null ? `${formatNumber(env.avgTempC, 1)} °C` : "—"}</td>
+                    <td>{env?.maxTempC != null ? `${formatNumber(env.maxTempC, 1)} °C` : "—"}</td>
+                  </tr>
+                  <tr>
+                    <th scope="row">Humidity</th>
+                    <td>{env?.avgHumidityPct != null ? `${formatNumber(env.avgHumidityPct, 0)} %` : "—"}</td>
+                    <td>{env?.maxHumidityPct != null ? `${formatNumber(env.maxHumidityPct, 0)} %` : "—"}</td>
+                  </tr>
+                </tbody>
+              </table>
             </Box>
           </DisplayPanel>
         )}
@@ -777,10 +950,10 @@ export function VisualizationPage() {
                   fed={fed}
                 />
               </Suspense>
-            ) : scene ? (
+            ) : mapScene ? (
               <FloorMap2D
                 ref={map}
-                scene={scene}
+                scene={mapScene}
                 mode={mode}
                 thresholds={thresholds}
                 heatmap={editing ? "off" : heatmap}
@@ -795,10 +968,14 @@ export function VisualizationPage() {
                 ghost={ghost}
                 onGrab={editing && !busy && tool.kind === "none" ? grabObject : undefined}
                 movingId={tool.kind === "drag" ? tool.itemId : null}
-                onTileHover={placing ? setHover : undefined}
-                onTileClick={placing || tool.kind === "vents" ? onTileClick : undefined}
-                onFloorPress={tool.kind === "vents" && !busy ? pressFloor : undefined}
-                ventDraft={ventDraft}
+                onTileHover={placing || tool.kind === "door" ? setHover : undefined}
+                onTileClick={placing || tool.kind === "vents" || tool.kind === "area" || tool.kind === "door" ? onTileClick : undefined}
+                onFloorPress={(tool.kind === "vents" || tool.kind === "area") && !busy ? pressFloor : undefined}
+                boxDraft={boxDraft}
+                onPickPart={editing && (tool.kind === "none" || tool.kind === "shift") ? selectPart : undefined}
+                onGrabPart={editing && !busy && tool.kind === "none" ? grabPart : undefined}
+                selectedPart={editing ? part : null}
+                doorDraft={doorDraft}
                 fed={fed}
               />
             ) : (
@@ -838,6 +1015,32 @@ export function VisualizationPage() {
                 onCancel={() => setTool(NO_TOOL)}
               />
             </Box>
+          ) : partArea && partDoor ? (
+            <Box title="Door">
+              <DoorPanel
+                key={`${partArea.id}-${part?.door}-${JSON.stringify(partDoor)}`}
+                area={partArea}
+                door={partDoor}
+                busy={busy}
+                fieldErrors={fieldErrors}
+                onPreview={setPreview}
+                onSave={(to) => void saveArea(partArea, to, `Change door of ${partArea.name}`)}
+                onDelete={removePart}
+              />
+            </Box>
+          ) : partArea ? (
+            <Box title="Area">
+              <AreaPanel
+                key={JSON.stringify(partArea)}
+                area={partArea}
+                busy={busy}
+                fieldErrors={fieldErrors}
+                onPreview={setPreview}
+                onRotate={rotatePart}
+                onSave={(to) => void saveArea(partArea, to, `Change ${partArea.name}`)}
+                onDelete={removePart}
+              />
+            </Box>
           ) : detail ? (
             <Box title={detail.name} tools={!editing && detail.sensor ? <ToolButton icon={mdiChartLine} label="Trend" onClick={() => setTrendId(detail.id)} /> : undefined}>
               <ObjectPanel
@@ -852,10 +1055,9 @@ export function VisualizationPage() {
           ) : null}
           {powerSelected && !popup ? (
             <Box title={`Fed from ${powerSelected.name}`} tools={<ToolButton icon={mdiClose} label="Clear" onClick={() => setSelectedId(null)} />}>
-              <dl className="props">
-                <dt>Racks</dt>
-                <dd>{fed?.size ?? "—"}</dd>
-              </dl>
+              <InfoTable head={false}>
+                <InfoRow label="Racks">{fed?.size ?? "—"}</InfoRow>
+              </InfoTable>
             </Box>
           ) : null}
           {!placing && !selected && feedsParam !== null && !editing ? (

@@ -7,6 +7,7 @@ import { ButtonGroup } from "@/shared/ui/Button";
 
 import { elevationKey, setRackPosition } from "../api";
 import type { RackElevation as Elevation, RackItem } from "../api";
+import { PicturesButton, useDeviceArt } from "./devicePictures";
 import { ELEVATION_WIDTH, RackElevation, elevationHeight } from "./RackElevation";
 import type { Placing } from "./RackElevation";
 
@@ -26,15 +27,20 @@ interface RackDrawingProps {
   onFreeU?: (u: number) => void;
   /** The item whose form is open: a click on the rack moves it in the form. */
   placing?: Placing | null;
+  /** A sensor to mark on its face. */
+  sensor?: { name: string; position: string } | null;
+  /** Nothing in the rack can be moved here. */
+  still?: boolean;
 }
 
 /** A drawing larger than this looks coarse. */
 const MAX_SCALE = 1.2;
 
 /** Flat elevation of a rack, as tall as the space it is given. Dragging an item moves it to another U. */
-export function RackDrawing({ data, face, onFace, pickedId, activeId, onActive, onOpen, onFreeU, placing }: RackDrawingProps) {
+export function RackDrawing({ data, face, onFace, pickedId, activeId, onActive, onOpen, onFreeU, placing, sensor, still }: RackDrawingProps) {
   const canEdit = useCan("editor");
   const queryClient = useQueryClient();
+  const art = useDeviceArt();
   const space = useRef<HTMLDivElement>(null);
   const [scale, setScale] = useState(1);
   const natural = elevationHeight(data.totalU);
@@ -66,8 +72,9 @@ export function RackDrawing({ data, face, onFace, pickedId, activeId, onActive, 
   return (
     <div className="rack-drawing" style={{ width: ELEVATION_WIDTH * scale }}>
       {onFace ? (
-        <div className="mb-2">
+        <div className="mb-2 flex gap-2">
           <ButtonGroup size="sm" label="Face" value={face} onChange={onFace} options={[{ value: "front", label: "Front" }, { value: "back", label: "Back" }]} />
+          <PicturesButton />
         </div>
       ) : null}
       <div ref={space} className="min-h-0 flex-1 overflow-hidden">
@@ -75,12 +82,14 @@ export function RackDrawing({ data, face, onFace, pickedId, activeId, onActive, 
           scale={scale}
           data={data}
           face={face}
+          art={art}
           highlightId={placing?.id ?? pickedId}
           paleOthers={Boolean(pickedId) && !placing}
           activeId={activeId}
           onActive={onActive}
-          editable={canEdit && !move.isPending}
+          editable={canEdit && !still && !move.isPending}
           placing={placing}
+          sensor={sensor}
           onMove={(item, u) => (placing?.id === item.id ? placing.onPlace(u, face) : move.mutate({ item, u }))}
           onOpen={onOpen ? (item) => onOpen(item.id) : undefined}
           onFreeU={onFreeU}

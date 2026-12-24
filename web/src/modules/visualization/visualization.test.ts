@@ -7,7 +7,7 @@ import { EMPTY_HISTORY, pushStep, redoStep, undoAll, undoStep } from "./editHist
 import type { EditStep } from "./editHistory";
 import { baseFootprint, checkPlacement, columnLetters, footprint, frontEdge, gridCount, gridLabels, inside, nextRotation, overlaps, rangeLabel, rectOf, rotated, snap } from "./geometry";
 import { aislesOf, ventChange } from "./aisles";
-import { areaWalls } from "./areas";
+import { areaWalls, doorLeaves, doorNear, doorsMeet, draggedBox, movedArea, nextAreaName, slidDoor, turnedArea, withDoorsInside } from "./areas";
 import { heatAt, heatPoints, heatStops, heatZones, humidityColor, idwGrid, profileAt, rackProfiles, reachGrid } from "./heatmap";
 import { depthRange } from "./scene3d";
 import { layOut } from "./three/sheets";
@@ -287,7 +287,7 @@ test("with no room in the address the floor map opens the white space with the m
 test("a sensor at the back of a rack or in a fenced yard has the limits of a warm place", () => {
   const sensor = (sensorPosition: string, temperatureC: number | null) => ({ sensor: { sensorPosition, temperatureC } }) as SceneObject;
   const inlet = { warn: 25, crit: 27 };
-  const yard: SceneArea = { id: 1, name: "Yard", leftM: 6, topM: 0, lengthM: 6, widthM: 9, boundary: "fence", doorSide: null, doorAtM: null };
+  const yard: SceneArea = { id: 1, name: "Yard", leftM: 6, topM: 0, lengthM: 6, widthM: 9, boundary: "fence", rotationDeg: 0, doors: [] };
   const scene = { grid: GRID, areas: [yard] };
   expect(["front_mid", "room", "rear_top"].map((p) => sensorLevel(sensor(p, 33), inlet, scene))).toEqual(["crit", "crit", "ok"]);
   expect([41, 46, null].map((t) => sensorLevel(sensor("rear_mid", t), inlet, scene))).toEqual(["warn", "crit", "off"]);
@@ -381,9 +381,9 @@ test("dragging sticks to tile lines and neighbours, else moves in 10 cm steps", 
   expect(rangeLabel({ col: 9, row: 3, cols: 1.3333, rows: 2 }, GRID)).toBe("J4–K5");
 });
 
-const HALL: SceneArea = { id: 1, name: "Data hall", leftM: 0, topM: 0, lengthM: 6, widthM: 6, boundary: "wall", doorSide: "right", doorAtM: 2 };
-const UPS_ROOM: SceneArea = { id: 2, name: "UPS room", leftM: 6, topM: 0, lengthM: 3, widthM: 6, boundary: "wall", doorSide: null, doorAtM: null };
-const YARD: SceneArea = { id: 3, name: "Yard", leftM: 9, topM: 0, lengthM: 3, widthM: 6, boundary: "fence", doorSide: null, doorAtM: null };
+const HALL: SceneArea = { id: 1, name: "Data hall", leftM: 0, topM: 0, lengthM: 6, widthM: 6, boundary: "wall", rotationDeg: 0, doors: [{ side: "right", atM: 2, widthM: 1, opens: "in" }] };
+const UPS_ROOM: SceneArea = { id: 2, name: "UPS room", leftM: 6, topM: 0, lengthM: 3, widthM: 6, boundary: "wall", rotationDeg: 0, doors: [] };
+const YARD: SceneArea = { id: 3, name: "Yard", leftM: 9, topM: 0, lengthM: 3, widthM: 6, boundary: "fence", rotationDeg: 0, doors: [] };
 
 test("two areas share one wall, a door opens it, and a wall takes the place of a fence", () => {
   const { pieces, doors } = areaWalls([HALL, UPS_ROOM, YARD]);
@@ -392,8 +392,76 @@ test("two areas share one wall, a door opens it, and a wall takes the place of a
   expect(upright(9)).toEqual([["wall", 0, 6]]);
   expect(upright(12)).toEqual([["fence", 0, 6]]);
   expect(pieces.filter((p) => p.across && p.at === 0).map((p) => [p.kind, p.from, p.to])).toEqual([["wall", 0, 9], ["fence", 9, 12]]);
-  expect(doors).toEqual([{ kind: "wall", across: false, at: 6, from: 1.5, to: 2.5, inward: -1 }]);
+  expect(doors).toEqual([{ kind: "wall", across: false, at: 6, from: 1.5, to: 2.5, swing: -1, areaId: 1, index: 0 }]);
   expect(areaWalls([{ ...HALL, boundary: "none" }])).toEqual({ pieces: [], doors: [] });
+});
+
+test("a door is put in the nearest wall, opens to the side it was put from, and stays between the ends of the wall", () => {
+  const near = (x: number, y: number) => {
+    const n = doorNear([HALL, UPS_ROOM, YARD], { x, y });
+    return n && [n.area.name, n.door.side, n.door.atM, n.door.widthM];
+  };
+  // the wall the hall and the UPS room share: the side of the pointer decides
+  expect(near(5.8, 4.02)).toEqual(["Data hall", "right", 4, 1]);
+  expect(near(6.2, 4.02)).toEqual(["UPS room", "left", 4, 1]);
+  // the wall goes before the fence of the yard behind it; the fence gets a gate
+  expect(near(9.1, 3)).toEqual(["UPS room", "right", 3, 1]);
+  expect(near(11.9, 3)).toEqual(["Yard", "right", 3, 3.6]);
+  expect(near(5.95, 5.9)).toEqual(["Data hall", "right", 5.5, 1]);
+  expect(near(3, 3)).toBeNull();
+  expect(doorNear([{ ...HALL, boundary: "none" }], { x: 0, y: 3 })).toBeNull();
+
+  expect(slidDoor(HALL, 0, { x: 0, y: 3.33 }).doors[0]!.atM).toBe(3.3);
+  expect(slidDoor(HALL, 0, { x: 0, y: 99 }).doors[0]!.atM).toBe(5.5);
+  expect(withDoorsInside({ ...HALL, widthM: 2 }).doors[0]!.atM).toBe(1.5);
+  expect(withDoorsInside({ ...HALL, widthM: 0.8 }).doors[0]).toMatchObject({ atM: 0.4, widthM: 0.8 });
+});
+
+test("doors that share a piece of wall meet, also from its two sides", () => {
+  const door = (atM: number) => ({ side: "left" as const, atM, widthM: 1, opens: "in" as const });
+  expect(doorsMeet({ ...UPS_ROOM, doors: [door(2.5)] }, [HALL, UPS_ROOM])).toBe(true);
+  expect(doorsMeet({ ...UPS_ROOM, doors: [door(3)] }, [HALL, UPS_ROOM])).toBe(false);
+  expect(doorsMeet({ ...UPS_ROOM, doors: [door(4), door(4.6)] }, [UPS_ROOM])).toBe(true);
+});
+
+test("a door has one leaf that opens in or out, a gate has two", () => {
+  const leaves = (area: SceneArea) => doorLeaves(areaWalls([area]).doors[0]!).map(({ hinge, open, shut }) => [hinge, open, shut]);
+  expect(leaves(HALL)).toEqual([[[6, 1.5], [5, 1.5], [6, 2.5]]]);
+  expect(leaves({ ...HALL, doors: [{ ...HALL.doors[0]!, opens: "out" }] })).toEqual([[[6, 1.5], [7, 1.5], [6, 2.5]]]);
+  expect(leaves({ ...YARD, doors: [{ side: "top", atM: 1.5, widthM: 2, opens: "in" }] })).toEqual([[[9.5, 0], [9.5, 1], [10.5, 0]], [[11.5, 0], [11.5, 1], [10.5, 0]]]);
+});
+
+test("a new area covers whole tiles and ends at the walls of the room, and a moved one stays inside", () => {
+  const room: SceneGrid = { ...GRID, cols: 14, rows: 10, tileSizeM: 0.6, lengthM: 8, widthM: 6 };
+  expect(draggedBox({ col: 4.2, row: 3.9 }, { col: 2.1, row: 1.5 }, room)).toEqual({ leftM: 1.2, topM: 0.6, lengthM: 1.8, widthM: 1.8 });
+  expect(draggedBox({ col: 10, row: 0 }, { col: 13.3, row: 9.9 }, room)).toEqual({ leftM: 6, topM: 0, lengthM: 2, widthM: 6 });
+  const cage = { ...HALL, lengthM: 2, widthM: 2 };
+  expect(movedArea(cage, { col: 1, row: 1 }, { col: 3.2, row: 2.4 }, room)).toMatchObject({ leftM: 1.2, topM: 0.6 });
+  expect(movedArea(cage, { col: 1, row: 1 }, { col: 13, row: 0 }, room)).toMatchObject({ leftM: 6, topM: 0 });
+  expect(nextAreaName([{ name: "area 1" }, { name: "Area 3" }])).toBe("Area 2");
+});
+
+test("an area turns clockwise with its doors, and four turns bring it back", () => {
+  const room: SceneGrid = { ...GRID, lengthM: 8, widthM: 6 };
+  const door = (side: "top" | "right" | "bottom" | "left", atM: number) => ({ side, atM, widthM: 1, opens: "in" as const });
+  const cage: SceneArea = { ...HALL, leftM: 1, topM: 1, lengthM: 4, widthM: 2, doors: [door("left", 0.5), door("top", 3)] };
+  const once = turnedArea(cage, 90, room)!;
+  expect(once).toEqual({ ...cage, rotationDeg: 90, lengthM: 2, widthM: 4, doors: [door("top", 1.5), door("right", 3)] });
+  let back = cage;
+  for (const deg of [90, 180, 270, 0]) back = turnedArea(back, deg, room)!;
+  expect(back).toEqual(cage);
+  // at the bottom wall it moves in, and one longer than the room is wide does not turn
+  expect(turnedArea({ ...cage, topM: 4 }, 90, room)).toMatchObject({ leftM: 1, topM: 2 });
+  expect(turnedArea({ ...cage, lengthM: 7 }, 90, room)).toBeNull();
+  // half a turn takes no more room
+  expect(turnedArea({ ...cage, lengthM: 7 }, 180, room)).toMatchObject({ rotationDeg: 180, lengthM: 7, widthM: 2, doors: [door("right", 1.5), door("bottom", 4)] });
+});
+
+test("an area inside another one keeps its own heat", () => {
+  const cage: SceneArea = { ...HALL, id: 9, name: "Cage", leftM: 3, topM: 3, lengthM: 1.2, widthM: 1.2, doors: [] };
+  const zones = heatZones({ areas: [HALL, cage], grid: { ...GRID, tileSizeM: 0.6 } });
+  expect(heatAt([{ x: 2, y: 2, value: 22 }, { x: 6, y: 6, value: 30 }], zones, 5.5, 5.5)).toBe(30);
+  expect(heatAt([{ x: 2, y: 2, value: 22 }, { x: 6, y: 6, value: 30 }], zones, 8.5, 5.5)).toBe(22);
 });
 
 test("heat stays inside its area", () => {

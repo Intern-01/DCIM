@@ -2,12 +2,13 @@ import {
   mdiCheck, mdiChevronDown, mdiChevronRight, mdiClose, mdiDeleteOutline, mdiPencil, mdiPlus,
 } from "@mdi/js";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useId, useMemo, useState } from "react";
+import { useId, useMemo, useRef, useState } from "react";
 import type { CSSProperties, FormEvent } from "react";
-import { useSearchParams } from "react-router";
+import { Link, useSearchParams } from "react-router";
 import { toast } from "sonner";
 
-import { useLocationTree } from "@/app/layout/locations";
+import { LocationPicker } from "@/app/layout/LocationPicker";
+import { countsBelow, useLocationScope, useLocationTree } from "@/app/layout/locations";
 import type { LocationNode } from "@/app/layout/locations";
 import { ApiError, errorMessage } from "@/shared/api/apiFetch";
 import { humanize } from "@/shared/format";
@@ -16,6 +17,7 @@ import { Box } from "@/shared/ui/Box";
 import { Button, ToolButton } from "@/shared/ui/Button";
 import { ConfirmDialog } from "@/shared/ui/ConfirmDialog";
 import { Checkbox, Field, Select, TextInput } from "@/shared/ui/Field";
+import { InfoRow, InfoTable } from "@/shared/ui/InfoTable";
 import { Icon } from "@/shared/ui/Icon";
 import { StatusBadge } from "@/shared/ui/Status";
 
@@ -23,6 +25,7 @@ import {
   LEVELS, createLocation, createRow, deleteLocation, deleteRow, fieldError, formLine, getLocation, getRows, locationKey, numberOrNull, rowsKey,
   textOrNull, updateLocation, updateRow,
 } from "../api";
+import { DEVICES } from "@/modules/assets/api";
 import type { Level, LocationDetail, LocationWrite, RoomRow } from "../api";
 import { SettingsFrame } from "../SettingsFrame";
 
@@ -105,7 +108,8 @@ function LocationForm({ detail, draft, all, onSaved, onCancel }: {
   detail: LocationDetail | null;
   draft: Draft | null;
   all: TreeRow[];
-  onSaved: (saved: LocationDetail) => void;
+  /** `another`: the form stays open for the next one. */
+  onSaved: (saved: LocationDetail, another: boolean) => void;
   onCancel: () => void;
 }) {
   const parentOfDraft = draft ? (all.find((l) => l.id === draft.parentId) ?? null) : null;
@@ -140,11 +144,12 @@ function LocationForm({ detail, draft, all, onSaved, onCancel }: {
   const zoneGroups = useMemo(() => timeZoneGroups(detail?.timezone ?? "Asia/Singapore"), [detail?.timezone]);
 
   // Possible parents: a higher level, not this location or anything under it, and not a place that holds assets.
-  const parents = all.filter((l) => rank(l.level) < rank(level) && !l.canContainAssets && l.id !== detail?.id && !l.ancestors.includes(detail?.id ?? -1));
+  const parentIds = new Set(all.filter((l) => rank(l.level) < rank(level) && !l.canContainAssets && l.id !== detail?.id && !l.ancestors.includes(detail?.id ?? -1)).map((l) => l.id));
   const levels = detail ? [detail.level as Level] : childLevels(parentOfDraft);
 
+  const form = useRef<HTMLFormElement>(null);
   const save = useMutation({
-    mutationFn: () => {
+    mutationFn: (_another: boolean) => {
       const body: LocationWrite = {
         code: f.code.trim(), name: f.name.trim(), level, parentId: level === "site" ? null : parentId, spaceType: f.spaceType, canContainAssets,
         timezone: f.timezone.trim(), status: f.status, country: textOrNull(f.country), street: textOrNull(f.street), city: textOrNull(f.city),
@@ -158,9 +163,13 @@ function LocationForm({ detail, draft, all, onSaved, onCancel }: {
       setErrors({});
       setFormError(null);
     },
-    onSuccess: (saved) => {
-      toast.success(detail ? "Location saved" : "Location added");
-      onSaved(saved);
+    onSuccess: (saved, another) => {
+      toast.success(`${saved.name} ${detail ? "saved" : "added"}`);
+      onSaved(saved, another);
+      if (!another) return;
+      // the next one: same place and kind, its own code, name and size
+      setF((old) => ({ ...old, code: "", name: "", areaM2: "", lengthM: "", widthM: "", raisedFloorHeightM: "", powerCapacityKw: "", coolingCapacityKw: "" }));
+      form.current?.querySelector<HTMLInputElement>('input[type="text"]')?.focus();
     },
     onError: (error) => {
       setFormError(formLine(error, ["level", "parentId", ...Object.keys(f)]));
@@ -170,7 +179,7 @@ function LocationForm({ detail, draft, all, onSaved, onCancel }: {
 
   const submit = (e: FormEvent) => {
     e.preventDefault();
-    if (!save.isPending) save.mutate();
+    if (!save.isPending) save.mutate(false);
   };
   const input = (key: keyof typeof f, label: string, opts: { required?: boolean; number?: boolean; width?: number } = {}) => (
     <Field label={label} required={opts.required} error={err(key)}>
@@ -197,10 +206,17 @@ function LocationForm({ detail, draft, all, onSaved, onCancel }: {
       tools={detail ? <StatusBadge status={detail.status} /> : null}
       footer={
         <div className="flex items-center gap-2">
-          <Button variant="primary" busy={save.isPending} onClick={() => save.mutate()}>
+          <Button variant="primary" busy={save.isPending} onClick={() => save.mutate(false)}>
             Save
           </Button>
-          {draft ? <Button onClick={onCancel}>Cancel</Button> : null}
+          {draft ? (
+            <>
+              <Button disabled={save.isPending} onClick={() => save.mutate(true)}>
+                Save & add another
+              </Button>
+              <Button onClick={onCancel}>Cancel</Button>
+            </>
+          ) : null}
           {formError ? (
             <span className="help-error !mt-0" role="alert">
               {formError}
@@ -209,7 +225,7 @@ function LocationForm({ detail, draft, all, onSaved, onCancel }: {
         </div>
       }
     >
-      <form onSubmit={submit} className="grid grid-cols-2 gap-x-[24px] gap-y-[14px]">
+      <form ref={form} onSubmit={submit} className="grid grid-cols-2 gap-x-[24px] gap-y-[14px]">
         <button type="submit" hidden />
         <div className="form-horizontal content-start" style={LABEL_WIDTH}>
           <Field label="Level" required error={err("level")}>
@@ -226,14 +242,7 @@ function LocationForm({ detail, draft, all, onSaved, onCancel }: {
           {level !== "site" ? (
             <Field label="Parent" required error={err("parentId")}>
               {(id) => (
-                <Select id={id} value={parentId ?? ""} invalid={Boolean(err("parentId"))} onChange={(e) => setParentId(e.target.value ? Number(e.target.value) : null)}>
-                  {parentId === null ? <option value="" /> : null}
-                  {parents.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.path}
-                    </option>
-                  ))}
-                </Select>
+                <LocationPicker id={id} pick="parent" allowed={parentIds} value={parentId} invalid={Boolean(err("parentId"))} onChange={setParentId} />
               )}
             </Field>
           ) : null}
@@ -443,14 +452,30 @@ function RowsBox({ roomId }: { roomId: number }) {
         </tfoot>
       </table>
       <ConfirmDialog open={removing !== null} title="Delete row" busy={remove.isPending} onClose={() => setRemoving(null)} onConfirm={() => removing && remove.mutate(removing.id)}>
-        <dl className="props">
-          <dt>Row</dt>
-          <dd>{removing?.name}</dd>
-          <dt>Racks</dt>
-          <dd>{removing?.cabinetCount}</dd>
-        </dl>
+        <InfoTable>
+          <InfoRow label="Row">{removing?.name}</InfoRow>
+          <InfoRow label="Racks">{removing?.cabinetCount}</InfoRow>
+        </InfoTable>
       </ConfirmDialog>
     </Box>
+  );
+}
+
+/** How many racks or devices a location holds; a click lists them in Assets. */
+function CountLink({ count, kind, location }: { count: number; kind: "racks" | "devices"; location: TreeRow }) {
+  const { setLocationId } = useLocationScope();
+  if (count === 0) return 0;
+  return (
+    <Link
+      to={`/assets?class=${kind === "racks" ? "cabinet" : DEVICES}`}
+      aria-label={`${count} ${kind} in ${location.name}`}
+      onClick={(e) => {
+        e.stopPropagation();
+        setLocationId(location.id);
+      }}
+    >
+      {count.toLocaleString("en-GB")}
+    </Link>
   );
 }
 
@@ -544,11 +569,12 @@ export function LocationsPage() {
                 <th>Level</th>
                 <th>Code</th>
                 <th>Space</th>
-                <th className="num">Items</th>
+                <th className="num">Racks</th>
+                <th className="num">Devices</th>
               </tr>
             </thead>
             <tbody>
-              {visible.map((l) => (
+              {visible.map((l) => ({ l, count: countsBelow(l) })).map(({ l, count }) => (
                 <tr key={l.id} className={`cursor-pointer ${l.id === selectedId && !draft ? "selected" : ""}`} onClick={() => select(l.id)}>
                   <td>
                     <span className="tree-cell" style={{ paddingLeft: l.depth * 18 }}>
@@ -576,12 +602,17 @@ export function LocationsPage() {
                   <td>{levelName(l.level)}</td>
                   <td>{l.code}</td>
                   <td>{l.spaceType === "other" ? "—" : humanize(l.spaceType)}</td>
-                  <td className="num">{l.itemCount.toLocaleString("en-GB")}</td>
+                  <td className="num">
+                    <CountLink count={count.racks} kind="racks" location={l} />
+                  </td>
+                  <td className="num">
+                    <CountLink count={count.devices} kind="devices" location={l} />
+                  </td>
                 </tr>
               ))}
               {visible.length === 0 ? (
                 <tr>
-                  <td colSpan={5} className="table-empty" role={isError ? "alert" : undefined}>
+                  <td colSpan={6} className="table-empty" role={isError ? "alert" : undefined}>
                     {isLoading ? "Loading…" : isError ? errorMessage(error) : "No locations"}
                   </td>
                 </tr>
@@ -598,9 +629,9 @@ export function LocationsPage() {
               draft={draft}
               all={all}
               onCancel={() => setDraft(null)}
-              onSaved={async (saved) => {
+              onSaved={async (saved, another) => {
                 await refresh();
-                select(saved.id);
+                if (!another) select(saved.id);
               }}
             />
           ) : detail && detail.id === selectedId ? (
@@ -617,16 +648,12 @@ export function LocationsPage() {
       </div>
 
       <ConfirmDialog open={removing} title="Delete location" busy={remove.isPending} onClose={() => setRemoving(false)} onConfirm={() => remove.mutate()}>
-        <dl className="props">
-          <dt>Location</dt>
-          <dd>{selected?.path}</dd>
-          <dt>Level</dt>
-          <dd>{levelName(selected?.level)}</dd>
-          <dt>Child locations</dt>
-          <dd>{selected?.children.length ?? 0}</dd>
-          <dt>Items</dt>
-          <dd>{selected?.itemCount ?? 0}</dd>
-        </dl>
+        <InfoTable>
+          <InfoRow label="Location">{selected?.path}</InfoRow>
+          <InfoRow label="Level">{levelName(selected?.level)}</InfoRow>
+          <InfoRow label="Child locations">{selected?.children.length ?? 0}</InfoRow>
+          <InfoRow label="Items">{selected?.itemCount ?? 0}</InfoRow>
+        </InfoTable>
       </ConfirmDialog>
     </SettingsFrame>
   );

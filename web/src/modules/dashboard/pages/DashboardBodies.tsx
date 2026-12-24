@@ -103,14 +103,14 @@ export function OverviewBody({ locationId, thresholds }: BodyProps) {
       </div>
       <div className="grid grid-cols-2 items-start gap-[15px]">
         <div className="grid gap-[15px]">
-          <Box title="Rooms" flush tools={<Link to="/dashboard/environment" className="text-[12px]">Environment</Link>}>
+          <Box title="Rooms" flush tools={<Link to="/dashboard/environment" className="text-[14px]">Environment</Link>}>
             <RoomTable rooms={data.rooms} thresholds={thresholds} />
           </Box>
           <Box title="Cooling units" flush>
             <CoolingTable units={data.cooling} />
           </Box>
         </div>
-        <Box title="Hottest racks" tools={<span className="text-muted text-[12px]">Inlet °C</span>}>
+        <Box title="Hottest racks" tools={<span className="text-muted text-[14px]">Inlet °C</span>}>
           {data.hottestRacks.length === 0 ? (
             <div className="table-empty">No inlet sensors</div>
           ) : (
@@ -368,7 +368,7 @@ export function PowerBody({ locationId, thresholds, hours }: BodyProps) {
         <StatTile label="Power chain warnings" value={data.powerWarnings} level={data.powerWarnings > 0 ? "warn" : "ok"} sub={data.powerWarnings > 0 ? "Power › power chain" : "None"} to="/power" />
       </div>
       <div className="grid grid-cols-2 items-start gap-[15px]">
-        <Box title="UPS load" tools={<span className="text-muted text-[12px]">{trend.data ? `Bucket ${trend.data.bucket}` : ""}</span>}>
+        <Box title="UPS load" tools={<span className="text-muted text-[14px]">{trend.data ? `Bucket ${trend.data.bucket}` : ""}</span>}>
           {loadIds.length === 0 ? <div className="table-empty">No UPS load points</div> : trend.isError ? <div className="table-empty">{errorMessage(trend.error)}</div> : <TrendChart series={upsSeries} unit="%" label={`UPS load, last ${hours} h`} />}
         </Box>
         <Box title="Floor PDUs" flush>
@@ -453,14 +453,14 @@ export function EnvironmentBody({ locationId, thresholds, hours }: BodyProps) {
         <StatTile label="Cooling units on" value={`${cracOn} / ${data.cooling.length}`} level={data.cooling.length === 0 ? undefined : cracOn === data.cooling.length ? "ok" : "warn"} />
       </div>
       <div className="grid grid-cols-2 items-start gap-[15px]">
-        <Box title="Room temperature" tools={<span className="text-muted text-[12px]">Bucket {data.bucket}</span>}>
+        <Box title="Room temperature" tools={<span className="text-muted text-[14px]">Bucket {data.bucket}</span>}>
           <TrendChart series={temps} unit="°C" label={`Room temperature, last ${hours} h`} />
         </Box>
-        <Box title="Room humidity" tools={<span className="text-muted text-[12px]">Bucket {data.bucket}</span>}>
+        <Box title="Room humidity" tools={<span className="text-muted text-[14px]">Bucket {data.bucket}</span>}>
           <TrendChart series={hums} unit="% RH" label={`Room humidity, last ${hours} h`} />
         </Box>
       </div>
-      <Box title="Rack inlet temperature" tools={<span className="text-muted text-[12px]">Hottest front sensor</span>}>
+      <Box title="Rack inlet temperature" tools={<span className="text-muted text-[14px]">Hottest front sensor</span>}>
         {inlets.length === 0 ? (
           <div className="table-empty">No inlet sensors</div>
         ) : (
@@ -493,7 +493,7 @@ export function AlarmsBody({ locationId }: BodyProps) {
         <StatTile label="Unacknowledged" value={c.unacknowledged} level={c.unacknowledged > 0 ? "warn" : undefined} />
       </div>
       <div className="grid grid-cols-[minmax(0,3fr)_minmax(0,1fr)] items-start gap-[15px]">
-        <Box title="Active alarms" flush tools={<Link to="/events/active" className="text-[12px]">Events</Link>}>
+        <Box title="Active alarms" flush tools={<Link to="/events/active" className="text-[14px]">Events</Link>}>
           {data.recent.length === 0 ? (
             <NoAlarmsYet />
           ) : (

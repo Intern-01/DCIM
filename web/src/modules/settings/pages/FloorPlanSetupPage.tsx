@@ -5,6 +5,7 @@ import { useSearchParams } from "react-router";
 import { toast } from "sonner";
 
 import { Workspace } from "@/app/layout/AppLayout";
+import { LocationPicker } from "@/app/layout/LocationPicker";
 import { flattenLocations, useLocationTree } from "@/app/layout/locations";
 import type { FlatLocation } from "@/app/layout/locations";
 import { SETTINGS_TABS } from "@/app/pages/sections";
@@ -355,14 +356,8 @@ export function FloorPlanSetupPage() {
   return (
     <>
       <PageHeader title="Settings" breadcrumb={[{ label: "Settings" }, { label: "Floor plans" }, ...(room ? [{ label: room.name }] : [])]}>
-        <label htmlFor="setup-room">Room</label>
-        <Select id="setup-room" className="auto min-w-[240px]" value={room?.id ?? ""} disabled={rooms.length === 0} onChange={(e) => setParams({ room: e.target.value }, { replace: true })}>
-          {rooms.map((r) => (
-            <option key={r.id} value={r.id}>
-              {r.path.split(" › ").slice(-2).join(" › ")}
-            </option>
-          ))}
-        </Select>
+        <label htmlFor="setup-room">Location</label>
+        <LocationPicker id="setup-room" className="w-[220px]" pick="room" value={room?.id ?? null} disabled={rooms.length === 0} onChange={(next) => setParams({ room: String(next) }, { replace: true })} />
       </PageHeader>
       <Workspace className="flex flex-col !overflow-hidden">
         <SubTabs tabs={SETTINGS_TABS} label="Settings sections" />

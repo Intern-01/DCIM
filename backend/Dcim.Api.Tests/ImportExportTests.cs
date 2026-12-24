@@ -124,6 +124,18 @@ public class ImportExportTests(DcimApiFactory factory)
     }
 
     [Fact]
+    public async Task Import_refuses_the_same_asset_tag_twice()
+    {
+        var (_, roomName, make, cabModel, _) = await SetupAsync();
+        var tag = TestApi.U("T");
+        var csv = $"Name*,Class*,Make*,Model*,Location*,Asset tag\nT-1,cabinet,{make},{cabModel},{roomName},{tag}\nT-2,cabinet,{make},{cabModel},{roomName},{tag}\n";
+        var r = await Import(Encoding.UTF8.GetBytes(csv), "items.csv", dryRun: true);
+        var error = Assert.Single(r["errors"]!.AsArray())!;
+        Assert.Equal("Asset tag", error["field"]!.GetValue<string>());
+        Assert.Contains("already used by T-1", error["message"]!.GetValue<string>());
+    }
+
+    [Fact]
     public async Task Asset_report_downloads_match_the_items_export()
     {
         var (room, roomName, make, cabModel, _) = await SetupAsync();
