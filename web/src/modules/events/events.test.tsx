@@ -50,6 +50,15 @@ function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 }
 
+interface TestRecipient {
+  id: number;
+  name: string;
+  [more: string]: unknown;
+}
+let recipients: TestRecipient[] = [];
+const setting = (key: string, value: string, kind = "text") => ({ key, value, kind, isSet: value !== "", min: null, max: null, default: null });
+let settings: Array<ReturnType<typeof setting>> = [];
+
 beforeEach(() => {
   HTMLDialogElement.prototype.showModal ??= function (this: HTMLDialogElement) {
     this.setAttribute("open", "");
@@ -58,6 +67,8 @@ beforeEach(() => {
     this.removeAttribute("open");
   };
   calls = [];
+  recipients = [];
+  settings = [setting("email_enabled", "true", "bool"), setting("smtp_host", "mail.old"), setting("sms_enabled", "false", "bool")];
   taken.clear();
   broken = false;
   const cpu = (id: number, itemName: string, extra: Partial<AlarmRule> = {}): AlarmRule => ({
@@ -101,9 +112,22 @@ beforeEach(() => {
         rules = rules.filter((rule) => !ids.includes(rule.id));
         return json({ changed: ids.length });
       }
-      if (url === "/api/notification-recipients") return json([]);
+      if (url === "/api/notification-recipients") return json(recipients);
+      if (/^\/api\/notification-recipients\/\d+$/.test(url) && method === "DELETE") {
+        const id = Number(url.split("/").at(-1));
+        if (id === 3) return json({ title: "Conflict", detail: "In use", status: 409 }, 409);
+        recipients = recipients.filter((r) => r.id !== id);
+        return new Response(null, { status: 204 });
+      }
       if (url === "/api/notifications/test") return json({ results: [{ channel: "email", to: "ops@example.com", ok: false, response: "SMTP is not configured: no SMTP host in Settings › Notifications." }] });
-      if (url === "/api/settings") return json([]);
+      if (url === "/api/settings") {
+        if (method === "PUT") {
+          const changes = JSON.parse(String(init!.body)) as Record<string, string>;
+          if (changes.smtp_host === "bad") return json({ title: "Invalid", status: 400, errors: { smtp_host: ["Host not valid."] } }, 400);
+          settings = settings.map((s) => ({ ...s, value: changes[s.key] ?? s.value }));
+        }
+        return json(settings);
+      }
       if (url === "/api/locations/tree") return json([{ id: 6, name: "UPS Room", level: "room", itemCount: 3, children: [] }]);
       if (url === "/api/health") return json({ status: "Healthy", checks: [] });
       return json({ title: "Not Found", status: 404 }, 404);
@@ -327,13 +351,59 @@ test("Settings › Alarm rules: state filter, and delete asks first", async () =
   expect(await screen.findByText("No alarm rules")).toBeTruthy();
 });
 
-test("Settings › Notifications test send shows the server's answer", async () => {
+test("Settings › Notifications: the setup pop-up tests what is typed: it saves first, and shows the server's answer", async () => {
   renderAt("/settings/notifications");
   expect(await screen.findByText("No recipients")).toBeTruthy();
-  fireEvent.change(screen.getByLabelText("Email to"), { target: { value: "ops@example.com" } });
-  fireEvent.click(screen.getByRole("button", { name: "Send test" }));
-  const results = await screen.findByRole("table", { name: "Test results" });
-  expect(within(results).getByText("Failed")).toBeTruthy();
-  expect(within(results).getByText(/SMTP is not configured/)).toBeTruthy();
-  expect(calls.find((c) => c.url === "/api/notifications/test")!.body).toEqual({ email: "ops@example.com", mobile: null });
+  expect(await screen.findByText("Enabled")).toBeTruthy();
+  expect(screen.getByText("Disabled")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Email and SMS setup" }));
+  const dialog = within(await screen.findByRole("dialog", { name: "Email and SMS setup" }));
+  const save = dialog.getByRole<HTMLButtonElement>("button", { name: "Save" });
+  expect(save.disabled).toBe(true);
+  const tests = () => calls.filter((c) => c.url === "/api/notifications/test");
+
+  // what the server refuses is not tested
+  fireEvent.change(dialog.getByLabelText("Test email to"), { target: { value: "ops@example.com" } });
+  fireEvent.change(dialog.getByLabelText("SMTP host"), { target: { value: "bad" } });
+  fireEvent.click(dialog.getAllByRole("button", { name: "Save and send" })[0]!);
+  expect(await dialog.findByText("Host not valid.")).toBeTruthy();
+  expect(tests()).toHaveLength(0);
+
+  fireEvent.change(dialog.getByLabelText("SMTP host"), { target: { value: "mail.new" } });
+  fireEvent.click(dialog.getAllByRole("button", { name: "Save and send" })[0]!);
+  expect(await dialog.findByText("Failed")).toBeTruthy();
+  expect(dialog.getByText(/SMTP is not configured/)).toBeTruthy();
+  expect(tests().map((c) => c.body)).toEqual([{ email: "ops@example.com", mobile: null }]);
+  expect(calls.filter((c) => c.method === "PUT").at(-1)?.body).toEqual({ smtp_host: "mail.new" });
+
+  // Save closes, Cancel forgets
+  fireEvent.click(dialog.getByLabelText("SMTP host"));
+  fireEvent.change(dialog.getByLabelText("SMTP host"), { target: { value: "mail.typed" } });
+  fireEvent.click(dialog.getByRole("button", { name: "Cancel" }));
+  expect(screen.queryByRole("dialog")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Email and SMS setup" }));
+  const again = within(await screen.findByRole("dialog", { name: "Email and SMS setup" }));
+  expect((again.getByLabelText("SMTP host") as HTMLInputElement).value).toBe("mail.new");
+  fireEvent.click(again.getAllByLabelText("Enabled")[1]!);
+  fireEvent.click(again.getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(screen.getAllByText("Enabled")).toHaveLength(2);
+});
+
+test("Settings › Notifications: ticked recipients are deleted; one the server keeps stays in the list", async () => {
+  recipients = ["Duty desk", "Facility", "Night shift"].map((name, i) => ({ id: i + 1, name, email: `r${i + 1}@example.com`, mobile: null, locationId: null, locationPath: null, minSeverity: "warning", emailEnabled: true, smsEnabled: false }));
+  renderAt("/settings/notifications");
+  const table = within(await screen.findByRole("table", { name: "Notification recipients" }));
+  await table.findByRole("button", { name: "Facility" });
+  fireEvent.click(table.getByRole("checkbox", { name: "Tick Duty desk" }));
+  fireEvent.click(table.getByText("r3@example.com")); // a click on the line ticks it too
+  expect(screen.getByText("2 ticked")).toBeTruthy();
+  expect(screen.getByRole<HTMLButtonElement>("button", { name: "Edit" }).disabled).toBe(true);
+  fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+  const ask = within(await screen.findByRole("dialog", { name: "Delete 2 recipients" }));
+  expect(ask.getByText("Duty desk, Night shift")).toBeTruthy();
+  fireEvent.click(ask.getByRole("button", { name: "Delete 2 recipients" }));
+  await waitFor(() => expect(table.queryByRole("button", { name: "Duty desk" })).toBeNull());
+  expect(await screen.findByText("Recipient deleted")).toBeTruthy();
+  expect(table.getByRole("button", { name: "Night shift" })).toBeTruthy();
 });

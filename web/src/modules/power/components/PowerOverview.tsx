@@ -1,8 +1,9 @@
-import { Link } from "react-router";
+import { Link, useNavigate } from "react-router";
 
 import { useSystemThresholds } from "@/modules/visualization/useSystemThresholds";
 import { useCan } from "@/shared/api/session";
 import { formatNumber } from "@/shared/format";
+import { useTicks } from "@/shared/table/useTicks";
 import { levelFor } from "@/shared/thresholds";
 import { Box } from "@/shared/ui/Box";
 import { Button } from "@/shared/ui/Button";
@@ -23,11 +24,23 @@ function Load({ kw, node }: { kw: number | null; node: ChainNode }) {
 /** The rack where a problem is seen and solved; what stands in no rack has only its asset page. */
 const rackOf = (w: PowerWarning) => (w.itemClass === "cabinet" ? w.itemId : w.cabinetId);
 const placeOf = (w: PowerWarning) => (rackOf(w) === null ? `/assets/${w.itemId}` : `/power?rack=${rackOf(w)}`);
-const VERB: Record<string, string> = { same_ups: "Fix" };
+const KINDS: PowerWarning["kind"][] = ["same_ups", "single_feed", "no_feed", "no_upstream", "not_connected"];
+const NONE: Array<PowerWarning & { id: number }> = [];
 
 /** What is wrong, and what every UPS and floor PDU carries now and when the other one of its pair is off. */
 export function PowerOverview({ chain, warnings, onEdit }: { chain: ChainNode[] | undefined; warnings: PowerWarning[] | undefined; onEdit: (rackId: number) => void }) {
   const canEdit = useCan("editor");
+  const navigate = useNavigate();
+  // one item can have a warning of each kind
+  const rows = warnings?.map((w) => ({ ...w, id: w.itemId * 10 + KINDS.indexOf(w.kind) })) ?? NONE;
+  const ticks = useTicks(rows, (w) => w.itemName);
+  const [first] = ticks.picked;
+  const connect = (w: PowerWarning) => {
+    const rack = rackOf(w);
+    if (rack === null) void navigate(placeOf(w));
+    else onEdit(rack);
+  };
+  const cols = canEdit ? 3 : 2;
   // a unit fed from two sides is in the chain twice
   const loads = [...new Map((chain ?? []).filter((n) => n.itemClass !== "generator").map((n) => [n.itemId, n])).values()];
   const critical = warnings?.some((w) => w.severity === "critical");
@@ -43,42 +56,45 @@ export function PowerOverview({ chain, warnings, onEdit }: { chain: ChainNode[] 
             {warnings?.length ? <StatusBadge level={critical ? "crit" : "warn"}>{warnings.length}</StatusBadge> : null}
           </span>
         }
+        tools={
+          canEdit ? (
+            <span className="flex items-center gap-2">
+              <span className="whitespace-nowrap">{ticks.picked.length} ticked</span>
+              <Button disabled={ticks.picked.length !== 1} onClick={() => first && connect(first)}>
+                Connect
+              </Button>
+              <Button disabled={ticks.picked.length === 0} onClick={ticks.clear}>
+                Clear
+              </Button>
+            </span>
+          ) : null
+        }
       >
-        <table className="table table-hover power-table" aria-label="Warnings">
+        <table className="table table-hover table-sticky power-table" aria-label="Warnings">
           <thead>
             <tr>
+              {canEdit ? <th style={{ width: 40 }}>{ticks.head}</th> : null}
               <th className="w-[200px]">Item</th>
               <th>Problem</th>
-              <th className="actions" />
             </tr>
           </thead>
           <tbody>
             {!warnings?.length ? (
               <tr>
-                <td colSpan={3} className="table-empty">
+                <td colSpan={cols} className="table-empty">
                   {warnings ? "No warnings" : "Loading…"}
                 </td>
               </tr>
             ) : null}
-            {warnings?.map((w) => (
-              <tr key={`${w.kind}-${w.itemId}`}>
+            {rows.map((w) => (
+              <tr key={w.id} className={canEdit ? (ticks.picked.includes(w) ? "selected cursor-pointer" : "cursor-pointer") : undefined} onClick={canEdit ? () => ticks.toggle(w) : undefined}>
+                {canEdit ? <td>{ticks.box(w)}</td> : null}
                 <td>
-                  <Link className="link" to={placeOf(w)}>
+                  <Link className="link" to={placeOf(w)} onClick={(e) => e.stopPropagation()}>
                     {w.itemName}
                   </Link>
                 </td>
                 <td className={w.severity === "critical" ? "text-crit" : undefined}>{w.message}</td>
-                <td className="actions">
-                  {!canEdit ? null : rackOf(w) === null ? (
-                    <Link className="btn btn-sm" to={placeOf(w)} aria-label={`${VERB[w.kind] ?? "Connect"} ${w.itemName}`}>
-                      {VERB[w.kind] ?? "Connect"}
-                    </Link>
-                  ) : (
-                    <Button size="sm" aria-label={`${VERB[w.kind] ?? "Connect"} ${w.itemName}`} onClick={() => onEdit(rackOf(w)!)}>
-                      {VERB[w.kind] ?? "Connect"}
-                    </Button>
-                  )}
-                </td>
               </tr>
             ))}
           </tbody>

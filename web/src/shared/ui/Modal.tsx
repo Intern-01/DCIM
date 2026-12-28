@@ -26,7 +26,11 @@ export function Modal({ open, onClose, title, subtitle, width, side, sideWidth, 
   useEffect(() => {
     const dialog = ref.current;
     if (!dialog) return;
-    if (open && !dialog.open) dialog.showModal();
+    if (open && !dialog.open) {
+      dialog.showModal();
+      // the browser puts the cursor on the ×; a field with autoFocus wants it
+      dialog.querySelector<HTMLElement>("[data-autofocus]")?.focus();
+    }
     if (!open && dialog.open) dialog.close();
   }, [open]);
 

@@ -290,6 +290,11 @@ public class SeedTests(DcimApiFactory factory)
         Assert.Equal(total, inv["byClass"]!.AsArray().Sum(c => c!["count"]!.GetValue<int>()));
         Assert.Equal(total, inv["byStatus"]!.AsArray().Sum(c => c!["count"]!.GetValue<int>()));
         Assert.Equal(total, inv["byRoom"]!.AsArray().Sum(c => c!["count"]!.GetValue<int>()));
+        Assert.All(inv["byRoom"]!.AsArray(), c => Assert.True(c!["id"]!.GetValue<long>() > 0));       // a room opens the assets of its location
+        var models = inv["byModel"]!.AsArray().Select(c => c!["count"]!.GetValue<int>()).ToList();
+        Assert.InRange(models.Count, 2, 12);
+        Assert.Equal(models.OrderByDescending(n => n), models);
+        Assert.True(models.Sum() <= inv["byMake"]!.AsArray().Sum(c => c!["count"]!.GetValue<int>()));
         var servers = inv["classStatus"]!.AsArray().Single(c => c!["itemClass"]!.GetValue<string>() == "server")!;
         Assert.Equal(inv["byClass"]!.AsArray().Single(c => c!["key"]!.GetValue<string>() == "server")!["count"]!.GetValue<int>(),
             servers["planned"]!.GetValue<int>() + servers["installed"]!.GetValue<int>() + servers["poweredOff"]!.GetValue<int>()
@@ -303,9 +308,14 @@ public class SeedTests(DcimApiFactory factory)
         Assert.True(power["budgetKw"]!.GetValue<double>() > 0);
         Assert.Equal(power["racks"]!.AsArray().Sum(r => r!["budgetKw"]!.GetValue<double>()), power["budgetKw"]!.GetValue<double>(), 1);
 
+        var load = await api.Get($"/api/dashboard/power-trend?locationId={site}&hours=24");
+        Assert.Equal("10m", load["bucket"]!.GetValue<string>());
+        await api.Problem(await api.Http.GetAsync("/api/dashboard/power-trend?hours=800", TestApi.Ct), HttpStatusCode.BadRequest);
+
         var env = await api.Get($"/api/dashboard/environment?locationId={site}&hours=6");
         var rooms = env["rooms"]!.AsArray().Select(r => r!["name"]!.GetValue<string>()).ToList();
         Assert.Contains("Data Hall 1", rooms);
+        Assert.InRange(env["temperaturePoints"]!.AsArray().Count, 1, 20);
         Assert.Equal("1m", env["bucket"]!.GetValue<string>());
         Assert.Equal(rooms, env["trends"]!.AsArray().Select(t => t!["name"]!.GetValue<string>()));
         Assert.Equal(power["racks"]!.AsArray().Count, env["racks"]!.AsArray().Count);

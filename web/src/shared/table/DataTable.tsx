@@ -6,6 +6,7 @@ import type { ReactNode } from "react";
 
 import { ColumnChooser } from "./ColumnChooser";
 import { SortIcon } from "./SortIcon";
+import { useFitRows } from "./useFitRows";
 
 export interface DataColumn<T extends RowData> {
   /** Also the sort key sent to the API. */
@@ -40,7 +41,8 @@ interface DataTableProps<T extends RowData> {
   page: number;
   pageSize: number;
   onPageChange: (page: number) => void;
-  onPageSizeChange?: (pageSize: number) => void;
+  /** With `fill`: how many rows fit, so that a page never scrolls (`usePage`). */
+  onFit?: (rows: number) => void;
   sort?: SortState | null;
   onSortChange?: (sort: SortState | null) => void;
   loading?: boolean;
@@ -54,13 +56,12 @@ interface DataTableProps<T extends RowData> {
   selectedKey?: string | number | null;
   /** Filters and actions at the left of the bar above the table. */
   toolbar?: ReactNode;
-  /** Takes the height of its box: only the rows scroll, the bar above and the pages below stay. */
+  /** Takes the height of its box: the bar above and the pages below stay, and between them are as many rows as fit. */
   fill?: boolean;
   /** Name of the table for screen readers. */
   label?: string;
 }
 
-const PAGE_SIZES = [25, 50, 100, 200];
 const features = tableFeatures({ rowSortingFeature, columnVisibilityFeature });
 
 function loadVisibility(storageKey: string | undefined, defaults: ColumnVisibilityState): ColumnVisibilityState {
@@ -108,9 +109,21 @@ export function Pages({ page, pages, onPageChange }: { page: number; pages: numb
   );
 }
 
+/** Below a list: which rows these are, and the pages. */
+export function PageBar({ page, pageSize, total, onPageChange, className }: { page: number; pageSize: number; total: number; onPageChange: (page: number) => void; className?: string }) {
+  return (
+    <div className={clsx("flex flex-wrap items-center gap-3 px-[10px] py-2", className)}>
+      <span>
+        {(total === 0 ? 0 : (page - 1) * pageSize + 1).toLocaleString("en-GB")}–{Math.min(total, page * pageSize).toLocaleString("en-GB")} of {total.toLocaleString("en-GB")}
+      </span>
+      <Pages page={page} pages={Math.max(1, Math.ceil(total / pageSize))} onPageChange={onPageChange} />
+    </div>
+  );
+}
+
 /** Grid table with server paging and sorting, and a column chooser that remembers its choices. */
 export function DataTable<T extends RowData>({
-  columns, rows, rowKey, total, page, pageSize, onPageChange, onPageSizeChange, sort, onSortChange,
+  columns, rows, rowKey, total, page, pageSize, onPageChange, onFit, sort, onSortChange,
   loading, error, emptyLabel = "No records", storageKey, onRowClick, rowClassName, selectedKey, toolbar, fill, label,
 }: DataTableProps<T>) {
   const defaults = useMemo(() => Object.fromEntries(columns.filter((c) => c.defaultHidden).map((c) => [c.id, false])), [columns]);
@@ -151,9 +164,13 @@ export function DataTable<T extends RowData>({
     onColumnVisibilityChange: (updater) => setVisibility((old) => (typeof updater === "function" ? updater(old) : updater)),
   });
 
-  const pages = Math.max(1, Math.ceil(total / pageSize));
-  const from = total === 0 ? 0 : (page - 1) * pageSize + 1;
-  const to = Math.min(total, page * pageSize);
+  const box = useFitRows(fill ? onFit : undefined);
+  // the list became shorter than this page
+  const last = Math.max(1, Math.ceil(total / pageSize));
+  const beyond = !loading && total > 0 && page > last;
+  useEffect(() => {
+    if (beyond) onPageChange(last);
+  }, [beyond, last, onPageChange]);
   const headers = table.getHeaderGroups()[0]?.headers ?? [];
   const bodyRows = table.getRowModel().rows;
 
@@ -175,7 +192,7 @@ export function DataTable<T extends RowData>({
         ) : null}
       </div>
 
-      <div className={fill ? "table-scroll" : "overflow-x-auto"} aria-busy={loading || undefined}>
+      <div ref={box} className={fill ? "table-scroll table-fit" : "overflow-x-auto"} aria-busy={loading || undefined}>
         <table className={clsx("table table-hover", fill && "table-sticky")} aria-label={label}>
           <thead>
             <tr>
@@ -235,24 +252,7 @@ export function DataTable<T extends RowData>({
         </table>
       </div>
 
-      <div className={clsx("flex flex-wrap items-center gap-3 px-[10px] py-2", fill && "table-pages")}>
-        <span>
-          {from}–{to} of {total.toLocaleString("en-GB")}
-        </span>
-        {onPageSizeChange ? (
-          <label className="inline-flex items-center gap-2">
-            Rows
-            <select className="form-control auto" value={pageSize} onChange={(e) => onPageSizeChange(Number(e.target.value))}>
-              {PAGE_SIZES.map((n) => (
-                <option key={n} value={n}>
-                  {n}
-                </option>
-              ))}
-            </select>
-          </label>
-        ) : null}
-        <Pages page={page} pages={pages} onPageChange={onPageChange} />
-      </div>
+      <PageBar page={page} pageSize={pageSize} total={total} onPageChange={onPageChange} className={fill ? "table-pages" : undefined} />
     </div>
   );
 }

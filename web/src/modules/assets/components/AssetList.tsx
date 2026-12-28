@@ -142,11 +142,7 @@ export function AssetList() {
           </>
         )
       }
-      footer={
-        <span className="text-muted">
-          {rows.length < total ? `First ${rows.length.toLocaleString("en-GB")} of ${total.toLocaleString("en-GB")} assets` : `${total.toLocaleString("en-GB")} ${total === 1 ? "asset" : "assets"}`}
-        </span>
-      }
+      footer={rows.length < total ? <span className="text-muted">{`First ${rows.length.toLocaleString("en-GB")} of ${total.toLocaleString("en-GB")} assets`}</span> : undefined}
     >
       <div className="flex flex-wrap items-center gap-2 px-[16px] py-[12px]">
         <label className="control-label" htmlFor="items-location">
@@ -177,9 +173,7 @@ export function AssetList() {
           ))}
         </Select>
       </div>
-      <div className="min-h-0 flex-1 overflow-auto">
-        <AssetTable rows={rows} hiddenColumns={hiddenColumns} ticked={ticked} onTick={tick} busy={list.isPlaceholderData} message={message} />
-      </div>
+      <AssetTable rows={rows} listKey={filterKey} hiddenColumns={hiddenColumns} ticked={ticked} onTick={tick} busy={list.isPlaceholderData} message={message} />
       {dialog === "bulk" && ticked ? <BulkEditDialog ids={[...ticked]} onClose={() => setDialog(null)} /> : null}
       {dialog === "import" ? <ImportDialog onClose={() => setDialog(null)} /> : null}
       {dialog === "columns" ? (

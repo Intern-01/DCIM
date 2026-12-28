@@ -26,7 +26,7 @@ export function rangeHours(value: string | null): number {
   return TREND_RANGES.find((r) => r.value === value)?.hours ?? 24;
 }
 
-/** Dashboard › Overview / Inventory / Space / Power / Environment / Alarms, for the chosen location. */
+/** Dashboard: five tabs for the chosen location. Each fits the screen; what it shows opens the page it comes from. */
 export function DashboardPage() {
   const { page } = useParams();
   const navigate = useNavigate();
@@ -47,28 +47,30 @@ export function DashboardPage() {
     <>
       <PageHeader title="Dashboard" breadcrumb={[{ label: "Dashboard" }, { label }]}>
         <LocationFilter />
-        {RANGE_PAGES.includes(page) ? (
-          <ButtonGroup
-            label="Trend range"
-            size="sm"
-            value={range}
-            options={TREND_RANGES.map((r) => ({ value: r.value, label: r.label }))}
-            onChange={(v) => {
-              sessionStorage.setItem(RANGE_KEY, v);
-              setParams((p) => {
-                p.set("range", v);
-                return p;
-              }, { replace: true });
-            }}
-          />
-        ) : null}
         <ToolButton icon={mdiRefresh} label="Refresh" disabled={fetching > 0} onClick={() => void client.invalidateQueries({ queryKey: ["dashboard"] })} />
         <Button size="sm" icon={mdiMonitorDashboard} onClick={() => navigate(`/dashboard/noc?page=${page === "inventory" ? "overview" : page}`)}>
           NOC mode
         </Button>
       </PageHeader>
-      <Workspace>
-        <SubTabs tabs={DASHBOARD_TABS} label="Dashboard sections" />
+      <Workspace className="dash-page">
+        <div className="dash-tabs">
+          <SubTabs tabs={DASHBOARD_TABS} label="Dashboard sections" />
+          {RANGE_PAGES.includes(page) ? (
+            <ButtonGroup
+              label="Trend range"
+              size="sm"
+              value={range}
+              options={TREND_RANGES.map((r) => ({ value: r.value, label: r.label }))}
+              onChange={(v) => {
+                sessionStorage.setItem(RANGE_KEY, v);
+                setParams((p) => {
+                  p.set("range", v);
+                  return p;
+                }, { replace: true });
+              }}
+            />
+          ) : null}
+        </div>
         <Body locationId={locationId} thresholds={thresholds} hours={rangeHours(range)} />
       </Workspace>
     </>

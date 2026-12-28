@@ -688,3 +688,49 @@ The old page was one table of 1,689 devices; a device opened a second page with 
 ## After phase 15 – One legend under the three trees (28-Dec-2026)
 
 - The legend under the asset tree can be hidden (Hide legend / Show legend). The same legend is now under the trees of Power and Monitoring. The choice is kept in the browser (`dcim.tree-legend`) and holds for all three pages.
+
+## After phase 15 – Settings lists in one layout (28-Dec-2026)
+
+- Users, Notifications, Custom fields, Models, Audit log and the rows of a room work as Alarm rules does: filters above, main button at the top right, only the table scrolls. Tick to edit (one) or delete (any number); the blue name opens one. No pencil or bin per line. Shared: `useTicks` with `TickButtons`, `Filter`, `DeleteDialog`.
+- Delete goes on when the server refuses one: that one stays and its reason shows as a toast.
+- Users: roles in a pop-up, Unlock in the pop-up of the user. The own account has no box.
+- Notifications: the page is the list of recipients, with email and SMS on or off above it. Mail server, SMS gateway and tests are in one pop-up with one Save. A test always uses what is typed: with changes the button saves first and says so.
+- Custom fields, pick-lists and required fields are one table at a time (`?view=lists`, `?view=required`). A pick-list value now asks before it is deleted.
+- No change on the server.
+
+## After phase 15 – Power tab of an asset in the same layout (28-Dec-2026)
+
+- "Fed from" at the top, one line per feed from the generator down (it was the Trace box, the other way round). Below it one table: Ports, or Racks fed for what feeds others. Before, both stood side by side, each with its own scroll bar.
+- Tick a port: Connect (one; also to change it) and Disconnect (any number, asked once). Not called Edit, because the Edit of the asset is right above. The pop-ups are those of the Power page.
+- Left out: Kind and No. (both are in the name of the port) and Budget (empty on all 12,718 ports). New: Load per outlet.
+- A viewer no longer sees buttons the server would refuse.
+- `DeleteDialog` takes another verb, for Disconnect. No change on the server.
+
+## After phase 15 – Power page in the same layout (28-Dec-2026)
+
+- The breakers of a floor PDU and the outlets of a UPS or generator are ticked: Connect (one; also to change it), Disconnect (any number, asked once), Clear; Show (All, Connected, Free) and a search. Edit, Remove and Connect on every line are gone. It is the same part as the Power tab of an asset (`PortsView` with `power`), with the columns of this page.
+- "Fed from" is the whole way (GEN-1 › UPS-1), not only the unit just above. None for a generator.
+- Warnings are ticked too; Connect opens the pop-up of the rack. The word Fix is gone.
+- The rack view is unchanged: its one Edit already changes both feeds and every outlet.
+- No change on the server.
+
+## After phase 15 – Fewer blue links (28-Dec-2026)
+
+- One blue name per line: the first that can be clicked. The rest is black and turns blue with an underline under the mouse: the names in the three trees, the name at the top of a box, the way of the power, the rack PDU beside its rack, the text of an alarm and of a rule. All still open what they opened. A UPS that both feeds hang on stays red.
+- In code: `link link-quiet`, or `quiet` on `ItemLink`; box titles and `.power-path` do it by themselves.
+
+## After phase 15 – Tables with pages do not scroll (28-Dec-2026)
+
+- A page has as many rows as fit on the screen (11 at 1366 × 768, 21 at 1920 × 1080 for All assets), so only Previous, Next and the page numbers move through a list. The choice of 25, 50, 100 or 200 rows is gone. When the window changes size, the first row stays in sight.
+- `useFitRows` measures the box, `usePage` keeps the first row; used by `DataTable` with `fill`, All assets and the History tab. `PageBar` below all of them. All lines are 32 px and do not wrap (lower in the History card).
+- Tables without pages (breakers, ports, devices of a rack) still scroll.
+
+## After phase 15 – Dashboard: five tabs, one screen each (28-Dec-2026)
+
+- Overview, Power, Environment, Space, Inventory. Each has its figures at the top and six boxes, and never scrolls from 1280 × 720 and 1366 × 650 up. Statistics only, no tables. The choice of figures follows the dashboard pages in the dcTrack guide (chapter 5).
+- Everything is a link: a box title opens the page named at its right, a line opens that asset there, a class, status or room opens Assets with only those (a room becomes the chosen location). Visualization takes `?colour=temperature|power|space`, Models takes `?make=`. Makes and models are not links for who cannot open Settings.
+- Rankings show as many lines as fit. Full lists get lower lines first; if that is not enough, the last line says how many are left and opens the page with all of them.
+- Gone: the Alarms tab (`/dashboard/alarms` opens Events), gauges, the charts with all 201 racks, the table of floor PDUs, battery, run hours and PDU energy. All of these are on the Power page, Monitoring or the asset.
+- 1 h to 30 d is beside the tabs of Power and Environment. NOC mode turns through the first four tabs.
+- "Power" over time is the load of the racks (the sum of their rack PDUs), the same as the figure IT load, not the UPS output of the drawing (320 against 334 kW).
+- Server: `GET /api/dashboard/power-trend` (mean per PDU, then the sum, in whole buckets only); inventory has `byModel` and ids; environment has the points for the trend report. No database change. The retention test now puts its setting back.

@@ -155,7 +155,7 @@ const message = (onOpen: (a: Alarm) => void): DataColumn<Alarm> => ({
   cell: (a) => (
     <button
       type="button"
-      className="link text-left"
+      className="link link-quiet text-left"
       onClick={(e) => {
         e.stopPropagation();
         onOpen(a);

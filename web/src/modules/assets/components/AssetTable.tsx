@@ -7,7 +7,10 @@ import type { ModeThresholds } from "@/modules/visualization/colours";
 import { useSystemThresholds } from "@/modules/visualization/useSystemThresholds";
 import { formatDateTime, formatNumber, humanize } from "@/shared/format";
 import { classLabel } from "@/shared/itemClasses";
+import { PageBar } from "@/shared/table/DataTable";
 import { SortIcon } from "@/shared/table/SortIcon";
+import { useFitRows } from "@/shared/table/useFitRows";
+import { usePage } from "@/shared/table/usePage";
 import { levelFor } from "@/shared/thresholds";
 import { StatusBadge } from "@/shared/ui/Status";
 import { UsageBar } from "@/shared/ui/UsageBar";
@@ -84,10 +87,10 @@ const byPlace = (a: ItemRow, b: ItemRow) =>
   || (b.uPosition ?? 0) - (a.uPosition ?? 0)
   || collator.compare(a.name, b.name);
 
-const PAGE = 200;
-
 interface AssetTableProps {
   rows: ReadonlyArray<ItemRow>;
+  /** The filters: another list starts at page 1. */
+  listKey: string;
   hiddenColumns: ReadonlyArray<string>;
   /** Ticked items; null when nothing is being picked. */
   ticked: ReadonlySet<number> | null;
@@ -98,12 +101,13 @@ interface AssetTableProps {
 }
 
 /** Assets of a room, a row or a filter. A click on a line opens the asset, or ticks it while assets are being picked. */
-export function AssetTable({ rows, hiddenColumns, ticked, onTick, busy, message }: AssetTableProps) {
+export function AssetTable({ rows, listKey, hiddenColumns, ticked, onTick, busy, message }: AssetTableProps) {
   const navigate = useNavigate();
   const limits = useSystemThresholds();
   const assetPath = useAssetPath();
   const [sort, setSort] = useState<{ id: string; desc: boolean } | null>(null);
-  const [wantedPage, setPage] = useState(1);
+  const { page: wantedPage, pageSize, onPageChange, onFit } = usePage({ listKey, sort });
+  const box = useFitRows(onFit);
   const rooms = useMemo(() => new Set(rows.map((r) => r.locationId)).size, [rows]);
   const racks = useMemo(() => rows.some((r) => r.itemClass === "cabinet"), [rows]);
   const columns = [NAME, ...(rooms > 1 ? [ROOM] : []), ...ASSET_COLUMNS.filter((c) => !hiddenColumns.includes(c.id) && (racks || !c.racksOnly))];
@@ -113,80 +117,67 @@ export function AssetTable({ rows, hiddenColumns, ticked, onTick, busy, message 
     const value = by.sort ?? ((r: ItemRow) => by.text(r) ?? "");
     return rows.toSorted((a, b) => compare(value(a), value(b)) * (sort?.desc ? -1 : 1) || collator.compare(a.name, b.name));
   }, [rows, sort]);
-  const pages = Math.max(1, Math.ceil(sorted.length / PAGE));
-  const page = Math.min(wantedPage, pages);
-  const shown = sorted.slice((page - 1) * PAGE, page * PAGE);
+  const page = Math.min(wantedPage, Math.max(1, Math.ceil(sorted.length / pageSize)));
+  const shown = sorted.slice((page - 1) * pageSize, page * pageSize);
   const all = ticked !== null && sorted.length > 0 && sorted.every((r) => ticked.has(r.id));
 
   return (
     <>
-      <table className="table table-hover asset-table" aria-label="Assets" aria-busy={busy || undefined}>
-        <thead>
-          <tr>
-            {ticked ? (
-              <th style={{ width: 34 }}>
-                <input type="checkbox" aria-label="Select all" checked={all} onChange={() => onTick(sorted.map((r) => r.id), !all)} />
-              </th>
-            ) : null}
-            {columns.map((c) => {
-              const on = sort?.id === c.id;
-              return (
-                <th key={c.id} className={clsx("sortable", c.numeric && "num")} aria-sort={on ? (sort.desc ? "descending" : "ascending") : undefined}>
-                  <button type="button" className="inline-flex items-center font-bold" onClick={() => setSort(!on ? { id: c.id, desc: false } : sort.desc ? null : { id: c.id, desc: true })}>
-                    {c.label}
-                    <SortIcon sorted={!on ? false : sort.desc ? "desc" : "asc"} />
-                  </button>
-                </th>
-              );
-            })}
-          </tr>
-        </thead>
-        <tbody className={clsx(busy && "opacity-60")}>
-          {message ? (
+      <div ref={box} className="table-scroll table-fit">
+        <table className="table table-hover asset-table" aria-label="Assets" aria-busy={busy || undefined}>
+          <thead>
             <tr>
-              <td colSpan={columns.length + (ticked ? 1 : 0)} className="table-empty">
-                {message}
-              </td>
+              {ticked ? (
+                <th style={{ width: 34 }}>
+                  <input type="checkbox" aria-label="Select all" checked={all} onChange={() => onTick(sorted.map((r) => r.id), !all)} />
+                </th>
+              ) : null}
+              {columns.map((c) => {
+                const on = sort?.id === c.id;
+                return (
+                  <th key={c.id} className={clsx("sortable", c.numeric && "num")} aria-sort={on ? (sort.desc ? "descending" : "ascending") : undefined}>
+                    <button type="button" className="inline-flex items-center font-bold" onClick={() => setSort(!on ? { id: c.id, desc: false } : sort.desc ? null : { id: c.id, desc: true })}>
+                      {c.label}
+                      <SortIcon sorted={!on ? false : sort.desc ? "desc" : "asc"} />
+                    </button>
+                  </th>
+                );
+              })}
             </tr>
-          ) : (
-            shown.map((r) => (
-              <tr key={r.id} className="cursor-pointer" onClick={() => (ticked ? onTick([r.id], !ticked.has(r.id)) : void navigate(assetPath(r.id)))}>
-                {ticked ? (
-                  <td>
-                    <input type="checkbox" aria-label={`Select ${r.name}`} checked={ticked.has(r.id)} onClick={(e) => e.stopPropagation()} onChange={() => onTick([r.id], !ticked.has(r.id))} />
-                  </td>
-                ) : null}
-                {columns.map((c) => (
-                  <td key={c.id} className={clsx(c.numeric && "num")}>
-                    {c === NAME && !ticked ? (
-                      <Link to={assetPath(r.id)} onClick={(e) => e.stopPropagation()}>
-                        {r.name}
-                      </Link>
-                    ) : (
-                      (c.cell?.(r, limits) ?? c.text(r))
-                    )}
-                  </td>
-                ))}
+          </thead>
+          <tbody className={clsx(busy && "opacity-60")}>
+            {message ? (
+              <tr>
+                <td colSpan={columns.length + (ticked ? 1 : 0)} className="table-empty">
+                  {message}
+                </td>
               </tr>
-            ))
-          )}
-        </tbody>
-      </table>
-      {pages > 1 ? (
-        <div className="flex items-center gap-3 px-[16px] py-2">
-          <nav className="pagination ml-auto" aria-label="Pages">
-            <button type="button" disabled={page <= 1} onClick={() => setPage(page - 1)}>
-              Previous
-            </button>
-            <button type="button" className="active" aria-current="page">
-              {page} / {pages}
-            </button>
-            <button type="button" disabled={page >= pages} onClick={() => setPage(page + 1)}>
-              Next
-            </button>
-          </nav>
-        </div>
-      ) : null}
+            ) : (
+              shown.map((r) => (
+                <tr key={r.id} className="cursor-pointer" onClick={() => (ticked ? onTick([r.id], !ticked.has(r.id)) : void navigate(assetPath(r.id)))}>
+                  {ticked ? (
+                    <td>
+                      <input type="checkbox" aria-label={`Select ${r.name}`} checked={ticked.has(r.id)} onClick={(e) => e.stopPropagation()} onChange={() => onTick([r.id], !ticked.has(r.id))} />
+                    </td>
+                  ) : null}
+                  {columns.map((c) => (
+                    <td key={c.id} className={clsx(c.numeric && "num")}>
+                      {c === NAME && !ticked ? (
+                        <Link to={assetPath(r.id)} onClick={(e) => e.stopPropagation()}>
+                          {r.name}
+                        </Link>
+                      ) : (
+                        (c.cell?.(r, limits) ?? c.text(r))
+                      )}
+                    </td>
+                  ))}
+                </tr>
+              ))
+            )}
+          </tbody>
+        </table>
+      </div>
+      <PageBar page={page} pageSize={pageSize} total={sorted.length} onPageChange={onPageChange} className="table-pages" />
     </>
   );
 }

@@ -1,18 +1,21 @@
-import { mdiDeleteOutline, mdiPencil, mdiPlus, mdiSend } from "@mdi/js";
+import { mdiPlus, mdiSend } from "@mdi/js";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
-import type { CSSProperties, FormEvent, ReactNode } from "react";
+import type { CSSProperties, FormEvent, KeyboardEvent } from "react";
 import { toast } from "sonner";
 
 import { LocationPicker } from "@/app/layout/LocationPicker";
 import { RECIPIENTS_KEY, SEVERITIES, SEVERITY_LEVEL, createRecipient, deleteRecipient, getRecipients, testNotification, updateRecipient } from "@/modules/events/api";
-import type { ChannelResult, Recipient, RecipientWrite } from "@/modules/events/api";
+import type { Recipient, RecipientWrite } from "@/modules/events/api";
 import { ApiError, errorMessage } from "@/shared/api/apiFetch";
+import { DataTable } from "@/shared/table/DataTable";
+import type { DataColumn } from "@/shared/table/DataTable";
+import { usePage } from "@/shared/table/usePage";
+import { TickButtons, useTicks } from "@/shared/table/useTicks";
 import { Box } from "@/shared/ui/Box";
-import { Button, ToolButton } from "@/shared/ui/Button";
-import { ConfirmDialog } from "@/shared/ui/ConfirmDialog";
+import { Button } from "@/shared/ui/Button";
+import { DeleteDialog } from "@/shared/ui/DeleteDialog";
 import { Checkbox, Field, Select, TextInput } from "@/shared/ui/Field";
-import { InfoRow, InfoTable } from "@/shared/ui/InfoTable";
 import { Modal } from "@/shared/ui/Modal";
 import { StatusBadge } from "@/shared/ui/Status";
 
@@ -47,7 +50,6 @@ function Secret({ g, k, label }: { g: SettingsGroup; k: string; label: string })
             id={id}
             type="password"
             autoComplete="new-password"
-            className="!w-[240px]"
             placeholder={state === "set" ? "Stored" : state === "clear" ? "Removed on save" : ""}
             value={state === "new" ? g.value(k) : ""}
             invalid={Boolean(g.error(k))}
@@ -58,45 +60,6 @@ function Secret({ g, k, label }: { g: SettingsGroup; k: string; label: string })
         </div>
       )}
     </Field>
-  );
-}
-
-function SettingsBox({ g, title, enabledKey, children }: { g: SettingsGroup; title: string; enabledKey: string; children: ReactNode }) {
-  const submit = (e: FormEvent) => {
-    e.preventDefault();
-    if (g.dirty && !g.saving) g.save();
-  };
-  const on = g.def(enabledKey)?.value === "true";
-  return (
-    <Box
-      primary
-      title={title}
-      tools={g.loaded ? <StatusBadge level={on ? "ok" : "off"}>{on ? "On" : "Off"}</StatusBadge> : null}
-      footer={
-        <div className="flex items-center gap-2">
-          <Button variant="primary" busy={g.saving} disabled={!g.dirty} onClick={g.save}>
-            Save
-          </Button>
-          {g.dirty ? <Button onClick={g.revert}>Revert</Button> : null}
-          {g.formError ? (
-            <span className="help-error !mt-0" role="alert">
-              {g.formError}
-            </span>
-          ) : null}
-        </div>
-      }
-    >
-      {g.loaded ? (
-        <form className="form-horizontal" style={LABEL_WIDTH} onSubmit={submit}>
-          {children}
-          <button type="submit" hidden />
-        </form>
-      ) : (
-        <div className="table-empty" role={g.loadError ? "alert" : undefined}>
-          {g.loadError ?? "Loading…"}
-        </div>
-      )}
-    </Box>
   );
 }
 
@@ -197,193 +160,221 @@ function RecipientDialog({ recipient, onClose }: { recipient: Recipient | null; 
   );
 }
 
-function RecipientsBox() {
-  const queryClient = useQueryClient();
-  const list = useQuery({ queryKey: RECIPIENTS_KEY, queryFn: ({ signal }) => getRecipients(signal), meta: { silent: true } });
-  const [editing, setEditing] = useState<Recipient | "new" | null>(null);
-  const [removing, setRemoving] = useState<Recipient | null>(null);
-  const remove = useMutation({
-    mutationFn: (id: number) => deleteRecipient(id),
-    onSuccess: async () => {
-      toast.success("Recipient deleted");
-      setRemoving(null);
-      await queryClient.invalidateQueries({ queryKey: RECIPIENTS_KEY });
+/** Sends one test with the settings as they are in the form (saved first when changed) and shows the server's answer. */
+function TestSend({ g, channel, label }: { g: SettingsGroup; channel: "email" | "sms"; label: string }) {
+  const [to, setTo] = useState("");
+  const send = useMutation({
+    mutationFn: async () => {
+      if (g.dirty && !(await g.saveNow())) return null;
+      const { results } = await testNotification({ email: channel === "email" ? to.trim() : null, mobile: channel === "sms" ? to.trim() : null });
+      return results.find((r) => r.channel === channel) ?? null;
     },
-    onError: () => setRemoving(null),
   });
-  const rows = list.data ?? [];
-
+  const result = send.data;
+  const sendOnEnter = (e: KeyboardEvent) => {
+    if (e.key !== "Enter") return;
+    e.preventDefault(); // it would save and close the pop-up
+    if (to.trim() && !send.isPending) send.mutate();
+  };
   return (
-    <Box
-      primary
-      flush
-      title="Recipients"
-      tools={
-        <Button size="sm" variant="primary" icon={mdiPlus} onClick={() => setEditing("new")}>
-          Add recipient
-        </Button>
-      }
-    >
-      <table className="table table-hover" aria-label="Notification recipients">
-        <thead>
-          <tr>
-            <th>Name</th>
-            <th>Email</th>
-            <th>Mobile</th>
-            <th>Location</th>
-            <th>Alarms</th>
-            <th style={{ width: 76 }} />
-          </tr>
-        </thead>
-        <tbody>
-          {rows.map((r) => (
-            <tr key={r.id}>
-              <td>
-                <button type="button" className="link" onClick={() => setEditing(r)}>
-                  {r.name}
-                </button>
-              </td>
-              <td className={r.emailEnabled ? undefined : "text-muted line-through"}>{r.email ?? "—"}</td>
-              <td className={r.smsEnabled ? undefined : "text-muted line-through"}>{r.mobile ?? "—"}</td>
-              <td>{r.locationPath ?? "All locations"}</td>
-              <td>
-                <StatusBadge level={SEVERITY_LEVEL[r.minSeverity]}>{severityText(r.minSeverity)}</StatusBadge>
-              </td>
-              <td className="actions">
-                <ToolButton icon={mdiPencil} label={`Edit ${r.name}`} onClick={() => setEditing(r)} />
-                <ToolButton icon={mdiDeleteOutline} label={`Delete ${r.name}`} onClick={() => setRemoving(r)} />
-              </td>
-            </tr>
-          ))}
-          {rows.length === 0 ? (
-            <tr>
-              <td colSpan={6} className="table-empty" role={list.isError ? "alert" : undefined}>
-                {list.isPending ? "Loading…" : list.isError ? errorMessage(list.error) : "No recipients"}
-              </td>
-            </tr>
+    <Field label={label}>
+      {(id) => (
+        <>
+          <span className="flex items-center gap-2">
+            <TextInput id={id} type={channel === "email" ? "email" : "tel"} value={to} onChange={(e) => setTo(e.target.value)} onKeyDown={sendOnEnter} />
+            <Button className="flex-none" icon={mdiSend} busy={send.isPending} disabled={!to.trim()} onClick={() => send.mutate()}>
+              {g.dirty ? "Save and send" : "Send test"}
+            </Button>
+          </span>
+          {result ? (
+            <div className="mt-[6px] flex items-start gap-2" role="status">
+              <StatusBadge level={result.ok ? "ok" : "crit"}>{result.ok ? "Sent" : "Failed"}</StatusBadge>
+              <span className="min-w-0 [overflow-wrap:anywhere]">{result.response}</span>
+            </div>
           ) : null}
-        </tbody>
-      </table>
-      {editing ? <RecipientDialog key={editing === "new" ? "new" : editing.id} recipient={editing === "new" ? null : editing} onClose={() => setEditing(null)} /> : null}
-      <ConfirmDialog open={removing !== null} title="Delete recipient" busy={remove.isPending} onClose={() => setRemoving(null)} onConfirm={() => removing && remove.mutate(removing.id)}>
-        <InfoTable>
-          <InfoRow label="Name">{removing?.name}</InfoRow>
-          <InfoRow label="Email">{removing?.email ?? "—"}</InfoRow>
-          <InfoRow label="Mobile">{removing?.mobile ?? "—"}</InfoRow>
-        </InfoTable>
-      </ConfirmDialog>
-    </Box>
+        </>
+      )}
+    </Field>
   );
 }
 
-/** Sends one test email and/or SMS with the saved settings and shows the server's answer. */
-function TestBox() {
-  const [email, setEmail] = useState("");
-  const [mobile, setMobile] = useState("");
-  const [results, setResults] = useState<ChannelResult[] | null>(null);
-  const send = useMutation({
-    mutationFn: () => testNotification({ email: email.trim() || null, mobile: mobile.trim() || null }),
-    onMutate: () => setResults(null),
-    onSuccess: (r) => setResults(r.results),
-  });
+/** The mail server at the left, the SMS gateway at the right, a test under each; one Save. */
+function SetupDialog({ g, onClose }: { g: SettingsGroup; onClose: () => void }) {
+  const close = () => {
+    g.revert();
+    onClose();
+  };
+  const save = async () => {
+    if (g.dirty && !g.saving && (await g.saveNow())) onClose();
+  };
   const submit = (e: FormEvent) => {
     e.preventDefault();
-    if (!send.isPending && (email.trim() || mobile.trim())) send.mutate();
+    void save();
+  };
+  return (
+    <Modal
+      open
+      onClose={close}
+      title="Email and SMS setup"
+      width={960}
+      footer={
+        <>
+          {g.formError ? (
+            <span className="help-error !mt-0 mr-auto" role="alert">
+              {g.formError}
+            </span>
+          ) : null}
+          <Button onClick={close}>Cancel</Button>
+          <Button variant="primary" busy={g.saving} disabled={!g.dirty} onClick={() => void save()}>
+            Save
+          </Button>
+        </>
+      }
+    >
+      {g.loaded ? (
+        <form className="grid grid-cols-2 items-start gap-x-[28px]" onSubmit={submit}>
+          <div className="form-horizontal content-start" style={LABEL_WIDTH}>
+            <Field label="Email alerts" error={g.error("email_enabled")}>
+              {() => (
+                <div className="pt-[5px]">
+                  <Checkbox label="Enabled" checked={g.value("email_enabled") === "true"} onChange={(e) => g.set("email_enabled", e.target.checked ? "true" : "false")} />
+                </div>
+              )}
+            </Field>
+            <Text g={g} k="smtp_host" label="SMTP host" />
+            <Text g={g} k="smtp_port" label="Port" type="number" width={110} />
+            <Field label="Security" error={g.error("smtp_security")}>
+              {(id) => (
+                <Select id={id} className="!w-[160px]" value={g.value("smtp_security")} onChange={(e) => g.set("smtp_security", e.target.value)}>
+                  {SECURITY.map((s) => (
+                    <option key={s.value} value={s.value}>
+                      {s.label}
+                    </option>
+                  ))}
+                </Select>
+              )}
+            </Field>
+            <Text g={g} k="smtp_username" label="User name" />
+            <Secret g={g} k="smtp_password" label="Password" />
+            <Text g={g} k="smtp_from" label="From address" type="email" />
+            <Text g={g} k="smtp_from_name" label="From name" />
+            <TestSend g={g} channel="email" label="Test email to" />
+          </div>
+          <div className="form-horizontal content-start" style={LABEL_WIDTH}>
+            <Field label="SMS alerts" error={g.error("sms_enabled")}>
+              {() => (
+                <div className="pt-[5px]">
+                  <Checkbox label="Enabled" checked={g.value("sms_enabled") === "true"} onChange={(e) => g.set("sms_enabled", e.target.checked ? "true" : "false")} />
+                </div>
+              )}
+            </Field>
+            <Text g={g} k="sms_gateway_url" label="Gateway URL" type="url" />
+            <Secret g={g} k="sms_api_key" label="API key" />
+            <Text g={g} k="sms_sender" label="Sender" />
+            <TestSend g={g} channel="sms" label="Test SMS to" />
+          </div>
+          <button type="submit" hidden />
+        </form>
+      ) : (
+        <div className="table-empty" role={g.loadError ? "alert" : undefined}>
+          {g.loadError ?? "Loading…"}
+        </div>
+      )}
+    </Modal>
+  );
+}
+
+const NONE: Recipient[] = [];
+/** An address that gets nothing is crossed out. */
+const address = (value: string | null, on: boolean) => <span className={on ? undefined : "text-muted line-through"}>{value ?? "—"}</span>;
+
+/** Settings › Notifications: who gets an alarm; the mail server, the SMS gateway and the tests are in one pop-up. */
+export function NotificationsPage() {
+  const g = useSettingsGroup("Email and SMS settings saved");
+  const list = useQuery({ queryKey: RECIPIENTS_KEY, queryFn: ({ signal }) => getRecipients(signal), meta: { silent: true } });
+  const [search, setSearch] = useState("");
+  const [editing, setEditing] = useState<Recipient | "new" | null>(null);
+  const [removing, setRemoving] = useState<ReadonlyArray<Recipient> | null>(null);
+  const [setup, setSetup] = useState(false);
+  const q = search.trim().toLowerCase();
+  const shown = (list.data ?? NONE).filter((r) => !q || `${r.name}\n${r.email ?? ""}\n${r.mobile ?? ""}`.toLowerCase().includes(q));
+  const { page, ...paging } = usePage(q);
+  const ticks = useTicks(shown, (r) => r.name);
+
+  const columns: ReadonlyArray<DataColumn<Recipient>> = [
+    ticks.column,
+    {
+      id: "name", header: "Name", hideable: false,
+      cell: (r) => (
+        <button
+          type="button"
+          className="link"
+          onClick={(e) => {
+            e.stopPropagation();
+            setEditing(r);
+          }}
+        >
+          {r.name}
+        </button>
+      ),
+    },
+    { id: "email", header: "Email", hideable: false, cell: (r) => address(r.email, r.emailEnabled) },
+    { id: "mobile", header: "Mobile", hideable: false, cell: (r) => address(r.mobile, r.smsEnabled) },
+    { id: "location", header: "Location", hideable: false, cell: (r) => r.locationPath ?? "All locations" },
+    { id: "alarms", header: "Alarms", hideable: false, cell: (r) => <StatusBadge level={SEVERITY_LEVEL[r.minSeverity]}>{severityText(r.minSeverity)}</StatusBadge> },
+  ];
+  const state = (label: string, key: string) => {
+    const on = g.def(key)?.value === "true";
+    return (
+      <>
+        <span className="control-label">{label}</span>
+        <StatusBadge level={on ? "ok" : "off"}>{g.loaded ? (on ? "Enabled" : "Disabled") : "—"}</StatusBadge>
+      </>
+    );
   };
 
   return (
-    <Box title="Test">
-      <form className="form-horizontal" style={LABEL_WIDTH} onSubmit={submit}>
-        <Field label="Email to">{(id) => <TextInput id={id} type="email" value={email} onChange={(e) => setEmail(e.target.value)} />}</Field>
-        <Field label="SMS to">{(id) => <TextInput id={id} type="tel" value={mobile} onChange={(e) => setMobile(e.target.value)} />}</Field>
-        <Field label="">
-          {() => (
-            <Button type="submit" variant="primary" icon={mdiSend} busy={send.isPending} disabled={!email.trim() && !mobile.trim()}>
-              Send test
-            </Button>
-          )}
-        </Field>
-      </form>
-      {results ? (
-        <table className="table mt-[10px]" aria-label="Test results">
-          <thead>
-            <tr>
-              <th style={{ width: 70 }}>Channel</th>
-              <th>To</th>
-              <th style={{ width: 70 }}>Result</th>
-              <th>Response</th>
-            </tr>
-          </thead>
-          <tbody>
-            {results.map((r) => (
-              <tr key={r.channel}>
-                <td>{r.channel === "sms" ? "SMS" : "Email"}</td>
-                <td>{r.to}</td>
-                <td>
-                  <StatusBadge level={r.ok ? "ok" : "crit"}>{r.ok ? "Sent" : "Failed"}</StatusBadge>
-                </td>
-                <td className="[overflow-wrap:anywhere]">{r.response}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      ) : null}
-    </Box>
-  );
-}
-
-/** Settings › Notifications: the mail server and SMS gateway alarms are sent through, the recipients, and a test send. */
-export function NotificationsPage() {
-  const email = useSettingsGroup("Email settings saved");
-  const sms = useSettingsGroup("SMS settings saved");
-
-  return (
-    <SettingsFrame crumbs={[{ label: "Notifications" }]}>
-      <div className="grid grid-cols-2 items-start gap-[15px]">
-        <SettingsBox g={email} title="Email (SMTP)" enabledKey="email_enabled">
-          <Field label="Email alerts" error={email.error("email_enabled")}>
-            {() => (
-              <div className="pt-[5px]">
-                <Checkbox label="Enabled" checked={email.value("email_enabled") === "true"} onChange={(e) => email.set("email_enabled", e.target.checked ? "true" : "false")} />
-              </div>
-            )}
-          </Field>
-          <Text g={email} k="smtp_host" label="SMTP host" />
-          <Text g={email} k="smtp_port" label="Port" type="number" width={110} />
-          <Field label="Security" error={email.error("smtp_security")}>
-            {(id) => (
-              <Select id={id} className="!w-[160px]" value={email.value("smtp_security")} onChange={(e) => email.set("smtp_security", e.target.value)}>
-                {SECURITY.map((s) => (
-                  <option key={s.value} value={s.value}>
-                    {s.label}
-                  </option>
-                ))}
-              </Select>
-            )}
-          </Field>
-          <Text g={email} k="smtp_username" label="User name" width={240} />
-          <Secret g={email} k="smtp_password" label="Password" />
-          <Text g={email} k="smtp_from" label="From address" type="email" />
-          <Text g={email} k="smtp_from_name" label="From name" width={240} />
-        </SettingsBox>
-
-        <SettingsBox g={sms} title="SMS gateway" enabledKey="sms_enabled">
-          <Field label="SMS alerts" error={sms.error("sms_enabled")}>
-            {() => (
-              <div className="pt-[5px]">
-                <Checkbox label="Enabled" checked={sms.value("sms_enabled") === "true"} onChange={(e) => sms.set("sms_enabled", e.target.checked ? "true" : "false")} />
-              </div>
-            )}
-          </Field>
-          <Text g={sms} k="sms_gateway_url" label="Gateway URL" type="url" />
-          <Secret g={sms} k="sms_api_key" label="API key" />
-          <Text g={sms} k="sms_sender" label="Sender" width={240} />
-        </SettingsBox>
-      </div>
-      <div className="mt-[15px] grid grid-cols-[minmax(0,2fr)_minmax(0,1fr)] items-start gap-[15px]">
-        <RecipientsBox />
-        <TestBox />
-      </div>
+    <SettingsFrame
+      fill
+      crumbs={[{ label: "Notifications" }]}
+      tools={
+        <>
+          <Button onClick={() => setSetup(true)}>Email and SMS setup</Button>
+          <Button variant="primary" icon={mdiPlus} onClick={() => setEditing("new")}>
+            Add recipient
+          </Button>
+        </>
+      }
+    >
+      <Box flush primary className="power-fill" bodyClassName="report-table">
+        <DataTable
+          fill
+          label="Notification recipients"
+          columns={columns}
+          rows={shown.slice((page - 1) * paging.pageSize, page * paging.pageSize)}
+          rowKey={(r) => r.id}
+          total={shown.length}
+          page={page}
+          {...paging}
+          loading={list.isPending}
+          error={list.isError ? errorMessage(list.error) : null}
+          emptyLabel="No recipients"
+          onRowClick={ticks.toggle}
+          toolbar={
+            <>
+              {state("Email", "email_enabled")}
+              <span className="ml-2" />
+              {state("SMS", "sms_enabled")}
+              <TickButtons picked={ticks.picked} onEdit={setEditing} onDelete={setRemoving} onClear={ticks.clear}>
+                <TextInput type="search" className="auto ml-3 !w-[230px]" aria-label="Search" placeholder="Name, email or mobile" value={search} onChange={(e) => setSearch(e.target.value)} />
+              </TickButtons>
+            </>
+          }
+        />
+      </Box>
+      {editing ? <RecipientDialog key={editing === "new" ? "new" : editing.id} recipient={editing === "new" ? null : editing} onClose={() => setEditing(null)} /> : null}
+      {removing ? <DeleteDialog one="recipient" many="recipients" rows={removing} remove={deleteRecipient} queryKey={RECIPIENTS_KEY} onClose={() => setRemoving(null)} /> : null}
+      {setup ? <SetupDialog g={g} onClose={() => setSetup(false)} /> : null}
     </SettingsFrame>
   );
 }

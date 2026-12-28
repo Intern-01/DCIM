@@ -536,6 +536,10 @@
     flex: none;
     background: #dde1e5;
   }
+  /* a search box already pushed to the right takes the column button with it */
+  .form-control.ml-auto ~ .toolbar-sep.ml-auto {
+    margin-left: 0 !important;
+  }
   .btn-ghost {
     border-color: transparent;
     background: transparent;
@@ -1780,11 +1784,9 @@
     border-top: 1px solid var(--color-line-soft);
     border-bottom: 1px solid var(--color-line-soft);
   }
-  /* only assets, and the line of all of them, open something, so only they look like links */
-  .loc-asset .loc-name > .truncate {
-    color: var(--color-primary);
-  }
+  /* the names are black, as in a menu; those that open something show it under the mouse */
   .loc-asset .loc-name:hover > .truncate {
+    color: var(--color-primary);
     text-decoration: underline;
   }
   .loc-count {
@@ -2344,39 +2346,6 @@
       grid-column: 1;
     }
   }
-  .asset-halves {
-    display: grid;
-    grid-template-columns: minmax(0, 8fr) minmax(0, 5fr);
-    height: 100%;
-  }
-  .asset-halves > div {
-    min-height: 0;
-    overflow: auto;
-  }
-  .asset-halves > div + div {
-    padding-left: 0;
-  }
-  .asset-halves .card-stack .form-card {
-    --line: 26px;
-  }
-  .asset-halves .table th,
-  .asset-halves .table td {
-    padding: 1px 7px;
-  }
-  .asset-halves .table tbody th {
-    width: 120px;
-  }
-  .asset-halves .table thead th {
-    position: sticky;
-    z-index: 1;
-    top: 0;
-  }
-  @container (max-width: 820px) {
-    .asset-halves {
-      grid-template-columns: minmax(0, 1fr);
-      height: auto;
-    }
-  }
   .view3d-off {
     display: grid;
     height: 100%;
@@ -2392,11 +2361,18 @@
     pointer-events: none;
     place-items: center;
   }
-  .trace-line {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 4px 10px;
+  /* where the power of an asset comes from, above its ports */
+  .fed-from {
+    flex: none;
+  }
+  .fed-from tbody th,
+  .fed-from + .info tbody th {
+    width: 160px;
+    white-space: nowrap;
+  }
+  /* the figures of a rack go on from there */
+  .fed-from + .info > thead {
+    display: none;
   }
   /* table whose cells hold inputs */
   .table-edit th,
@@ -2429,24 +2405,6 @@
   .table-edit tfoot tr + tr td {
     border-top: 0;
     padding-top: 0;
-  }
-  /* the add line under an edit table: label, boxes and the button side by side at the left */
-  .row-add {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    padding: 4px 0;
-  }
-  .row-add label {
-    margin-right: 4px;
-    color: var(--color-ink);
-    font-weight: 600;
-  }
-  .row-add input.form-control {
-    width: 220px;
-  }
-  .row-add select.form-control {
-    width: 150px;
   }
   .table .actions {
     padding-right: 8px;
@@ -2559,12 +2517,6 @@
   .power-load td {
     height: 28px;
   }
-  .power-table .actions .btn-sm {
-    height: 26px;
-  }
-  .power-table .actions .btn + .btn {
-    margin-left: 6px;
-  }
   .power-title {
     display: inline-flex;
     align-items: center;
@@ -2575,9 +2527,6 @@
     color: var(--color-muted);
     font-size: 15px;
     font-weight: 400;
-  }
-  .power-title > .power-from {
-    margin-left: 0;
   }
   .power-path {
     display: inline-flex;
@@ -2682,6 +2631,19 @@
   }
   .link:hover {
     color: var(--color-primary-dark);
+    text-decoration: underline;
+  }
+  /* one blue name per line: the others, the way of the power and the name of a box are black until the mouse is on them */
+  .link-quiet,
+  .box-title a,
+  .power-path .link:not(.text-crit) {
+    color: inherit;
+    text-decoration: none;
+  }
+  .link-quiet:hover,
+  .box-title a:hover,
+  .power-path .link:not(.text-crit):hover {
+    color: var(--color-primary);
     text-decoration: underline;
   }
   .cell-clip {
@@ -2896,6 +2858,31 @@
     min-height: 0;
     overflow: auto;
   }
+  /* a table with pages: as many lines as fit, all of one height, and nothing to scroll down to */
+  .table-fit {
+    overflow-y: hidden;
+  }
+  .table-fit td {
+    height: 32px;
+    padding-top: 3px;
+    padding-bottom: 3px;
+    white-space: nowrap;
+  }
+  @media (max-width: 1599px) {
+    .table-fit :is(th, td) {
+      padding-right: 8px;
+      padding-left: 8px;
+    }
+  }
+  .card-fill {
+    grid-template-rows: minmax(0, 1fr);
+    height: 100%;
+  }
+  .card-fill > .form-card {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+  }
   .table-pages {
     flex: none;
     border-top: 1px solid var(--color-line);
@@ -2962,7 +2949,7 @@
   }
 }
 
-/* Dashboards (phase 13): value tiles, device boxes, NOC mode. */
+/* Dashboards: value tiles, the boxes of a tab, NOC mode. */
 @layer components {
   .stat {
     background: var(--color-surface);
@@ -2976,12 +2963,6 @@
   .stat-warn { border-top-color: var(--color-warn); }
   .stat-crit { border-top-color: var(--color-crit); }
   .stat-info { border-top-color: var(--color-primary); }
-  .stat-link {
-    display: block;
-    color: inherit;
-    text-decoration: none;
-  }
-  .stat-link:hover .stat-value { color: var(--color-primary); }
   .stat-label {
     color: var(--color-muted);
     font-size: 13px;
@@ -3014,7 +2995,251 @@
     text-overflow: ellipsis;
     font-variant-numeric: tabular-nums;
   }
-  .dash-device .box-body { padding: 4px 10px 10px; }
+
+  /* A dashboard tab is as tall as the screen and never scrolls: figures, then six boxes that share the rest. */
+  .dash-page {
+    display: flex;
+    flex-direction: column;
+    padding: 2px 15px 10px !important;
+  }
+  .noc .dash-page {
+    padding-top: 10px !important;
+  }
+  .dash-tabs {
+    display: flex;
+    flex: none;
+    align-items: center;
+    margin-bottom: 8px;
+    border-bottom: 1px solid var(--color-line);
+  }
+  .dash-tabs > .subtabs {
+    flex: 1;
+    margin-bottom: 0;
+    border-bottom: 0;
+  }
+  .dash {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    gap: 8px;
+    min-height: 0;
+  }
+  .dash-tiles {
+    display: grid;
+    flex: none;
+    grid-auto-columns: minmax(0, 1fr);
+    grid-auto-flow: column;
+    gap: 10px;
+  }
+  .dash-tiles > .stat {
+    padding: 5px 12px 6px;
+    line-height: 1.35;
+    color: inherit;
+    text-decoration: none;
+  }
+  .dash-tiles > .stat:hover {
+    background: #eaf2fa;
+  }
+  .dash-boxes {
+    display: grid;
+    flex: 1;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-rows: repeat(2, minmax(140px, 1fr));
+    gap: 8px 10px;
+    min-height: 0;
+  }
+  .dash-box {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    overflow: hidden;
+  }
+  .dash-box > .box-header {
+    flex: none;
+    min-height: 30px;
+    padding: 1px 12px;
+    color: inherit;
+    text-decoration: none;
+  }
+  .dash-box > .box-header > .box-title {
+    overflow: hidden;
+    font-size: 16px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .dash-box > .box-header:hover {
+    background: #e2eaf2;
+  }
+  .dash-go {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    margin-left: auto;
+    color: var(--color-primary);
+    font-size: 14px;
+  }
+  .dash-in {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    min-height: 0;
+    padding: 3px 0;
+  }
+  .dash-none,
+  .dash-wait {
+    display: grid;
+    flex: 1;
+    grid-column: 1 / -1;
+    place-items: center;
+    color: var(--color-muted);
+  }
+  /* lines: all share the columns of the list, so bars start below each other */
+  .dash-lines {
+    display: grid;
+    flex: 1;
+    min-height: 0;
+    overflow: hidden;
+  }
+  .dash-line,
+  .dash-line > a,
+  .dash-line > div {
+    display: grid;
+    grid-template-columns: subgrid;
+    min-height: 0;
+  }
+  .dash-line > a,
+  .dash-line > div {
+    grid-column: 1 / -1;
+    align-items: center;
+    color: inherit;
+    text-decoration: none;
+  }
+  .dash-line > a > span,
+  .dash-line > div > span {
+    min-width: 0;
+    padding-left: 12px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .dash-line > a > span:last-child,
+  .dash-line > div > span:last-child {
+    padding-right: 12px;
+  }
+  .dash-line > a:hover,
+  .dash-cols a:hover {
+    background: #eaf2fa;
+  }
+  .dash-lines-low {
+    font-size: 13px;
+    line-height: 1.2;
+  }
+  .dash-lines-low .usage {
+    line-height: 16px;
+  }
+  .dash-count {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-variant-numeric: tabular-nums;
+  }
+  .dash-count > i {
+    flex: none;
+    height: 11px;
+    background: #2b78b0;
+  }
+  .dash-air {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    font-variant-numeric: tabular-nums;
+  }
+  /* upright bars */
+  .dash-cols {
+    display: grid;
+    flex: 1;
+    min-height: 0;
+    padding: 0 8px;
+  }
+  .dash-cols > div {
+    min-height: 0;
+  }
+  .dash-cols a {
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+    color: inherit;
+    font-size: 13px;
+    text-align: center;
+    text-decoration: none;
+  }
+  .dash-col-bars {
+    display: flex;
+    flex: 1;
+    align-items: flex-end;
+    justify-content: center;
+    gap: 2px;
+    min-height: 0;
+  }
+  .dash-col-bars > span {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: flex-end;
+    height: 100%;
+    font-size: 14px;
+    font-variant-numeric: tabular-nums;
+    line-height: 20px;
+  }
+  .dash-col-bars i {
+    width: 40px;
+    background: #2b78b0;
+  }
+  .dash-col-bars > span:not(:only-child) > i {
+    width: 13px;
+  }
+  .dash-cols > div:nth-last-child(n + 7) i,
+  .dash-cols > div:nth-last-child(n + 7) ~ div i {
+    max-width: 26px;
+  }
+  .dash-col-name {
+    flex: none;
+    padding-top: 3px;
+    overflow: hidden;
+    line-height: 18px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .dash-col-bars i.dash-ok { background: #8fd0a5; }
+  .dash-col-bars i.dash-warn { background: #f5b968; }
+  .dash-col-bars i.dash-crit { background: #f3a09a; }
+  .dash-col-bars i.dash-off { background: #cfd6dd; }
+  .dash-col-bars i.dash-second,
+  .dash-legend i.dash-second { background: #9fbfd8; }
+  .dash-legend {
+    display: flex;
+    flex: none;
+    justify-content: center;
+    gap: 14px;
+    padding-top: 2px;
+    font-size: 13px;
+  }
+  .dash-legend i {
+    display: inline-block;
+    width: 11px;
+    height: 11px;
+    margin-right: 6px;
+    background: #2b78b0;
+  }
+  .dash-chart {
+    position: relative;
+    flex: 1;
+    min-height: 0;
+  }
+  .dash-chart > div {
+    position: absolute;
+    inset: 0;
+  }
 
   .noc {
     display: flex;
@@ -3069,10 +3294,6 @@
     height: 100%;
     background: var(--color-primary);
   }
-}
-@layer components {
-  .dash-device .info tbody > tr > * { padding: 3px 5px; }
-  .dash-device .info td { overflow-wrap: normal; }
 }
 
 /* ---- alarms (phase 14) ---- */

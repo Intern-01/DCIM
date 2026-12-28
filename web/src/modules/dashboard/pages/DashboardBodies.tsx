@@ -1,23 +1,27 @@
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useMemo } from "react";
-import { Link } from "react-router";
 
-import type { ModeThresholds } from "@/modules/visualization/colours";
+import { useLocationScope } from "@/app/layout/locations";
+import { protocolLabel } from "@/modules/monitoring/api";
 import { getTrend } from "@/modules/visualization/api";
+import type { ModeThresholds } from "@/modules/visualization/colours";
 import { errorMessage } from "@/shared/api/apiFetch";
-import { AXIS, CHART_COLORS, EChart } from "@/shared/charts/EChart";
-import { formatDateTime, formatNumber, humanize } from "@/shared/format";
+import { useCan } from "@/shared/api/session";
+import { formatNumber, formatValue, humanize } from "@/shared/format";
 import { classLabel } from "@/shared/itemClasses";
-import { LEVEL_COLOR, levelFor } from "@/shared/thresholds";
+import { levelFor } from "@/shared/thresholds";
 import type { Level } from "@/shared/thresholds";
-import { Box } from "@/shared/ui/Box";
-import { Led, StatusBadge, statusLevel } from "@/shared/ui/Status";
+import { Led, StatusBadge } from "@/shared/ui/Status";
+import { UsageBar } from "@/shared/ui/UsageBar";
+import { convertTemperature } from "@/shared/units";
 
 import {
-  DASHBOARD_REFRESH_MS, dashboardKey, getAlarmsDash, getEnvironment, getInventory, getOverview, getPowerDash, getSpace, sumKnown,
+  DASHBOARD_REFRESH_MS, byRow, dashboardKey, fillGroups, getAlarmsDash, getEnvironment, getInventory, getOverview, getPowerDash, getPowerTrend, getSpace, inletGroups,
+  lowLevel, modeLevel, sumKnown,
 } from "../api";
-import type { AlarmCounts, DeviceCounts, GeneratorTile, RackRow, TrendValue, UpsTile } from "../api";
-import { CoolingTable, CountBars, GeneratorBox, NoAlarmsYet, RackBars, RoomTable, StatTile, UpsBox, commLed } from "../components/widgets";
+import type { AlarmRow, CoolingTile, Count, GeneratorTile, RackRow, RoomTrend, TrendValue, UpsTile } from "../api";
+import { CountBar, DashBox, DashColumns, DashLines, StatTile, TrendChart } from "../components/widgets";
+import type { DashLine } from "../components/widgets";
 
 export interface BodyProps {
   locationId: number | null;
@@ -27,318 +31,189 @@ export interface BodyProps {
 }
 
 const live = { refetchInterval: DASHBOARD_REFRESH_MS, placeholderData: keepPreviousData };
+/** Figures that hardly change within a minute, and charts over hours. */
+const slow = { refetchInterval: 60_000, placeholderData: keepPreviousData };
+
+const STATUSES = ["installed", "planned", "powered_off", "storage", "archived"];
+const FREE_BLOCKS = [5, 10, 20, 30, 42];
+const NO_HISTORY = "No stored values";
+
+const pctOf = (part: number | null, whole: number | null) => (part !== null && whole ? (part / whole) * 100 : null);
+const whole = (v: number | null) => formatNumber(v, 0);
+const uText = (used: number, total: number) => `${whole(used)} / ${whole(total)} U`;
+/** By name as people count: FPDU-2 before FPDU-10. */
+const byName = <T extends { name: string }>(items: ReadonlyArray<T>) => [...items].sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
+const average = (values: Array<number | null>) => {
+  const known = values.filter((v): v is number => v !== null);
+  return known.length > 0 ? known.reduce((a, b) => a + b, 0) / known.length : null;
+};
+/** A temperature as a tile shows it: the figure and its unit apart, in the unit chosen in the user menu. */
+const degrees = (celsius: number | null) => {
+  const { value, unit } = convertTemperature(celsius ?? 0, "°C");
+  return { value: celsius === null ? "—" : formatNumber(value), unit };
+};
+const degreeUnit = () => degrees(0).unit;
+
+const onMap = (colour: "temperature" | "power" | "space", roomId?: number) => `/visualization?${roomId ? `room=${roomId}&` : ""}colour=${colour}`;
+const inTrends = (points: ReadonlyArray<number>, hours: number) => {
+  const range = { 1: "1h", 6: "6h", 24: "24h", 168: "7d", 720: "30d" }[hours] ?? "24h";
+  return points.length > 0 ? `/reports/trends?points=${points.slice(0, 20).join(",")}&range=${range}` : "/reports/trends";
+};
 
 function Loading({ error }: { error: unknown }) {
-  return <div className="box box-body table-empty">{error ? errorMessage(error) : "Loading…"}</div>;
+  return <div className="box dash-wait">{error ? errorMessage(error) : "Loading…"}</div>;
 }
 
-const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+// ---------------------------------------------------------------- lines that more than one tab shows
+const TROUBLE: Record<Level, number> = { crit: 0, warn: 1, off: 2, info: 2, ok: 2 };
 
-const pctOf = (part: number | null, whole: number | null) => (part !== null && whole ? Math.round((part / whole) * 1000) / 10 : null);
-
-function SourceBoxes({ ups, generators, thresholds }: { ups: UpsTile[]; generators: GeneratorTile[]; thresholds: ModeThresholds }) {
-  if (ups.length + generators.length === 0) return null;
-  return (
-    <div className="grid grid-cols-[repeat(auto-fit,minmax(330px,1fr))] gap-[15px]">
-      {ups.map((u) => <UpsBox key={u.itemId} ups={u} thresholds={thresholds} />)}
-      {generators.map((g) => <GeneratorBox key={g.itemId} gen={g} />)}
-    </div>
-  );
+/** UPS load and mode, generator fuel and state. Each opens on the Power page. */
+function sourceLines(ups: UpsTile[], generators: GeneratorTile[], thresholds: ModeThresholds): DashLine[] {
+  const state = (comm: string, text: string | null | undefined): { level: Level; text: string } =>
+    comm === "offline" ? { level: "crit", text: "Offline" } : text ? { level: modeLevel(text), text } : { level: "off", text: "No data" };
+  const lines = [
+    ...byName(ups).map((u) => {
+      const load = u.loadPct?.value ?? null;
+      return { id: u.itemId, name: u.name, room: u.room, share: load, bar: levelFor(load, thresholds.power), text: load === null ? "No data" : `Load ${whole(load)} %`, state: state(u.commStatus, u.mode?.text) };
+    }),
+    ...byName(generators).map((g) => {
+      const fuel = g.fuelPct?.value ?? null;
+      const s = state(g.commStatus, g.status?.text);
+      // a generator at rest is no news, one that runs does its job
+      const calm: Level | null = /stopped|standby|ready|off$/i.test(s.text) ? "off" : /running/i.test(s.text) ? "ok" : null;
+      return { id: g.itemId, name: g.name, room: g.room, share: fuel, bar: lowLevel(fuel), text: fuel === null ? "No data" : `Fuel ${whole(fuel)} %`, state: s.level === "crit" || calm === null ? s : { ...s, level: calm } };
+    }),
+  ];
+  return lines
+    .map((l, i) => ({ l, i }))
+    .sort((a, b) => TROUBLE[a.l.state.level] - TROUBLE[b.l.state.level] || a.i - b.i)
+    .map(({ l }) => ({
+      key: l.id,
+      to: `/power?item=${l.id}`,
+      title: l.room,
+      cells: [l.name, <UsageBar key="bar" text={l.text} pct={l.share ?? 0} level={l.bar} />, <StatusBadge key="state" level={l.state.level}>{l.state.text}</StatusBadge>],
+    }));
 }
 
-function DevicesTile({ d }: { d: DeviceCounts }) {
-  const enabled = d.total - d.disabled;
-  return (
-    <StatTile
-      label="Devices online"
-      value={enabled === 0 ? "—" : `${d.online} / ${enabled}`}
-      sub={d.offline > 0 ? `${d.offline} offline` : d.unknown > 0 ? `${d.unknown} unknown` : d.disabled > 0 ? `${d.disabled} disabled` : "All online"}
-      level={enabled === 0 ? undefined : d.offline > 0 ? "crit" : d.unknown > 0 ? "warn" : "ok"}
-      to="/monitoring"
-    />
-  );
+/** Bar of an inlet temperature: from 15 °C, where supply air starts, to 30 °C. */
+const inletShare = (celsius: number) => ((celsius - 15) / 15) * 100;
+
+const hottestLines = (racks: ReadonlyArray<RackRow>, thresholds: ModeThresholds): DashLine[] =>
+  racks
+    .filter((r) => r.maxInletC !== null)
+    .sort((a, b) => b.maxInletC! - a.maxInletC!)
+    .map((r) => ({
+      key: r.cabinetId,
+      to: `/monitoring?rack=${r.cabinetId}`,
+      title: r.room,
+      cells: [r.name, <UsageBar key="bar" text={formatValue(r.maxInletC, "°C")} pct={inletShare(r.maxInletC!)} level={levelFor(r.maxInletC, thresholds.temperature)} />],
+    }));
+
+const spaceLines = (racks: ReadonlyArray<RackRow>, thresholds: ModeThresholds): DashLine[] =>
+  racks.map((r) => ({
+    key: r.cabinetId,
+    to: `/assets/${r.cabinetId}`,
+    title: r.room,
+    cells: [r.name, <UsageBar key="bar" text={uText(r.usedU, r.totalU)} pct={r.usedPct} level={levelFor(r.usedPct, thresholds.space)} />],
+  }));
+
+const alarmLines = (alarms: ReadonlyArray<AlarmRow>): DashLine[] =>
+  [...alarms]
+    .sort((a, b) => Number(b.severity === "critical") - Number(a.severity === "critical"))
+    .map((a) => {
+      // the message starts with the name, which has its own place on the line
+      const text = a.itemName && a.message.startsWith(`${a.itemName} `) ? a.message.slice(a.itemName.length + 1) : a.message;
+      return { key: a.id, to: a.itemId ? `/assets/${a.itemId}` : "/events/active", title: a.message, cells: [<StatusBadge key="severity" status={a.severity} />, a.itemName ?? "—", text] };
+    });
+
+const FillColumns = ({ racks, to }: { racks: RackRow[]; to: string }) => (
+  <DashColumns label="Racks by space used" empty="No racks" columns={racks.length === 0 ? [] : fillGroups(racks).map((g) => ({ key: g.label, label: g.label, to, bars: [{ value: g.count, text: whole(g.count) }] }))} />
+);
+
+/** One line per room that has values. */
+const roomSeries = (trends: ReadonlyArray<RoomTrend> | undefined, of: (t: RoomTrend) => TrendValue[], convert: (v: number) => number = (v) => v) =>
+  (trends ?? []).map((t) => ({ name: t.name, values: of(t).map((v) => ({ ts: v.ts, value: convert(v.avg) })) })).filter((s) => s.values.length > 0);
+const toDegrees = (celsius: number) => convertTemperature(celsius, "°C").value;
+
+function coolingTile(units: ReadonlyArray<CoolingTile>, to: string) {
+  const on = units.filter(isOn).length;
+  return <StatTile label="Cooling units on" value={units.length === 0 ? "—" : `${on} / ${units.length}`} sub={units.length === 0 ? "None" : on === units.length ? "All on" : `${units.length - on} not on`} level={units.length === 0 ? undefined : on === units.length ? "ok" : "warn"} to={to} />;
+}
+const isOn = (c: CoolingTile) => c.commStatus !== "offline" && (c.status?.value ?? 0) !== 0;
+
+function hottestTile(rack: RackRow | undefined, thresholds: ModeThresholds) {
+  const t = degrees(rack?.maxInletC ?? null);
+  return <StatTile label="Hottest rack" {...t} sub={rack?.name ?? "No data"} level={rack ? levelFor(rack.maxInletC, thresholds.temperature) : undefined} to={rack ? `/monitoring?rack=${rack.cabinetId}` : "/monitoring"} />;
 }
 
-function AlarmsTile({ a }: { a: AlarmCounts }) {
-  return (
-    <StatTile
-      label="Active alarms"
-      value={a.active}
-      sub={!a.anyEver ? "No alarms yet" : a.critical > 0 ? `${a.critical} critical` : `${a.unacknowledged} unacknowledged`}
-      level={a.critical > 0 ? "crit" : a.warning > 0 ? "warn" : "ok"}
-      to="/dashboard/alarms"
-    />
-  );
+function loadTile(kw: number | null, limit: number | null, thresholds: ModeThresholds, to: string) {
+  const pct = pctOf(kw, limit);
+  return <StatTile label="IT load" value={whole(kw)} unit="kW" sub={pct === null ? undefined : `${whole(pct)} % of ${whole(limit)} kW`} level={pct === null ? undefined : levelFor(pct, thresholds.power)} to={to} />;
 }
 
-/** Overview: UPS and generator first (grey space), then the totals, rooms, cooling and the hottest racks. */
+/** Measured load of the racks over time, as one line. */
+function LoadChart({ locationId, hours }: { locationId: number | null; hours: number }) {
+  const trend = useQuery({ queryKey: dashboardKey("power-trend", locationId, hours), queryFn: ({ signal }) => getPowerTrend(locationId, hours, signal), ...slow });
+  const series = useMemo(() => [{ name: "IT load", values: (trend.data?.values ?? []).map((v) => ({ ts: v.ts, value: v.kw })) }], [trend.data]);
+  return <TrendChart series={series} unit="kW" zero label={`IT load, last ${hours} h`} empty={trend.isPending ? "Loading…" : trend.isError ? errorMessage(trend.error) : NO_HISTORY} />;
+}
+
+// ---------------------------------------------------------------- the five tabs
+/** Overview: the state of everything, last 24 hours. Its boxes lead to the other tabs and pages. */
 export function OverviewBody({ locationId, thresholds }: BodyProps) {
   const { data, error } = useQuery({ queryKey: dashboardKey("overview", locationId), queryFn: ({ signal }) => getOverview(locationId, signal), ...live });
+  const alarms = useQuery({ queryKey: dashboardKey("alarms", locationId), queryFn: ({ signal }) => getAlarmsDash(locationId, signal), ...live });
+  const space = useQuery({ queryKey: dashboardKey("space", locationId), queryFn: ({ signal }) => getSpace(locationId, signal), ...slow });
+  const env = useQuery({ queryKey: dashboardKey("environment", locationId, 24), queryFn: ({ signal }) => getEnvironment(locationId, 24, signal), ...slow });
+  const temperature = useMemo(() => roomSeries(env.data?.trends, (t) => t.temperature, toDegrees), [env.data]);
   if (!data) return <Loading error={error} />;
-  const loadPct = pctOf(data.measuredKw, data.capacityKw);
+  const a = data.alarms;
+  const d = data.devices;
+  const enabled = d.total - d.disabled;
   return (
-    <div className="grid gap-[15px]">
-      <SourceBoxes ups={data.ups} generators={data.generators} thresholds={thresholds} />
-      <div className="grid grid-cols-6 gap-[15px]">
-        <StatTile label="Racks" value={data.racks} sub={plural(data.items, "item")} to="/assets?class=cabinet" />
+    <div className="dash">
+      <div className="dash-tiles">
+        <StatTile label="Active alarms" value={a.active} sub={a.critical > 0 ? `${a.critical} critical` : a.warning > 0 ? `${a.warning} warning` : a.anyEver ? "None" : "No alarms yet"} level={a.critical > 0 ? "crit" : a.warning > 0 ? "warn" : "ok"} to="/events/active" />
+        {hottestTile(data.hottestRacks[0], thresholds)}
+        {loadTile(data.measuredKw, data.capacityKw, thresholds, "/dashboard/power")}
+        <StatTile label="Space used" value={whole(data.usedPct)} unit="%" sub={`${whole(data.usedU)} of ${whole(data.totalU)} U`} level={data.totalU === 0 ? undefined : levelFor(data.usedPct, thresholds.space)} to="/dashboard/space" />
+        {coolingTile(data.cooling, "/dashboard/environment")}
         <StatTile
-          label="Space used"
-          value={data.totalU === 0 ? "—" : formatNumber(data.usedPct)}
-          unit={data.totalU === 0 ? undefined : "%"}
-          sub={data.totalU === 0 ? "No racks" : `${data.usedU} / ${data.totalU} U`}
-          level={data.totalU === 0 ? undefined : levelFor(data.usedPct, thresholds.space)}
-          to="/dashboard/space"
+          label="Devices online"
+          value={enabled === 0 ? "—" : `${whole(d.online)} / ${whole(enabled)}`}
+          sub={enabled === 0 ? "None" : d.offline > 0 ? `${d.offline} offline` : d.unknown > 0 ? `${d.unknown} not read yet` : "All online"}
+          level={enabled === 0 ? undefined : d.offline > 0 ? "crit" : d.unknown > 0 ? "warn" : "ok"}
+          to="/monitoring"
         />
-        <StatTile
-          label="IT load measured"
-          value={formatNumber(data.measuredKw)}
-          unit="kW"
-          sub={data.capacityKw ? `Limit ${formatNumber(data.capacityKw, 0)} kW` : "No rack limits"}
-          level={loadPct === null ? undefined : levelFor(loadPct, thresholds.power)}
-          to="/dashboard/power"
-        />
-        <StatTile label="IT load budget" value={formatNumber(data.budgetKw)} unit="kW" sub={data.capacityKw ? `${formatNumber(pctOf(data.budgetKw, data.capacityKw))} % of limit` : "\u00a0"} />
-        <DevicesTile d={data.devices} />
-        <AlarmsTile a={data.alarms} />
       </div>
-      <div className="grid grid-cols-2 items-start gap-[15px]">
-        <div className="grid gap-[15px]">
-          <Box title="Rooms" flush tools={<Link to="/dashboard/environment" className="text-[14px]">Environment</Link>}>
-            <RoomTable rooms={data.rooms} thresholds={thresholds} />
-          </Box>
-          <Box title="Cooling units" flush>
-            <CoolingTable units={data.cooling} />
-          </Box>
-        </div>
-        <Box title="Hottest racks" tools={<span className="text-muted text-[14px]">Inlet °C</span>}>
-          {data.hottestRacks.length === 0 ? (
-            <div className="table-empty">No inlet sensors</div>
-          ) : (
-            <RackBars racks={data.hottestRacks} metric="inlet" thresholds={thresholds} height={250} label="Hottest racks by inlet temperature" />
-          )}
-        </Box>
+      <div className="dash-boxes">
+        <DashBox title="UPS and generators" to="/power" page="Power">
+          <DashLines label="UPS and generators" lines={sourceLines(data.ups, data.generators, thresholds)} columns="fit-content(36%) minmax(0,1fr) max-content" empty="No UPS or generator" more="/power" />
+        </DashBox>
+        <DashBox title="Power, 24 h (kW)" to="/dashboard/power" page="Power">
+          <LoadChart locationId={locationId} hours={24} />
+        </DashBox>
+        <DashBox title="Alarms" to="/events/active" page="Events">
+          <DashLines label="Alarms" top lines={alarmLines(alarms.data?.recent ?? [])} columns="max-content fit-content(36%) minmax(0,1fr)" empty={alarms.isPending ? "Loading…" : "No active alarms"} />
+        </DashBox>
+        <DashBox title="Racks by space used" to="/dashboard/space" page="Space">
+          <FillColumns racks={space.data?.racks ?? []} to="/dashboard/space" />
+        </DashBox>
+        <DashBox title={`Temperature, 24 h (${degreeUnit()})`} to="/dashboard/environment" page="Environment">
+          <TrendChart series={temperature} unit={degreeUnit()} label="Room temperature, last 24 h" empty={env.isPending ? "Loading…" : NO_HISTORY} />
+        </DashBox>
+        <DashBox title="Hottest racks" to="/dashboard/environment" page="Environment">
+          <DashLines label="Hottest racks" top lines={hottestLines(data.hottestRacks, thresholds)} empty="No rack sensors" />
+        </DashBox>
       </div>
     </div>
   );
 }
 
-const STATUS_ORDER = ["installed", "planned", "powered_off", "storage", "archived"];
-
-/** Inventory: counts by class, status, room and make; class × status; devices by protocol. */
-export function InventoryBody({ locationId }: BodyProps) {
-  const { data, error } = useQuery({ queryKey: dashboardKey("inventory", locationId), queryFn: ({ signal }) => getInventory(locationId, signal), ...live });
-  const statusPie = useMemo(
-    () => ({
-      tooltip: { trigger: "item", formatter: "{b}: {c} ({d} %)" },
-      legend: { orient: "vertical", right: 0, top: "middle" },
-      series: [
-        {
-          type: "pie",
-          radius: ["45%", "72%"],
-          center: ["36%", "50%"],
-          label: { show: false },
-          data: [...(data?.byStatus ?? [])]
-            .sort((a, b) => STATUS_ORDER.indexOf(a.key) - STATUS_ORDER.indexOf(b.key))
-            .map((s) => ({ name: humanize(s.key), value: s.count, itemStyle: { color: LEVEL_COLOR[statusLevel(s.key)] } })),
-        },
-      ],
-    }),
-    [data],
-  );
-  const protocolPie = useMemo(
-    () => ({
-      tooltip: { trigger: "item", formatter: "{b}: {c} ({d} %)" },
-      legend: { orient: "vertical", right: 0, top: "middle" },
-      series: [
-        {
-          type: "pie",
-          radius: ["45%", "72%"],
-          center: ["36%", "50%"],
-          label: { show: false },
-          data: (data?.devicesByProtocol ?? []).map((p) => ({ name: p.key === "snmp" ? "SNMP" : p.key === "modbus" ? "Modbus TCP" : p.key === "bacnet" ? "BACnet/IP" : p.key, value: p.count })),
-        },
-      ],
-    }),
-    [data],
-  );
-  if (!data) return <Loading error={error} />;
-  const count = (k: string) => data.byStatus.find((s) => s.key === k)?.count ?? 0;
-  return (
-    <div className="grid gap-[15px]">
-      <div className="grid grid-cols-6 gap-[15px]">
-        <StatTile label="Items" value={data.items} sub={plural(data.byClass.length, "class", "classes")} to="/assets" />
-        <StatTile label="Installed" value={count("installed")} level="ok" to="/assets?status=installed" />
-        <StatTile label="Planned" value={count("planned")} level="info" to="/assets?status=planned" />
-        <StatTile label="Powered off" value={count("powered_off")} level={count("powered_off") > 0 ? "warn" : undefined} to="/assets?status=powered_off" />
-        <StatTile label="Storage" value={count("storage")} sub={`${count("archived")} archived`} to="/assets?status=storage" />
-        <DevicesTile d={data.devices} />
-      </div>
-      <div className="grid grid-cols-3 items-start gap-[15px]">
-        <Box title="By class">
-          <CountBars rows={data.byClass} label="Items by class" format={classLabel} />
-        </Box>
-        <Box title="By status">
-          <EChart option={statusPie} height={220} label="Items by status" />
-        </Box>
-        <Box title="By room">
-          <CountBars rows={data.byRoom} label="Items by room" color={CHART_COLORS[2]} />
-        </Box>
-      </div>
-      <div className="grid grid-cols-[minmax(0,3fr)_minmax(0,2fr)_minmax(0,2fr)] items-start gap-[15px]">
-        <Box title="Class and status" flush>
-          <table className="table table-bordered" aria-label="Class and status">
-            <thead>
-              <tr>
-                <th>Class</th>
-                <th className="text-right">Installed</th>
-                <th className="text-right">Planned</th>
-                <th className="text-right">Powered off</th>
-                <th className="text-right">Storage</th>
-                <th className="text-right">Archived</th>
-                <th className="text-right">Total</th>
-              </tr>
-            </thead>
-            <tbody>
-              {data.classStatus.map((c) => (
-                <tr key={c.itemClass}>
-                  <td>
-                    <Link to={`/assets?class=${c.itemClass}`}>{classLabel(c.itemClass)}</Link>
-                  </td>
-                  {[c.installed, c.planned, c.poweredOff, c.storage, c.archived].map((n, i) => (
-                    <td key={i} className="text-right tabular-nums">{n || <span className="text-muted">0</span>}</td>
-                  ))}
-                  <td className="text-right font-semibold tabular-nums">{c.installed + c.planned + c.poweredOff + c.storage + c.archived}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </Box>
-        <Box title="Top makes">
-          {data.byMake.length === 0 ? <div className="table-empty">No models</div> : <CountBars rows={data.byMake} label="Items by make, top 10" color={CHART_COLORS[3]} />}
-        </Box>
-        <Box title="Devices by protocol">
-          {data.devicesByProtocol.length === 0 ? <div className="table-empty">No devices</div> : <EChart option={protocolPie} height={220} label="Device connections by protocol" />}
-        </Box>
-      </div>
-    </div>
-  );
-}
-
-/** Space: U used / reserved / free per rack and per room. */
-export function SpaceBody({ locationId, thresholds }: BodyProps) {
-  const { data, error } = useQuery({ queryKey: dashboardKey("space", locationId), queryFn: ({ signal }) => getSpace(locationId, signal), ...live });
-  const byUse = useMemo(() => [...(data?.racks ?? [])].sort((a, b) => b.usedPct - a.usedPct || a.name.localeCompare(b.name)), [data]);
-  if (!data) return <Loading error={error} />;
-  const largest = data.racks.reduce<RackRow | null>((best, r) => (best === null || r.largestFreeBlockU > best.largestFreeBlockU ? r : best), null);
-  return (
-    <div className="grid gap-[15px]">
-      <div className="grid grid-cols-6 gap-[15px]">
-        <StatTile label="Racks" value={data.racks.length} sub={plural(data.rooms.length, "room")} />
-        <StatTile label="Total" value={data.totalU} unit="U" />
-        <StatTile label="Used" value={data.usedU} unit="U" sub={`${formatNumber(data.usedPct)} %`} level={levelFor(data.usedPct, thresholds.space)} />
-        <StatTile label="Reserved" value={data.reservedU} unit="U" level={data.reservedU > 0 ? "info" : undefined} />
-        <StatTile label="Free" value={data.freeU} unit="U" sub={data.totalU ? `${formatNumber(100 * (data.freeU / data.totalU))} %` : "\u00a0"} />
-        <StatTile label="Largest free block" value={largest?.largestFreeBlockU ?? "—"} unit={largest ? "U" : undefined} sub={largest?.name} />
-      </div>
-      <Box title="U per rack">
-        {data.racks.length === 0 ? <div className="table-empty">No racks</div> : <RackBars racks={data.racks} metric="space" thresholds={thresholds} height={290} label="U used, reserved and free per rack" />}
-      </Box>
-      <div className="grid grid-cols-[minmax(0,2fr)_minmax(0,3fr)] items-start gap-[15px]">
-        <Box title="Rooms" flush>
-          <table className="table table-bordered" aria-label="Space by room">
-            <thead>
-              <tr>
-                <th>Room</th>
-                <th className="text-right">Racks</th>
-                <th className="text-right">Total U</th>
-                <th className="text-right">Used</th>
-                <th className="text-right">Reserved</th>
-                <th className="text-right">Free</th>
-                <th className="text-right">Used %</th>
-              </tr>
-            </thead>
-            <tbody>
-              {data.rooms.map((r) => (
-                <tr key={r.locationId}>
-                  <td>{r.name}</td>
-                  <td className="text-right tabular-nums">{r.racks}</td>
-                  <td className="text-right tabular-nums">{r.totalU}</td>
-                  <td className="text-right tabular-nums">{r.usedU}</td>
-                  <td className="text-right tabular-nums">{r.reservedU}</td>
-                  <td className="text-right tabular-nums">{r.freeU}</td>
-                  <td className="text-right tabular-nums">
-                    <StatusBadge level={levelFor(r.usedPct, thresholds.space)}>{formatNumber(r.usedPct)} %</StatusBadge>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </Box>
-        <Box title="Racks by space used" flush className="max-h-[420px] overflow-auto">
-          <table className="table table-bordered table-hover" aria-label="Racks by space used">
-            <thead>
-              <tr>
-                <th>Rack</th>
-                <th>Room</th>
-                <th>Row</th>
-                <th className="text-right">Used U</th>
-                <th className="text-right">Reserved</th>
-                <th className="text-right">Free</th>
-                <th className="text-right">Largest block</th>
-                <th className="text-right">Used %</th>
-              </tr>
-            </thead>
-            <tbody>
-              {byUse.map((r) => (
-                <tr key={r.cabinetId}>
-                  <td>
-                    <Link to={`/assets/${r.cabinetId}`}>{r.name}</Link>
-                  </td>
-                  <td>{r.room}</td>
-                  <td>{r.rowName ?? "—"}</td>
-                  <td className="text-right tabular-nums">{r.usedU} / {r.totalU}</td>
-                  <td className="text-right tabular-nums">{r.reservedU}</td>
-                  <td className="text-right tabular-nums">{r.freeU - r.reservedU}</td>
-                  <td className="text-right tabular-nums">{r.largestFreeBlockU}</td>
-                  <td className="text-right">
-                    <StatusBadge level={levelFor(r.usedPct, thresholds.space)}>{formatNumber(r.usedPct)} %</StatusBadge>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </Box>
-      </div>
-    </div>
-  );
-}
-
-function TrendChart({ series, unit, label, height = 240 }: { series: Array<{ name: string; values: TrendValue[] }>; unit: string; label: string; height?: number }) {
-  const option = useMemo(
-    () => ({
-      grid: { left: 48, right: 16, top: 36, bottom: 28 },
-      legend: { top: 0, right: 0, type: "scroll" },
-      tooltip: { trigger: "axis", valueFormatter: (v: number | null) => (v === null ? "—" : `${formatNumber(v)} ${unit}`) },
-      xAxis: { type: "time", ...AXIS, axisLabel: { ...AXIS.axisLabel, hideOverlap: true } },
-      yAxis: { type: "value", name: unit, scale: true, ...AXIS },
-      series: series.map((s) => ({
-        name: s.name,
-        type: "line",
-        showSymbol: false,
-        lineStyle: { width: 1.6 },
-        data: s.values.map((v) => [v.ts, v.avg]),
-      })),
-    }),
-    [series, unit],
-  );
-  if (series.every((s) => s.values.length === 0)) return <div className="table-empty">No stored values in this range</div>;
-  return <EChart option={option} height={height} label={label} />;
-}
-
-/** Power: UPS / generator readings, floor PDUs, UPS load trend, rack budget vs measured kW. */
+/** Power: load, budget and UPS output, with the two charts over the chosen range. */
 export function PowerBody({ locationId, thresholds, hours }: BodyProps) {
   const { data, error } = useQuery({ queryKey: dashboardKey("power", locationId), queryFn: ({ signal }) => getPowerDash(locationId, signal), ...live });
-  const loadIds = useMemo(() => (data?.ups ?? []).map((u) => u.loadPct?.pointId).filter((id): id is number => typeof id === "number"), [data]);
+  const loadIds = (data?.ups ?? []).map((u) => u.loadPct?.pointId).filter((id): id is number => typeof id === "number").slice(0, 20);
   const trend = useQuery({
     queryKey: ["dashboard", "ups-trend", loadIds, hours],
     queryFn: ({ signal }) => {
@@ -346,186 +221,269 @@ export function PowerBody({ locationId, thresholds, hours }: BodyProps) {
       return getTrend(loadIds, new Date(to.getTime() - hours * 3_600_000), to, signal);
     },
     enabled: loadIds.length > 0,
-    refetchInterval: 60_000,
-    placeholderData: keepPreviousData,
+    ...slow,
   });
-  const upsSeries = useMemo(
-    () => (trend.data?.series ?? []).map((s) => ({ name: s.itemName, values: s.values.filter((v) => v.avg !== null).map((v) => ({ ts: v.ts, avg: v.avg!, min: v.min ?? v.avg!, max: v.max ?? v.avg! })) })),
-    [trend.data],
-  );
+  const upsSeries = useMemo(() => (trend.data?.series ?? []).map((s) => ({ name: s.itemName, values: s.values.flatMap((v) => (v.avg === null ? [] : [{ ts: v.ts, value: v.avg }])) })), [trend.data]);
   if (!data) return <Loading error={error} />;
+
   const upsKw = sumKnown(data.ups.map((u) => u.outputKw?.value));
   const upsRating = sumKnown(data.ups.map((u) => u.ratingKw));
-  const measuredPct = pctOf(data.measuredKw, data.limitKw);
+  const upsPct = pctOf(upsKw, upsRating);
+  const budgetPct = pctOf(data.budgetKw, data.limitKw);
+  // measured where a rack is metered, its budget otherwise: as the floor map colours it
+  const loads = data.racks.flatMap((r) => (r.measuredPct ?? r.budgetPct) === null ? [] : [{ rack: r, pct: (r.measuredPct ?? r.budgetPct)! }]);
+  const over = loads.filter((l) => l.pct >= thresholds.power.warn);
+  const highest = [...loads].sort((a, b) => b.pct - a.pct);
+  const outputs = data.ups.map((u) => u.outputKw?.pointId).filter((id): id is number => typeof id === "number");
+  const pdus = byName(data.floorPdus).map((p) => ({ ...p, load: p.kw?.value ?? null }));
+  const mostKw = Math.max(0, ...pdus.map((p) => p.load ?? 0));
   return (
-    <div className="grid gap-[15px]">
-      <SourceBoxes ups={data.ups} generators={data.generators} thresholds={thresholds} />
-      <div className="grid grid-cols-5 gap-[15px]">
-        <StatTile label="UPS output" value={formatNumber(upsKw)} unit="kW" sub={upsRating ? `${formatNumber(pctOf(upsKw, upsRating))} % of ${formatNumber(upsRating, 0)} kW` : "\u00a0"} level={levelFor(pctOf(upsKw, upsRating), thresholds.power)} />
-        <StatTile label="Rack load measured" value={formatNumber(data.measuredKw)} unit="kW" sub={measuredPct === null ? "\u00a0" : `${formatNumber(measuredPct)} % of limit`} level={measuredPct === null ? undefined : levelFor(measuredPct, thresholds.power)} />
-        <StatTile label="Rack budget" value={formatNumber(data.budgetKw)} unit="kW" sub={data.limitKw ? `${formatNumber(pctOf(data.budgetKw, data.limitKw))} % of limit` : "\u00a0"} />
-        <StatTile label="Rack limits" value={formatNumber(data.limitKw, 0)} unit="kW" sub={plural(data.racks.filter((r) => r.limitKw !== null).length, "rack")} />
-        <StatTile label="Power chain warnings" value={data.powerWarnings} level={data.powerWarnings > 0 ? "warn" : "ok"} sub={data.powerWarnings > 0 ? "Power › power chain" : "None"} to="/power" />
+    <div className="dash">
+      <div className="dash-tiles">
+        {loadTile(data.measuredKw, data.limitKw, thresholds, onMap("power"))}
+        <StatTile label="Power budget" value={whole(data.budgetKw)} unit="kW" sub={budgetPct === null ? undefined : `${whole(budgetPct)} % of ${whole(data.limitKw)} kW`} to="/power" />
+        <StatTile label="UPS output" value={whole(upsKw)} unit="kW" sub={upsPct === null ? undefined : `${whole(upsPct)} % of ${whole(upsRating)} kW`} level={upsPct === null ? undefined : levelFor(upsPct, thresholds.power)} to="/power" />
+        <StatTile label="Racks over warning" value={over.length} sub={`of ${loads.length} racks`} level={loads.length === 0 ? undefined : over.some((l) => l.pct >= thresholds.power.crit) ? "crit" : over.length > 0 ? "warn" : "ok"} to={onMap("power")} />
+        <StatTile label="Power warnings" value={data.powerWarnings} sub={data.powerWarnings > 0 ? undefined : "None"} level={data.powerWarnings > 0 ? "warn" : "ok"} to="/power" />
       </div>
-      <div className="grid grid-cols-2 items-start gap-[15px]">
-        <Box title="UPS load" tools={<span className="text-muted text-[14px]">{trend.data ? `Bucket ${trend.data.bucket}` : ""}</span>}>
-          {loadIds.length === 0 ? <div className="table-empty">No UPS load points</div> : trend.isError ? <div className="table-empty">{errorMessage(trend.error)}</div> : <TrendChart series={upsSeries} unit="%" label={`UPS load, last ${hours} h`} />}
-        </Box>
-        <Box title="Floor PDUs" flush>
-          <table className="table table-bordered" aria-label="Floor PDUs">
-            <thead>
-              <tr>
-                <th>PDU</th>
-                <th>Room</th>
-                <th className="text-right">kW</th>
-                <th className="text-right">Load %</th>
-                <th className="text-right">Current A</th>
-                <th className="text-right">Voltage V</th>
-                <th className="text-right">Energy kWh</th>
-              </tr>
-            </thead>
-            <tbody>
-              {data.floorPdus.length === 0 ? (
-                <tr>
-                  <td colSpan={7} className="table-empty">No floor PDUs</td>
-                </tr>
-              ) : (
-                data.floorPdus.map((p) => {
-                  const pct = pctOf(p.kw?.value ?? null, p.ratingKw);
-                  return (
-                    <tr key={p.itemId}>
-                      <td>
-                        <span className="inline-flex items-center gap-2">
-                          {commLed(p.commStatus)}
-                          <Link to={`/assets/${p.itemId}`}>{p.name}</Link>
-                        </span>
-                      </td>
-                      <td>{p.room}</td>
-                      <td className="text-right tabular-nums">{formatNumber(p.kw?.value)}</td>
-                      <td className="text-right">{pct === null ? "—" : <StatusBadge level={levelFor(pct, thresholds.power)}>{formatNumber(pct)} %</StatusBadge>}</td>
-                      <td className="text-right tabular-nums">{formatNumber(p.currentA?.value)}</td>
-                      <td className="text-right tabular-nums">{formatNumber(p.voltageV?.value, 0)}</td>
-                      <td className="text-right tabular-nums">{formatNumber(p.kwh?.value, 0)}</td>
-                    </tr>
-                  );
-                })
-              )}
-            </tbody>
-          </table>
-        </Box>
+      <div className="dash-boxes">
+        <DashBox title="Power (kW)" to={inTrends(outputs, hours)} page="Reports">
+          <LoadChart locationId={locationId} hours={hours} />
+        </DashBox>
+        <DashBox title="UPS load (%)" to={inTrends(loadIds, hours)} page="Reports">
+          <TrendChart series={upsSeries} unit="%" label={`UPS load, last ${hours} h`} empty={loadIds.length === 0 ? "No UPS readings" : trend.isPending ? "Loading…" : trend.isError ? errorMessage(trend.error) : NO_HISTORY} />
+        </DashBox>
+        <DashBox title="UPS and generators" to="/power" page="Power">
+          <DashLines label="UPS and generators" lines={sourceLines(data.ups, data.generators, thresholds)} columns="fit-content(36%) minmax(0,1fr) max-content" empty="No UPS or generator" more="/power" />
+        </DashBox>
+        <DashBox title="Power by row (kW)" to={onMap("power")} page="Visualization">
+          <DashColumns
+            label="Power by row"
+            empty="No rows"
+            legend={[{ label: "Measured" }, { label: "Budget", tone: "second" }]}
+            columns={byRow(data.racks).map((r) => {
+              const kw = sumKnown(r.racks.map((x) => x.measuredKw));
+              const budget = r.racks.reduce((n, x) => n + x.budgetKw, 0);
+              return { key: r.key, label: r.name, to: onMap("power", r.roomId), title: `${r.room}: ${formatValue(kw, "kW")} measured, ${formatValue(budget, "kW")} budget`, bars: [{ value: kw }, { value: budget, tone: "second" as const }] };
+            })}
+          />
+        </DashBox>
+        <DashBox title="Floor PDUs (kW)" to="/power" page="Power">
+          <DashLines
+            label="Floor PDUs"
+            empty="No floor PDUs"
+            more="/power"
+            lines={pdus.map((p) => ({ key: p.itemId, to: `/power?item=${p.itemId}`, title: p.room, cells: [p.name, <CountBar key="bar" value={p.load ?? 0} max={mostKw} text={formatNumber(p.load)} />] }))}
+          />
+        </DashBox>
+        <DashBox title="Highest load racks" to="/power" page="Power">
+          <DashLines
+            label="Highest load racks"
+            top
+            empty="No rack readings"
+            lines={highest.map(({ rack: r, pct }) => ({
+              key: r.cabinetId,
+              to: `/power?rack=${r.cabinetId}`,
+              title: r.room,
+              cells: [r.name, <UsageBar key="bar" text={`${formatNumber(r.measuredKw ?? r.budgetKw, 2)} / ${formatNumber(r.limitKw)} kW`} pct={pct} level={levelFor(pct, thresholds.power)} />],
+            }))}
+          />
+        </DashBox>
       </div>
-      <Box title="Rack budget, measured and limit kW">
-        {data.racks.length === 0 ? <div className="table-empty">No racks</div> : <RackBars racks={data.racks} metric="power" thresholds={thresholds} height={290} label="Budget and measured kW per rack against its limit" />}
-      </Box>
     </div>
   );
 }
 
-/** Environment: room temperature / humidity now and over the range, rack inlets, cooling units. */
+/** Environment: rooms and rack inlets, cooling units, with the two charts over the chosen range. */
 export function EnvironmentBody({ locationId, thresholds, hours }: BodyProps) {
-  const { data, error } = useQuery({
-    queryKey: dashboardKey("environment", locationId, hours),
-    queryFn: ({ signal }) => getEnvironment(locationId, hours, signal),
-    ...live,
-    refetchInterval: 60_000,
-  });
-  const temps = useMemo(() => (data?.trends ?? []).map((t) => ({ name: t.name, values: t.temperature })), [data]);
-  const hums = useMemo(() => (data?.trends ?? []).map((t) => ({ name: t.name, values: t.humidity })), [data]);
+  const { data, error } = useQuery({ queryKey: dashboardKey("environment", locationId, hours), queryFn: ({ signal }) => getEnvironment(locationId, hours, signal), ...slow });
+  const temperature = useMemo(() => roomSeries(data?.trends, (t) => t.temperature, toDegrees), [data]);
+  const humidity = useMemo(() => roomSeries(data?.trends, (t) => t.humidity), [data]);
   if (!data) return <Loading error={error} />;
-  const inlets = data.racks.map((r) => r.maxInletC).filter((v): v is number => v !== null);
-  const over = data.racks.filter((r) => r.maxInletC !== null && r.maxInletC >= thresholds.temperature.warn).length;
-  const sensors = data.rooms.reduce((n, r) => n + r.sensorCount, 0);
-  const avg = (vals: Array<number | null>) => {
-    const k = vals.filter((v): v is number => v !== null);
-    return k.length ? k.reduce((a, b) => a + b, 0) / k.length : null;
-  };
-  const cracOn = data.cooling.filter((c) => (c.status?.value ?? 0) !== 0).length;
-  const hottest = inlets.length ? Math.max(...inlets) : null;
-  const level: Level = levelFor(hottest, thresholds.temperature);
+  const limits = thresholds.temperature;
+  const racks = data.racks.filter((r) => r.maxInletC !== null);
+  const over = racks.filter((r) => r.maxInletC! >= limits.warn);
+  const room = degrees(average(data.rooms.map((r) => r.avgTempC)));
+  const edge = (celsius: number) => String(Math.round(toDegrees(celsius) * 10) / 10);
+  const rows = byRow(racks).map((r) => ({ ...r, hottest: Math.max(...r.racks.map((x) => x.maxInletC!)) }));
+  const several = data.rooms.length > 1 ? "Average of rooms" : "Average";
   return (
-    <div className="grid gap-[15px]">
-      <div className="grid grid-cols-6 gap-[15px]">
-        <StatTile label="Room temperature" value={formatNumber(avg(data.rooms.map((r) => r.avgTempC)))} unit="°C" sub="Average of rooms" />
-        <StatTile label="Hottest inlet" value={formatNumber(hottest)} unit="°C" sub={data.racks.find((r) => r.maxInletC === hottest)?.name} level={hottest === null ? undefined : level} />
-        <StatTile label="Racks over warning" value={over} sub={`Inlet ≥ ${thresholds.temperature.warn} °C`} level={over > 0 ? "warn" : "ok"} />
-        <StatTile label="Humidity" value={formatNumber(avg(data.rooms.map((r) => r.avgHumidityPct)))} unit="% RH" sub="Average of rooms" />
-        <StatTile label="Sensors" value={sensors} sub={plural(data.rooms.length, "room")} />
-        <StatTile label="Cooling units on" value={`${cracOn} / ${data.cooling.length}`} level={data.cooling.length === 0 ? undefined : cracOn === data.cooling.length ? "ok" : "warn"} />
+    <div className="dash">
+      <div className="dash-tiles">
+        <StatTile label="Room temperature" {...room} sub={several} to={inTrends(data.temperaturePoints, hours)} />
+        <StatTile label="Humidity" value={formatNumber(average(data.rooms.map((r) => r.avgHumidityPct)))} unit="% RH" sub={several} to={inTrends(data.humidityPoints, hours)} />
+        {hottestTile(racks[0], thresholds)}
+        <StatTile label="Racks over warning" value={over.length} sub={`of ${racks.length} racks`} level={racks.length === 0 ? undefined : over.some((r) => r.maxInletC! >= limits.crit) ? "crit" : over.length > 0 ? "warn" : "ok"} to={onMap("temperature")} />
+        {coolingTile(data.cooling, "/monitoring")}
       </div>
-      <div className="grid grid-cols-2 items-start gap-[15px]">
-        <Box title="Room temperature" tools={<span className="text-muted text-[14px]">Bucket {data.bucket}</span>}>
-          <TrendChart series={temps} unit="°C" label={`Room temperature, last ${hours} h`} />
-        </Box>
-        <Box title="Room humidity" tools={<span className="text-muted text-[14px]">Bucket {data.bucket}</span>}>
-          <TrendChart series={hums} unit="% RH" label={`Room humidity, last ${hours} h`} />
-        </Box>
-      </div>
-      <Box title="Rack inlet temperature" tools={<span className="text-muted text-[14px]">Hottest front sensor</span>}>
-        {inlets.length === 0 ? (
-          <div className="table-empty">No inlet sensors</div>
-        ) : (
-          <RackBars racks={data.racks.filter((r) => r.maxInletC !== null)} metric="inlet" thresholds={thresholds} height={270} label="Hottest inlet temperature per rack" />
-        )}
-      </Box>
-      <div className="grid grid-cols-2 items-start gap-[15px]">
-        <Box title="Rooms" flush>
-          <RoomTable rooms={data.rooms} thresholds={thresholds} />
-        </Box>
-        <Box title="Cooling units" flush>
-          <CoolingTable units={data.cooling} />
-        </Box>
+      <div className="dash-boxes">
+        <DashBox title={`Room temperature (${degreeUnit()})`} to={inTrends(data.temperaturePoints, hours)} page="Reports">
+          <TrendChart series={temperature} unit={degreeUnit()} label={`Room temperature, last ${hours} h`} empty={NO_HISTORY} />
+        </DashBox>
+        <DashBox title="Room humidity (% RH)" to={inTrends(data.humidityPoints, hours)} page="Reports">
+          <TrendChart series={humidity} unit="% RH" label={`Room humidity, last ${hours} h`} empty={NO_HISTORY} />
+        </DashBox>
+        <DashBox title={`Racks by temperature (${degreeUnit()})`} to={onMap("temperature")} page="Visualization">
+          <DashColumns
+            label="Racks by temperature"
+            empty="No rack sensors"
+            columns={racks.length === 0 ? [] : inletGroups(racks, limits).map((g) => ({
+              key: g.from ?? "low",
+              label: g.from === null ? `Under ${edge(g.to!)}` : g.to === null ? `Over ${edge(g.from)}` : `${edge(g.from)}–${edge(g.to)}`,
+              to: onMap("temperature"),
+              bars: [{ value: g.count, tone: g.level, text: whole(g.count) }],
+            }))}
+          />
+        </DashBox>
+        <DashBox title="Hottest racks" to="/monitoring" page="Monitoring">
+          <DashLines label="Hottest racks" top lines={hottestLines(racks, thresholds)} empty="No rack sensors" />
+        </DashBox>
+        <DashBox title={`Hottest rack in each row (${degreeUnit()})`} to={onMap("temperature")} page="Visualization">
+          <DashColumns
+            label="Hottest rack in each row"
+            empty="No rows"
+            from={15}
+            columns={rows.map((r) => {
+              const level = levelFor(r.hottest, limits);
+              return { key: r.key, label: r.name, to: onMap("temperature", r.roomId), title: r.room, bars: [{ value: r.hottest, tone: level === "info" ? "ok" : level, text: formatNumber(toDegrees(r.hottest)) }] };
+            })}
+          />
+        </DashBox>
+        <DashBox title={`Cooling units, supply and return (${degreeUnit()})`} to="/monitoring" page="Monitoring">
+          <DashLines
+            label="Cooling units"
+            pairs
+            empty="No cooling units"
+            more="/monitoring"
+            lines={byName(data.cooling).map((c) => {
+              const alarm = (c.alarm?.value ?? 0) !== 0;
+              const text = c.commStatus === "offline" ? "Offline" : alarm ? (c.alarm?.text ?? "Alarm") : (c.status?.text ?? "No data");
+              const [supply, back] = [c.supplyC, c.returnC].map((v) => (v?.value === null || v?.value === undefined ? "—" : formatNumber(toDegrees(v.value))));
+              return {
+                key: c.itemId,
+                to: `/monitoring?item=${c.itemId}`,
+                title: c.room,
+                cells: [
+                  c.name,
+                  <span key="air" className="dash-air">
+                    <Led level={c.commStatus === "offline" || alarm ? "crit" : c.status?.value === undefined || c.status.value === null ? "off" : isOn(c) ? "ok" : "warn"} label={text} />
+                    {`${supply} › ${back}`}
+                  </span>,
+                ],
+              };
+            })}
+          />
+        </DashBox>
       </div>
     </div>
   );
 }
 
-/** Alarms: counts, by room, newest active. Alarms are raised from phase 14 on. */
-export function AlarmsBody({ locationId }: BodyProps) {
-  const { data, error } = useQuery({ queryKey: dashboardKey("alarms", locationId), queryFn: ({ signal }) => getAlarmsDash(locationId, signal), ...live });
+/** Space: U used and free, by rack, row and room. */
+export function SpaceBody({ locationId, thresholds }: BodyProps) {
+  const { setLocationId } = useLocationScope();
+  const { data, error } = useQuery({ queryKey: dashboardKey("space", locationId), queryFn: ({ signal }) => getSpace(locationId, signal), ...slow });
   if (!data) return <Loading error={error} />;
-  const c = data.counts;
+  const block = data.racks.reduce<RackRow | null>((best, r) => (best === null || r.largestFreeBlockU > best.largestFreeBlockU ? r : best), null);
+  const fullest = [...data.racks].sort((a, b) => b.usedPct - a.usedPct);
+  const emptiest = [...data.racks].sort((a, b) => a.usedPct - b.usedPct);
+  const rows = byRow(data.racks).map((r) => ({ ...r, usedU: r.racks.reduce((n, x) => n + x.usedU, 0), totalU: r.racks.reduce((n, x) => n + x.totalU, 0) }));
+  const mostU = Math.max(0, ...rows.map((r) => r.usedU));
+  const freePct = pctOf(data.freeU, data.totalU);
   return (
-    <div className="grid gap-[15px]">
-      <div className="grid grid-cols-4 gap-[15px]">
-        <StatTile label="Active alarms" value={c.active} level={c.active > 0 ? (c.critical > 0 ? "crit" : "warn") : "ok"} sub={!c.anyEver ? "No alarms yet" : undefined} />
-        <StatTile label="Critical" value={c.critical} level={c.critical > 0 ? "crit" : undefined} />
-        <StatTile label="Warning" value={c.warning} level={c.warning > 0 ? "warn" : undefined} />
-        <StatTile label="Unacknowledged" value={c.unacknowledged} level={c.unacknowledged > 0 ? "warn" : undefined} />
+    <div className="dash">
+      <div className="dash-tiles">
+        <StatTile label="Used" value={whole(data.usedU)} unit="U" sub={data.totalU === 0 ? undefined : `${whole(data.usedPct)} %`} level={data.totalU === 0 ? undefined : levelFor(data.usedPct, thresholds.space)} to={onMap("space")} />
+        <StatTile label="Free" value={whole(data.freeU)} unit="U" sub={freePct === null ? undefined : `${whole(freePct)} %`} to={onMap("space")} />
+        <StatTile label="Reserved" value={whole(data.reservedU)} unit="U" to="/reports/elevation" />
+        <StatTile label="Largest free block" value={block ? block.largestFreeBlockU : "—"} unit={block ? "U" : undefined} sub={block?.name} to={block ? `/assets/${block.cabinetId}` : "/assets?class=cabinet"} />
+        <StatTile label="Racks" value={whole(data.racks.length)} sub={`${data.rooms.length} ${data.rooms.length === 1 ? "room" : "rooms"}`} to="/assets?class=cabinet" />
       </div>
-      <div className="grid grid-cols-[minmax(0,3fr)_minmax(0,1fr)] items-start gap-[15px]">
-        <Box title="Active alarms" flush tools={<Link to="/events/active" className="text-[14px]">Events</Link>}>
-          {data.recent.length === 0 ? (
-            <NoAlarmsYet />
-          ) : (
-            <table className="table table-bordered table-hover" aria-label="Active alarms">
-              <thead>
-                <tr>
-                  <th>Severity</th>
-                  <th>Raised</th>
-                  <th>Item</th>
-                  <th>Message</th>
-                  <th>Ack</th>
-                </tr>
-              </thead>
-              <tbody>
-                {data.recent.map((a) => (
-                  <tr key={a.id}>
-                    <td>
-                      <StatusBadge status={a.severity} />
-                    </td>
-                    <td className="tabular-nums">{formatDateTime(a.raisedAt)}</td>
-                    <td>{a.itemId ? <Link to={`/assets/${a.itemId}`}>{a.itemName}</Link> : "—"}</td>
-                    <td>{a.message}</td>
-                    <td>{a.acknowledged ? <Led level="ok" label="Acknowledged" /> : <Led level="warn" label="Not acknowledged" />}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          )}
-        </Box>
-        <Box title="By room">
-          {data.byRoom.length === 0 ? <NoAlarmsYet /> : <CountBars rows={data.byRoom} label="Active alarms by room" color={LEVEL_COLOR.crit} />}
-        </Box>
+      <div className="dash-boxes">
+        <DashBox title="Racks by space used" to={onMap("space")} page="Visualization">
+          <FillColumns racks={data.racks} to={onMap("space")} />
+        </DashBox>
+        <DashBox title="Racks with a free block of" to="/reports/elevation" page="Reports">
+          <DashColumns
+            label="Racks with a free block of"
+            empty="No racks"
+            columns={data.racks.length === 0 ? [] : FREE_BLOCKS.map((u) => {
+              const count = data.racks.filter((r) => r.largestFreeBlockU >= u).length;
+              return { key: u, label: `${u} U`, to: "/reports/elevation", bars: [{ value: count, text: whole(count) }] };
+            })}
+          />
+        </DashBox>
+        <DashBox title="Space by room" to="/assets?class=cabinet" page="Assets">
+          <DashLines
+            label="Space by room"
+            empty="No racks"
+            more="/assets?class=cabinet"
+            lines={data.rooms.map((r) => ({
+              key: r.locationId,
+              to: "/assets?class=cabinet",
+              onOpen: () => setLocationId(r.locationId),
+              cells: [r.name, <UsageBar key="bar" text={uText(r.usedU, r.totalU)} pct={r.usedPct} level={levelFor(r.usedPct, thresholds.space)} />],
+            }))}
+          />
+        </DashBox>
+        <DashBox title="Space by row" to={onMap("space")} page="Visualization">
+          <DashLines
+            label="Space by row"
+            empty="No rows"
+            more={onMap("space")}
+            lines={rows.map((r) => ({ key: r.key, to: onMap("space", r.roomId), title: r.room, cells: [`Row ${r.name}`, <CountBar key="bar" value={r.usedU} max={mostU} text={uText(r.usedU, r.totalU)} />] }))}
+          />
+        </DashBox>
+        <DashBox title="Fullest racks" to="/assets?class=cabinet" page="Assets">
+          <DashLines label="Fullest racks" top lines={spaceLines(fullest, thresholds)} empty="No racks" />
+        </DashBox>
+        <DashBox title="Emptiest racks" to="/assets?class=cabinet" page="Assets">
+          <DashLines label="Emptiest racks" top lines={spaceLines(emptiest, thresholds)} empty="No racks" />
+        </DashBox>
+      </div>
+    </div>
+  );
+}
+
+const countLines = (counts: ReadonlyArray<Count>, name: (c: Count) => string, open: (c: Count) => Pick<DashLine, "to" | "onOpen">): DashLine[] => {
+  const max = Math.max(0, ...counts.map((c) => c.count));
+  return counts.map((c) => ({ key: c.id ?? c.key, title: name(c), ...open(c), cells: [name(c), <CountBar key="bar" value={c.count} max={max} />] }));
+};
+
+/** Inventory: what there is, counted by class, status, room, make, model and protocol. */
+export function InventoryBody({ locationId }: BodyProps) {
+  const isAdmin = useCan("admin");
+  const { setLocationId } = useLocationScope();
+  const { data, error } = useQuery({ queryKey: dashboardKey("inventory", locationId), queryFn: ({ signal }) => getInventory(locationId, signal), ...slow });
+  if (!data) return <Loading error={error} />;
+  const of = (status: string) => data.byStatus.find((c) => c.key === status)?.count ?? 0;
+  // the models library is part of Settings, which only administrators open
+  const models = isAdmin ? { to: "/settings/models", page: "Models" } : { to: "/assets", page: "Assets" };
+  return (
+    <div className="dash">
+      <div className="dash-tiles">
+        <StatTile label="Assets" value={whole(data.items)} sub={`${data.byClass.length} ${data.byClass.length === 1 ? "class" : "classes"}`} to="/assets" />
+        {["installed", "planned", "powered_off", "storage"].map((s) => <StatTile key={s} label={humanize(s)} value={whole(of(s))} level={s === "installed" ? "ok" : s === "planned" ? "info" : undefined} to={`/assets?status=${s}`} />)}
+      </div>
+      <div className="dash-boxes">
+        <DashBox title="By class" to="/assets" page="Assets">
+          <DashLines label="By class" lines={countLines(data.byClass, (c) => classLabel(c.key), (c) => ({ to: `/assets?class=${c.key}` }))} empty="No assets" more="/assets" />
+        </DashBox>
+        <DashBox title="By status" to="/assets" page="Assets">
+          <DashLines label="By status" lines={countLines(STATUSES.map((key) => ({ key, count: of(key), id: null })), (c) => humanize(c.key), (c) => ({ to: `/assets?status=${c.key}` }))} empty="No assets" />
+        </DashBox>
+        <DashBox title="By room" to="/assets" page="Assets">
+          <DashLines label="By room" lines={countLines(data.byRoom, (c) => c.key, (c) => ({ to: "/assets", onOpen: () => c.id !== null && setLocationId(c.id) }))} empty="No assets" more="/assets" />
+        </DashBox>
+        <DashBox title="By make" {...models}>
+          <DashLines label="By make" lines={countLines(data.byMake, (c) => c.key, (c) => (isAdmin && c.id !== null ? { to: `/settings/models?make=${c.id}` } : {}))} empty="No models in use" top />
+        </DashBox>
+        <DashBox title="By model" {...models}>
+          <DashLines label="By model" lines={countLines(data.byModel, (c) => c.key, (c) => (isAdmin && c.id !== null ? { to: `/settings/models/${c.id}` } : {}))} empty="No models in use" top />
+        </DashBox>
+        <DashBox title="Connected devices" to="/monitoring" page="Monitoring">
+          <DashLines label="Connected devices" lines={countLines(data.devicesByProtocol, (c) => protocolLabel(c.key), () => ({ to: "/monitoring" }))} empty="No devices" />
+        </DashBox>
       </div>
     </div>
   );
@@ -533,14 +491,12 @@ export function AlarmsBody({ locationId }: BodyProps) {
 
 export const DASHBOARD_BODIES = {
   overview: OverviewBody,
-  inventory: InventoryBody,
-  space: SpaceBody,
   power: PowerBody,
   environment: EnvironmentBody,
-  alarms: AlarmsBody,
+  space: SpaceBody,
+  inventory: InventoryBody,
 } as const;
 export type DashboardPageKey = keyof typeof DASHBOARD_BODIES;
 
-/** Pages that use the trend range. */
+/** Tabs whose two charts follow the chosen range. */
 export const RANGE_PAGES: ReadonlyArray<DashboardPageKey> = ["power", "environment"];
-

@@ -58,7 +58,7 @@ const COLUMNS: ReadonlyArray<DataColumn<ItemRow>> = [
 /** Development-only page (/dev/kit) that shows every shared component against the running API. */
 export function KitPage() {
   const [page, setPage] = useState(1);
-  const [pageSize, setPageSize] = useState(25);
+  const pageSize = 25;
   const [sort, setSort] = useState<SortState | null>({ id: "name", desc: false });
   const [search, setSearch] = useState("");
   const [selected, setSelected] = useState<ItemRow | null>(null);
@@ -66,7 +66,7 @@ export function KitPage() {
   const [view, setView] = useState<"front" | "back">("front");
 
   const items = useQuery({
-    queryKey: ["kit-items", page, pageSize, sort, search],
+    queryKey: ["kit-items", page, sort, search],
     queryFn: ({ signal }) =>
       apiFetch<Paged<ItemRow>>("/api/items", { query: { page, pageSize, search, sort: sort ? `${sort.desc ? "-" : ""}${sort.id}` : undefined }, signal }),
     placeholderData: keepPreviousData,
@@ -138,10 +138,6 @@ export function KitPage() {
             page={page}
             pageSize={pageSize}
             onPageChange={setPage}
-            onPageSizeChange={(n) => {
-              setPageSize(n);
-              setPage(1);
-            }}
             sort={sort}
             onSortChange={(s) => {
               setSort(s);

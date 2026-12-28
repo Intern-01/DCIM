@@ -21,7 +21,10 @@ public sealed class DashboardService(DcimDbContext db, LatestValueCache cache, D
     private static readonly string[] CracRoles = ["crac_status", "crac_supply_temp", "crac_return_temp", "crac_alarm"];
     private static readonly string[] FpduRoles = ["pdu_kw", "pdu_inlet_a", "pdu_voltage", "pdu_kwh"];
     private static readonly string[] Retired = [ItemStatuses.Storage, ItemStatuses.Archived];
-    public const int HottestCount = 5;
+    public const int HottestCount = 12;
+    private const int TopCount = 12;
+    /// <summary>As many points as one trend report takes.</summary>
+    private const int ReportPoints = 20;
 
     private sealed record Scope(HashSet<long>? Locations, LocationIndex Index);
 
@@ -234,19 +237,24 @@ public sealed class DashboardService(DcimDbContext db, LatestValueCache cache, D
     {
         var s = await ScopeAsync(locationId, ct);
         var items = await ItemsIn(s, activeOnly: false).Select(i => new { i.ItemClass, i.Status, i.LocationId, i.ModelId }).ToListAsync(ct);
-        var modelMake = await (from m in db.Models.AsNoTracking() join k in db.Makes on m.MakeId equals k.Id select new { m.Id, k.Name }).ToDictionaryAsync(x => x.Id, x => x.Name, ct);
+        var models = await (from m in db.Models.AsNoTracking() join k in db.Makes on m.MakeId equals k.Id select new { m.Id, Model = m.Name, m.MakeId, Make = k.Name }).ToDictionaryAsync(x => x.Id, ct);
         var deviceRows = await db.DeviceConnections.AsNoTracking().Where(d => ItemsIn(s, false).Select(i => i.Id).Contains(d.ItemId)).Select(d => d.Protocol).ToListAsync(ct);
 
         static List<CountDto> Count<T>(IEnumerable<T> rows, Func<T, string> key) =>
             [.. rows.GroupBy(key).Select(g => new CountDto(g.Key, g.Count())).OrderByDescending(c => c.Count).ThenBy(c => c.Key)];
+
+        var known = items.Where(i => i.ModelId is not null && models.ContainsKey(i.ModelId.Value)).Select(i => models[i.ModelId!.Value]).ToList();
+        static List<CountDto> Top(IEnumerable<CountDto> rows) => [.. rows.OrderByDescending(c => c.Count).ThenBy(c => c.Key).Take(TopCount)];
 
         var classStatus = items.GroupBy(i => i.ItemClass).OrderBy(g => Array.IndexOf(ItemClasses.All, g.Key)).Select(g => new ClassStatusDto(g.Key,
             g.Count(i => i.Status == ItemStatuses.Planned), g.Count(i => i.Status == ItemStatuses.Installed), g.Count(i => i.Status == ItemStatuses.PoweredOff),
             g.Count(i => i.Status == ItemStatuses.Storage), g.Count(i => i.Status == ItemStatuses.Archived))).ToList();
 
         return new InventoryDto(items.Count,
-            Count(items, i => i.ItemClass), Count(items, i => i.Status), Count(items, i => Room(s, i.LocationId)),
-            [.. Count(items.Where(i => i.ModelId is not null), i => modelMake.GetValueOrDefault(i.ModelId!.Value, "—")).Take(10)],
+            Count(items, i => i.ItemClass), Count(items, i => i.Status), 
+            [.. items.GroupBy(i => i.LocationId).Select(g => new CountDto(Room(s, g.Key), g.Count(), g.Key)).OrderByDescending(c => c.Count).ThenBy(c => c.Key)],
+            Top(known.GroupBy(m => m.MakeId).Select(g => new CountDto(g.First().Make, g.Count(), g.Key))),
+            Top(known.GroupBy(m => m.Id).Select(g => new CountDto(g.First().Model, g.Count(), g.Key))),
             classStatus, Count(deviceRows, p => p), await DeviceCountsAsync(s, ct));
     }
 
@@ -280,6 +288,27 @@ public sealed class DashboardService(DcimDbContext db, LatestValueCache cache, D
             rackRows, warnings.Count);
     }
 
+    /// <summary>Measured load of the racks over time: per bucket the mean of each rack PDU, added up. Same PDUs as the measured load now.</summary>
+    public async Task<PowerTrendDto> PowerTrendAsync(long? locationId, int hours, CancellationToken ct)
+    {
+        if (hours is < 1 or > 24 * 31) throw ApiException.Invalid("hours", "Hours must be 1–744.");
+        var s = await ScopeAsync(locationId, ct);
+        // a minute can miss a PDU, which would show as a drop in the sum: five minutes hold several polls of each
+        var range = TimeSpan.FromHours(hours);
+        var bucket = range <= TimeSpan.FromHours(6) ? "5m" : TrendBuckets.For(range);
+        // whole buckets only: the one being filled now would be too low
+        var width = TrendBuckets.Allowed[bucket].Ticks;
+        var to = new DateTime(clock.GetUtcNow().UtcTicks / width * width, DateTimeKind.Utc);
+        var from = to - range;
+        var racksIn = ItemsIn(s).Where(i => i.ItemClass == ItemClasses.Cabinet).Select(i => i.Id);
+        var ids = await (from p in db.Points.AsNoTracking()
+                         join i in db.Items on p.ItemId equals i.Id
+                         where p.Enabled && p.Role == "pdu_kw" && i.CabinetId != null && racksIn.Contains(i.CabinetId.Value)
+                         select p.Id).ToListAsync(ct);
+        var sums = await questDb.SumTrendAsync(ids, from, to, bucket, ct);
+        return new PowerTrendDto(from, to, bucket, [.. sums.Select(v => new PowerTrendValueDto(v.Ts, Math.Round(v.Sum, 2)))]);
+    }
+
     /// <summary>Room temperature / humidity now, rack inlets, cooling units, and per-room trends (average of the room's sensors, rack rears and fenced yards left out).</summary>
     public async Task<EnvironmentDto> EnvironmentAsync(long? locationId, int hours, CancellationToken ct)
     {
@@ -296,11 +325,13 @@ public sealed class DashboardService(DcimDbContext db, LatestValueCache cache, D
         var outdoors = SensorPlaces.OutdoorIds(db);
         var sensors = await db.Items.AsNoTracking().Where(i => i.ItemClass == ItemClasses.Sensor && roomIds.Contains(i.LocationId) && i.Status != ItemStatuses.Archived
                 && !rear.Contains(i.Id) && !outdoors.Contains(i.Id))
-            .Select(i => new { i.Id, i.LocationId }).ToListAsync(ct);
+            .Select(i => new { i.Id, i.LocationId, i.Name, InRoom = i.CabinetId == null }).ToListAsync(ct);
         var sensorIds = sensors.Select(x => x.Id).ToList();
         var points = await db.Points.AsNoTracking().Where(p => p.Enabled && sensorIds.Contains(p.ItemId) && (p.Role == "temperature" || p.Role == "humidity"))
             .Select(p => new { p.Id, p.ItemId, p.Role }).ToListAsync(ct);
         var roomOf = sensors.ToDictionary(x => x.Id, x => x.LocationId);
+        var order = sensors.OrderByDescending(x => x.InRoom).ThenBy(x => x.Name).Select((x, i) => (x.Id, i)).ToDictionary(x => x.Id, x => x.i);
+        List<long> ToReport(string role) => [.. points.Where(p => p.Role == role).OrderBy(p => order[p.ItemId]).Take(ReportPoints).Select(p => p.Id)];
 
         var trends = new List<RoomTrendDto>();
         foreach (var room in env)
@@ -314,7 +345,8 @@ public sealed class DashboardService(DcimDbContext db, LatestValueCache cache, D
         }
 
         var rackRows = await RacksAsync(s, ct);
-        return new EnvironmentDto(env, [.. rackRows.OrderByDescending(r => r.MaxInletC ?? double.MinValue)], await CoolingAsync(s, ct), from, to, bucket, trends);
+        return new EnvironmentDto(env, [.. rackRows.OrderByDescending(r => r.MaxInletC ?? double.MinValue)], await CoolingAsync(s, ct), from, to, bucket, trends,
+            ToReport("temperature"), ToReport("humidity"));
     }
 
     public async Task<AlarmsDashDto> AlarmsAsync(long? locationId, CancellationToken ct)

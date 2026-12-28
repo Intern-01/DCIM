@@ -1,17 +1,22 @@
-import { mdiArrowDown, mdiArrowUp, mdiCheck, mdiClose, mdiDeleteOutline, mdiPencil, mdiPlus } from "@mdi/js";
+import { mdiArrowDown, mdiArrowUp, mdiPlus } from "@mdi/js";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
 import type { CSSProperties, FormEvent } from "react";
+import { useSearchParams } from "react-router";
 import { toast } from "sonner";
 
 import { ApiError, errorMessage } from "@/shared/api/apiFetch";
 import { humanize } from "@/shared/format";
 import { ITEM_CLASSES, classLabel } from "@/shared/itemClasses";
+import { DataTable } from "@/shared/table/DataTable";
+import type { DataColumn } from "@/shared/table/DataTable";
+import { usePage } from "@/shared/table/usePage";
+import { TickButtons, useTicks } from "@/shared/table/useTicks";
 import { Box } from "@/shared/ui/Box";
-import { Button, ToolButton } from "@/shared/ui/Button";
-import { ConfirmDialog } from "@/shared/ui/ConfirmDialog";
+import { Button, ButtonGroup } from "@/shared/ui/Button";
+import { DeleteDialog } from "@/shared/ui/DeleteDialog";
 import { Checkbox, Field, Select, TextArea, TextInput } from "@/shared/ui/Field";
-import { InfoRow, InfoTable } from "@/shared/ui/InfoTable";
+import { InfoRow } from "@/shared/ui/InfoTable";
 import { Modal } from "@/shared/ui/Modal";
 
 import {
@@ -24,6 +29,26 @@ import { SettingsFrame } from "../SettingsFrame";
 const CLASSES = Object.keys(ITEM_CLASSES);
 /** Item fields that are filled from a pick-list. */
 const LIST_TYPES = ["customer", "department", "function", "vendor"];
+const CRUMBS = [{ label: "Custom fields" }];
+type View = "fields" | "lists" | "required";
+
+/** Which of the three tables is shown; kept in the address. */
+function ViewSwitch() {
+  const [params, setParams] = useSearchParams();
+  return (
+    <ButtonGroup<View>
+      label="Table"
+      value={viewOf(params)}
+      options={[{ value: "fields", label: "Custom fields" }, { value: "lists", label: "Pick-lists" }, { value: "required", label: "Required fields" }]}
+      onChange={(view) => setParams(view === "fields" ? {} : { view }, { replace: true })}
+    />
+  );
+}
+
+const viewOf = (params: URLSearchParams): View => {
+  const view = params.get("view");
+  return view === "lists" || view === "required" ? view : "fields";
+};
 
 // ---------------------------------------------------------------- custom fields
 function FieldDialog({ field, nextOrder, onClose }: { field: CustomField | null; nextOrder: number; onClose: () => void }) {
@@ -141,116 +166,163 @@ function FieldDialog({ field, nextOrder, onClose }: { field: CustomField | null;
   );
 }
 
-function CustomFieldsBox() {
-  const queryClient = useQueryClient();
-  const { data: fields, isLoading, isError, error } = useQuery({ queryKey: customFieldsKey, queryFn: ({ signal }) => getCustomFields(signal), meta: { silent: true } });
+const NO_FIELDS: CustomField[] = [];
+
+function CustomFieldsView() {
+  const list = useQuery({ queryKey: customFieldsKey, queryFn: ({ signal }) => getCustomFields(signal), meta: { silent: true } });
+  const fields = list.data ?? NO_FIELDS;
+  const [search, setSearch] = useState("");
   const [editing, setEditing] = useState<CustomField | "new" | null>(null);
-  const [removing, setRemoving] = useState<CustomField | null>(null);
-  const remove = useMutation({
-    mutationFn: (id: number) => deleteCustomField(id),
-    onSuccess: async () => {
-      toast.success("Custom field deleted");
-      setRemoving(null);
-      await queryClient.invalidateQueries({ queryKey: customFieldsKey });
+  const [removing, setRemoving] = useState<ReadonlyArray<CustomField> | null>(null);
+  const nextOrder = Math.max(0, ...fields.map((f) => f.displayOrder)) + 1;
+  const q = search.trim().toLowerCase();
+  const shown = fields.filter((f) => !q || f.label.toLowerCase().includes(q));
+  const { page, ...paging } = usePage(q);
+  const ticks = useTicks(shown, (f) => f.label);
+
+  const columns: ReadonlyArray<DataColumn<CustomField>> = [
+    ticks.column,
+    { id: "order", header: "Order", numeric: true, width: 60, hideable: false, cell: (f) => f.displayOrder },
+    {
+      id: "label", header: "Label", hideable: false,
+      cell: (f) => (
+        <button
+          type="button"
+          className="link"
+          onClick={(e) => {
+            e.stopPropagation();
+            setEditing(f);
+          }}
+        >
+          {f.label}
+        </button>
+      ),
     },
-    onError: () => setRemoving(null),
-  });
-  const nextOrder = Math.max(0, ...(fields ?? []).map((f) => f.displayOrder)) + 1;
+    { id: "type", header: "Type", hideable: false, cell: (f) => FIELD_TYPE_LABEL[f.fieldType] ?? f.fieldType },
+    { id: "options", header: "Options", hideable: false, cell: (f) => (f.options.length > 0 ? f.options.join(", ") : "—") },
+    { id: "classes", header: "Item classes", hideable: false, cell: (f) => (f.itemClasses.length === 0 ? "All" : f.itemClasses.map(classLabel).join(", ")) },
+    { id: "required", header: "Required", hideable: false, cell: (f) => (f.isRequired ? "Yes" : "—") },
+    { id: "unique", header: "Unique", hideable: false, cell: (f) => (f.isUnique ? "Yes" : "—") },
+    { id: "items", header: "Items", numeric: true, hideable: false, cell: (f) => f.usedBy.toLocaleString("en-GB") },
+  ];
 
   return (
-    <Box
-      primary
-      flush
-      title="Custom fields"
+    <SettingsFrame
+      fill
+      crumbs={CRUMBS}
       tools={
-        <Button size="sm" variant="primary" icon={mdiPlus} onClick={() => setEditing("new")}>
+        <Button variant="primary" icon={mdiPlus} onClick={() => setEditing("new")}>
           Add field
         </Button>
       }
     >
-      <table className="table table-hover">
-        <thead>
-          <tr>
-            <th className="num" style={{ width: 60 }}>Order</th>
-            <th>Label</th>
-            <th>Type</th>
-            <th>Options</th>
-            <th>Item classes</th>
-            <th>Required</th>
-            <th>Unique</th>
-            <th className="num">Items</th>
-            <th style={{ width: 76 }} />
-          </tr>
-        </thead>
-        <tbody>
-          {(fields ?? []).map((f) => (
-            <tr key={f.id}>
-              <td className="num">{f.displayOrder}</td>
-              <td>
-                <button type="button" className="link" onClick={() => setEditing(f)}>
-                  {f.label}
-                </button>
-              </td>
-              <td>{FIELD_TYPE_LABEL[f.fieldType] ?? f.fieldType}</td>
-              <td>{f.options.length > 0 ? f.options.join(", ") : "—"}</td>
-              <td>{f.itemClasses.length === 0 ? "All" : f.itemClasses.map(classLabel).join(", ")}</td>
-              <td>{f.isRequired ? "Yes" : "—"}</td>
-              <td>{f.isUnique ? "Yes" : "—"}</td>
-              <td className="num">{f.usedBy.toLocaleString("en-GB")}</td>
-              <td className="actions">
-                <ToolButton icon={mdiPencil} label={`Edit ${f.label}`} onClick={() => setEditing(f)} />
-                <ToolButton icon={mdiDeleteOutline} label={`Delete ${f.label}`} onClick={() => setRemoving(f)} />
-              </td>
-            </tr>
-          ))}
-          {!fields || fields.length === 0 ? (
-            <tr>
-              <td colSpan={9} className="table-empty" role={isError ? "alert" : undefined}>
-                {isLoading ? "Loading…" : isError ? errorMessage(error) : "No custom fields"}
-              </td>
-            </tr>
-          ) : null}
-        </tbody>
-      </table>
-
+      <Box flush primary className="power-fill" bodyClassName="report-table">
+        <DataTable
+          fill
+          label="Custom fields"
+          columns={columns}
+          rows={shown.slice((page - 1) * paging.pageSize, page * paging.pageSize)}
+          rowKey={(f) => f.id}
+          total={shown.length}
+          page={page}
+          {...paging}
+          loading={list.isPending}
+          error={list.isError ? errorMessage(list.error) : null}
+          emptyLabel="No custom fields"
+          onRowClick={ticks.toggle}
+          toolbar={
+            <>
+              <ViewSwitch />
+              <TickButtons picked={ticks.picked} onEdit={setEditing} onDelete={setRemoving} onClear={ticks.clear}>
+                <TextInput type="search" className="auto ml-3 !w-[200px]" aria-label="Search" placeholder="Field" value={search} onChange={(e) => setSearch(e.target.value)} />
+              </TickButtons>
+            </>
+          }
+        />
+      </Box>
       {editing ? <FieldDialog key={editing === "new" ? "new" : editing.id} field={editing === "new" ? null : editing} nextOrder={nextOrder} onClose={() => setEditing(null)} /> : null}
-      <ConfirmDialog open={removing !== null} title="Delete custom field" busy={remove.isPending} onClose={() => setRemoving(null)} onConfirm={() => removing && remove.mutate(removing.id)}>
-        <InfoTable>
-          <InfoRow label="Field">{removing?.label}</InfoRow>
-          <InfoRow label="Type">{FIELD_TYPE_LABEL[removing?.fieldType ?? ""]}</InfoRow>
-          <InfoRow label="Values removed">{removing?.usedBy.toLocaleString("en-GB")} item(s)</InfoRow>
-        </InfoTable>
-      </ConfirmDialog>
-    </Box>
+      {removing ? (
+        <DeleteDialog one="custom field" many="custom fields" rows={removing.map((f) => ({ id: f.id, name: f.label }))} remove={deleteCustomField} queryKey={customFieldsKey} onClose={() => setRemoving(null)}>
+          <InfoRow label="Values removed">{removing.reduce((sum, f) => sum + f.usedBy, 0).toLocaleString("en-GB")}</InfoRow>
+        </DeleteDialog>
+      ) : null}
+    </SettingsFrame>
   );
 }
 
 // ---------------------------------------------------------------- pick-lists
-function PicklistsBox() {
+function ValueDialog({ row, listType, onClose }: { row: PicklistValue | null; listType: string; onClose: () => void }) {
   const queryClient = useQueryClient();
-  const { data: all, isLoading } = useQuery({ queryKey: picklistsKey, queryFn: ({ signal }) => getPicklists(signal), meta: { silent: true } });
+  const [value, setValue] = useState(row?.value ?? "");
+  const [missing, setMissing] = useState(false);
+  const save = useMutation({
+    mutationFn: () => (row ? updatePicklist(row.id, { listType, value: value.trim() }) : createPicklist({ listType, value: value.trim() })),
+    onSuccess: async () => {
+      toast.success(row ? "Value saved" : "Value added");
+      await queryClient.invalidateQueries({ queryKey: picklistsKey });
+      onClose();
+    },
+  });
+  const submit = () => {
+    if (!value.trim()) setMissing(true);
+    else if (!save.isPending) save.mutate();
+  };
+  return (
+    <Modal
+      open
+      onClose={onClose}
+      title={row ? "Edit value" : "Add value"}
+      width={460}
+      footer={
+        <>
+          <Button onClick={onClose}>Cancel</Button>
+          <Button variant="primary" busy={save.isPending} onClick={submit}>
+            Save
+          </Button>
+        </>
+      }
+    >
+      <form
+        className="form-horizontal"
+        style={{ "--label-width": "80px" } as CSSProperties}
+        onSubmit={(e) => {
+          e.preventDefault();
+          submit();
+        }}
+      >
+        <Field label="List">{() => <div className="pt-[6px]">{humanize(listType)}</div>}</Field>
+        <Field label="Value" required error={missing ? "Enter a value." : undefined}>
+          {(id) => (
+            <TextInput
+              id={id}
+              autoFocus
+              value={value}
+              invalid={missing}
+              onChange={(e) => {
+                setValue(e.target.value);
+                setMissing(false);
+              }}
+            />
+          )}
+        </Field>
+        <button type="submit" hidden />
+      </form>
+    </Modal>
+  );
+}
+
+function PicklistsView() {
+  const queryClient = useQueryClient();
+  const list = useQuery({ queryKey: picklistsKey, queryFn: ({ signal }) => getPicklists(signal), meta: { silent: true } });
+  const all = list.data;
   const types = useMemo(() => [...new Set([...LIST_TYPES, ...(all ?? []).map((p) => p.listType)])], [all]);
   const [listType, setListType] = useState("customer");
-  const [value, setValue] = useState("");
-  const [editing, setEditing] = useState<{ id: number; value: string } | null>(null);
+  const [editing, setEditing] = useState<PicklistValue | "new" | null>(null);
+  const [removing, setRemoving] = useState<ReadonlyArray<PicklistValue> | null>(null);
   const values = (all ?? []).filter((p) => p.listType === listType);
-  const refresh = () => queryClient.invalidateQueries({ queryKey: picklistsKey });
+  const { page, ...paging } = usePage(listType);
+  const ticks = useTicks(values, (v) => v.value);
 
-  const add = useMutation({
-    mutationFn: () => createPicklist({ listType, value: value.trim() }),
-    onSuccess: async () => {
-      setValue("");
-      await refresh();
-    },
-  });
-  const rename = useMutation({
-    mutationFn: (row: { id: number; value: string }) => updatePicklist(row.id, { listType, value: row.value.trim() }),
-    onSuccess: async () => {
-      setEditing(null);
-      await refresh();
-    },
-  });
-  const remove = useMutation({ mutationFn: (id: number) => deletePicklist(id), onSuccess: refresh });
   // Swap the sort order with the neighbour; equal orders are spread first so the swap always shows.
   const move = useMutation({
     mutationFn: async ({ index, by }: { index: number; by: -1 | 1 }) => {
@@ -266,121 +338,101 @@ function PicklistsBox() {
         }),
       );
     },
-    onSettled: refresh,
+    onSettled: () => queryClient.invalidateQueries({ queryKey: picklistsKey }),
   });
-  const busy = move.isPending || remove.isPending;
+  // the one that is ticked can move; it stays ticked, so it can move on
+  const at = ticks.picked.length === 1 ? values.findIndex((v) => v.id === ticks.picked[0]!.id) : -1;
+
+  const columns: ReadonlyArray<DataColumn<PicklistValue>> = [
+    ticks.column,
+    { id: "no", header: "#", numeric: true, width: 50, hideable: false, cell: (v) => <span className="text-muted">{values.indexOf(v) + 1}</span> },
+    {
+      id: "value", header: "Value", hideable: false,
+      cell: (v) => (
+        <button
+          type="button"
+          className="link"
+          onClick={(e) => {
+            e.stopPropagation();
+            setEditing(v);
+          }}
+        >
+          {v.value}
+        </button>
+      ),
+    },
+  ];
 
   return (
-    <Box
-      flush
-      title="Pick-lists"
+    <SettingsFrame
+      fill
+      crumbs={CRUMBS}
       tools={
-        <>
-          <label className="control-label" htmlFor="picklist-type">
-            List
-          </label>
-          <Select
-            id="picklist-type"
-            className="auto"
-            value={listType}
-            onChange={(e) => {
-              setListType(e.target.value);
-              setEditing(null);
-            }}
-          >
-            {types.map((t) => (
-              <option key={t} value={t}>
-                {humanize(t)}
-              </option>
-            ))}
-          </Select>
-        </>
+        <Button variant="primary" icon={mdiPlus} onClick={() => setEditing("new")}>
+          Add value
+        </Button>
       }
     >
-      <table className="table table-edit">
-        <thead>
-          <tr>
-            <th className="num" style={{ width: 44 }}>#</th>
-            <th>Value</th>
-            <th style={{ width: 132 }} />
-          </tr>
-        </thead>
-        <tbody>
-          {values.map((v, index) => (
-            <tr key={v.id}>
-              <td className="num text-muted">{index + 1}</td>
-              {editing?.id === v.id ? (
-                <>
-                  <td>
-                    <TextInput
-                      aria-label="Value"
-                      autoFocus
-                      value={editing.value}
-                      onChange={(e) => setEditing({ ...editing, value: e.target.value })}
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter" && editing.value.trim()) rename.mutate(editing);
-                        if (e.key === "Escape") setEditing(null);
-                      }}
-                    />
-                  </td>
-                  <td className="actions">
-                    <ToolButton icon={mdiCheck} label="Save value" disabled={!editing.value.trim() || rename.isPending} onClick={() => rename.mutate(editing)} />
-                    <ToolButton icon={mdiClose} label="Cancel" onClick={() => setEditing(null)} />
-                  </td>
-                </>
-              ) : (
-                <>
-                  <td>{v.value}</td>
-                  <td className="actions">
-                    <ToolButton icon={mdiArrowUp} label={`Move ${v.value} up`} disabled={index === 0 || busy} onClick={() => move.mutate({ index, by: -1 })} />
-                    <ToolButton icon={mdiArrowDown} label={`Move ${v.value} down`} disabled={index === values.length - 1 || busy} onClick={() => move.mutate({ index, by: 1 })} />
-                    <ToolButton icon={mdiPencil} label={`Rename ${v.value}`} onClick={() => setEditing({ id: v.id, value: v.value })} />
-                    <ToolButton icon={mdiDeleteOutline} label={`Delete ${v.value}`} disabled={busy} onClick={() => remove.mutate(v.id)} />
-                  </td>
-                </>
-              )}
-            </tr>
-          ))}
-          {values.length === 0 ? (
-            <tr>
-              <td colSpan={3} className="table-empty">
-                {isLoading ? "Loading…" : "No values"}
-              </td>
-            </tr>
-          ) : null}
-        </tbody>
-        <tfoot>
-          <tr>
-            <td />
-            <td>
-              <TextInput
-                aria-label={`New ${humanize(listType)} value`}
-                placeholder="New value"
-                value={value}
-                onChange={(e) => setValue(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter" && value.trim() && !add.isPending) add.mutate();
-                }}
+      <Box flush primary className="power-fill" bodyClassName="report-table">
+        <DataTable
+          fill
+          label="Pick-list values"
+          columns={columns}
+          rows={values.slice((page - 1) * paging.pageSize, page * paging.pageSize)}
+          rowKey={(v) => v.id}
+          total={values.length}
+          page={page}
+          {...paging}
+          loading={list.isPending}
+          error={list.isError ? errorMessage(list.error) : null}
+          emptyLabel="No values"
+          onRowClick={ticks.toggle}
+          toolbar={
+            <>
+              <ViewSwitch />
+              <label className="control-label ml-2" htmlFor="picklist-type">
+                List
+              </label>
+              <Select id="picklist-type" className="auto" value={listType} onChange={(e) => setListType(e.target.value)}>
+                {types.map((t) => (
+                  <option key={t} value={t}>
+                    {humanize(t)}
+                  </option>
+                ))}
+              </Select>
+              <TickButtons
+                picked={ticks.picked}
+                onEdit={setEditing}
+                onDelete={setRemoving}
+                onClear={ticks.clear}
+                before={
+                  <>
+                    <Button icon={mdiArrowUp} disabled={at <= 0 || move.isPending} onClick={() => move.mutate({ index: at, by: -1 })}>
+                      Up
+                    </Button>
+                    <Button icon={mdiArrowDown} disabled={at < 0 || at === values.length - 1 || move.isPending} onClick={() => move.mutate({ index: at, by: 1 })}>
+                      Down
+                    </Button>
+                  </>
+                }
               />
-            </td>
-            <td className="actions">
-              <Button size="sm" icon={mdiPlus} busy={add.isPending} disabled={!value.trim()} onClick={() => add.mutate()}>
-                Add
-              </Button>
-            </td>
-          </tr>
-        </tfoot>
-      </table>
-    </Box>
+            </>
+          }
+        />
+      </Box>
+      {editing ? <ValueDialog key={editing === "new" ? "new" : editing.id} row={editing === "new" ? null : editing} listType={listType} onClose={() => setEditing(null)} /> : null}
+      {removing ? <DeleteDialog one="value" many="values" rows={removing.map((v) => ({ id: v.id, name: v.value }))} remove={deletePicklist} queryKey={picklistsKey} onClose={() => setRemoving(null)} /> : null}
+    </SettingsFrame>
   );
 }
 
 // ---------------------------------------------------------------- required fields
-function RequiredFieldsBox() {
+/** Unsaved ticks per class; a class is absent until one of its boxes changes. */
+type RequiredDraft = Record<string, string[]>;
+
+function RequiredFieldsView({ draft, setDraft }: { draft: RequiredDraft; setDraft: (next: RequiredDraft) => void }) {
   const queryClient = useQueryClient();
-  const { data, isLoading } = useQuery({ queryKey: requiredFieldsKey, queryFn: ({ signal }) => getRequiredFields(signal), meta: { silent: true } });
-  // Unsaved ticks per class; a class is absent until one of its boxes changes.
-  const [draft, setDraft] = useState<Record<string, string[]>>({});
+  const { data, isLoading, isError, error } = useQuery({ queryKey: requiredFieldsKey, queryFn: ({ signal }) => getRequiredFields(signal), meta: { silent: true } });
   const current = (itemClass: string) => draft[itemClass] ?? data?.byClass[itemClass] ?? [];
   const changed = Object.keys(draft);
 
@@ -389,12 +441,8 @@ function RequiredFieldsBox() {
     const next = now.includes(field) ? now.filter((f) => f !== field) : [...now, field];
     const saved = data?.byClass[itemClass] ?? [];
     const same = next.length === saved.length && next.every((f) => saved.includes(f));
-    setDraft((old) => {
-      const copy = { ...old };
-      if (same) delete copy[itemClass];
-      else copy[itemClass] = next;
-      return copy;
-    });
+    const { [itemClass]: _, ...rest } = draft;
+    setDraft(same ? rest : { ...rest, [itemClass]: next });
   };
 
   const save = useMutation({
@@ -407,62 +455,67 @@ function RequiredFieldsBox() {
   });
 
   return (
-    <Box
-      flush
-      title="Required fields"
-      footer={
-        <div className="flex items-center gap-2">
+    <SettingsFrame
+      fill
+      crumbs={CRUMBS}
+      tools={
+        <>
+          <Button disabled={changed.length === 0 || save.isPending} onClick={() => setDraft({})}>
+            Revert
+          </Button>
           <Button variant="primary" busy={save.isPending} disabled={changed.length === 0} onClick={() => save.mutate()}>
             Save
           </Button>
-          {changed.length > 0 ? <Button onClick={() => setDraft({})}>Revert</Button> : null}
-        </div>
+        </>
       }
     >
-      <div className="overflow-x-auto">
-        <table className="table table-bordered table-hover matrix">
-          <thead>
-            <tr>
-              <th>Field</th>
-              {CLASSES.map((c) => (
-                <th key={c}>{classLabel(c)}</th>
-              ))}
-            </tr>
-          </thead>
-          <tbody>
-            {(data?.fields ?? []).map((f) => (
-              <tr key={f.name}>
-                <th scope="row">{f.label}</th>
+      <Box flush primary className="power-fill" bodyClassName="report-table">
+        <div className="flex flex-none items-center px-[16px] py-[12px]">
+          <ViewSwitch />
+        </div>
+        <div className="table-scroll">
+          <table className="table table-hover table-sticky matrix" aria-label="Required fields">
+            <thead>
+              <tr>
+                <th>Field</th>
                 {CLASSES.map((c) => (
-                  <td key={c}>
-                    <input type="checkbox" aria-label={`${f.label} required for ${classLabel(c)}`} checked={current(c).includes(f.name)} onChange={() => toggle(c, f.name)} />
-                  </td>
+                  <th key={c}>{classLabel(c)}</th>
                 ))}
               </tr>
-            ))}
-            {!data ? (
-              <tr>
-                <td colSpan={CLASSES.length + 1} className="table-empty">
-                  {isLoading ? "Loading…" : "—"}
-                </td>
-              </tr>
-            ) : null}
-          </tbody>
-        </table>
-      </div>
-    </Box>
+            </thead>
+            <tbody>
+              {(data?.fields ?? []).map((f) => (
+                <tr key={f.name}>
+                  <th scope="row">{f.label}</th>
+                  {CLASSES.map((c) => (
+                    <td key={c}>
+                      <input type="checkbox" aria-label={`${f.label} required for ${classLabel(c)}`} checked={current(c).includes(f.name)} onChange={() => toggle(c, f.name)} />
+                    </td>
+                  ))}
+                </tr>
+              ))}
+              {!data ? (
+                <tr>
+                  <td colSpan={CLASSES.length + 1} className="table-empty" role={isError ? "alert" : undefined}>
+                    {isLoading ? "Loading…" : isError ? errorMessage(error) : "—"}
+                  </td>
+                </tr>
+              ) : null}
+            </tbody>
+          </table>
+        </div>
+      </Box>
+    </SettingsFrame>
   );
 }
 
-/** Settings › Custom fields: admin-defined item fields, the pick-list values and the built-in fields that are mandatory per item class. */
+/** Settings › Custom fields: admin-defined item fields, the pick-list values and the built-in fields that are mandatory per item class. One table at a time. */
 export function CustomFieldsPage() {
-  return (
-    <SettingsFrame crumbs={[{ label: "Custom fields" }]}>
-      <CustomFieldsBox />
-      <div className="mt-[15px] grid grid-cols-[minmax(320px,3fr)_minmax(0,9fr)] items-start gap-[15px]">
-        <PicklistsBox />
-        <RequiredFieldsBox />
-      </div>
-    </SettingsFrame>
-  );
+  const [params] = useSearchParams();
+  // unsaved ticks stay while another table is looked at
+  const [draft, setDraft] = useState<RequiredDraft>({});
+  const view = viewOf(params);
+  if (view === "lists") return <PicklistsView />;
+  if (view === "required") return <RequiredFieldsView draft={draft} setDraft={setDraft} />;
+  return <CustomFieldsView />;
 }

@@ -24,6 +24,7 @@ import { changeArea, createArea, deleteArea, discardCreatedItem, getModels, getS
 import type { PlacementWrite, SceneArea, SceneObject, Tile, UnplacedItem } from "../api";
 import { ventChange } from "../aisles";
 import { areaBody, doorGap, doorMiddle, doorNear, doorsMeet, draggedBox, movedArea, nextAreaName, slidDoor, turnedArea } from "../areas";
+import { COLOUR_MODES } from "../colours";
 import type { ColourMode, ModeThresholds } from "../colours";
 import { DisplayPanel } from "../components/DisplayPanel";
 import { useSystemThresholds } from "../useSystemThresholds";
@@ -131,7 +132,17 @@ export function VisualizationPage() {
   const room = rooms.find((r) => r.id === Number(params.get("room"))) ?? fallbackRoom;
   const roomId = room?.id ?? 0;
 
-  const [mode, setMode] = useStoredState<ColourMode>("viz.mode", "temperature");
+  // ?colour= from the dashboard shows the racks by what was clicked there; the choice made here stays what it was
+  const [ownMode, setOwnMode] = useStoredState<ColourMode>("viz.mode", "temperature");
+  const askedMode = COLOUR_MODES.find((m) => m.value === params.get("colour"))?.value;
+  const mode = askedMode ?? ownMode;
+  const setMode = (next: ColourMode) => {
+    setOwnMode(next);
+    if (askedMode === undefined) return;
+    const rest = new URLSearchParams(params);
+    rest.delete("colour");
+    setParams(rest, { replace: true });
+  };
   // Limits come from Settings › System until this browser changes them on the Display panel.
   const systemThresholds = useSystemThresholds();
   const [ownThresholds, setThresholds] = useStoredState<ModeThresholds | null>("viz.thresholds", null);
@@ -1067,7 +1078,7 @@ export function VisualizationPage() {
               tools={<ToolButton icon={mdiClose} label="Clear" onClick={clearFeeds} />}
             >
               <Suspense fallback={null}>
-                <DownstreamTables compact currentRoomId={roomId} itemId={feedsParam} onRoom={(r) => goRoom(r, feedsParam)} />
+                <DownstreamTables currentRoomId={roomId} itemId={feedsParam} onRoom={(r) => goRoom(r, feedsParam)} />
               </Suspense>
             </Box>
           ) : null}

@@ -1,8 +1,6 @@
-import {
-  mdiCheck, mdiChevronDown, mdiChevronRight, mdiClose, mdiDeleteOutline, mdiPencil, mdiPlus,
-} from "@mdi/js";
+import { mdiChevronDown, mdiChevronRight, mdiDeleteOutline, mdiPlus } from "@mdi/js";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useId, useMemo, useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import type { CSSProperties, FormEvent } from "react";
 import { Link, useSearchParams } from "react-router";
 import { toast } from "sonner";
@@ -13,12 +11,15 @@ import type { LocationNode } from "@/app/layout/locations";
 import { ApiError, errorMessage } from "@/shared/api/apiFetch";
 import { humanize } from "@/shared/format";
 import { LEVEL_NAMES, levelIcon, levelName } from "@/shared/locationLevels";
+import { TickButtons, useTicks } from "@/shared/table/useTicks";
 import { Box } from "@/shared/ui/Box";
-import { Button, ToolButton } from "@/shared/ui/Button";
+import { Button } from "@/shared/ui/Button";
 import { ConfirmDialog } from "@/shared/ui/ConfirmDialog";
+import { DeleteDialog } from "@/shared/ui/DeleteDialog";
 import { Checkbox, Field, Select, TextInput } from "@/shared/ui/Field";
 import { InfoRow, InfoTable } from "@/shared/ui/InfoTable";
 import { Icon } from "@/shared/ui/Icon";
+import { Modal } from "@/shared/ui/Modal";
 import { StatusBadge } from "@/shared/ui/Status";
 
 import {
@@ -317,146 +318,144 @@ function LocationForm({ detail, draft, all, onSaved, onCancel }: {
   );
 }
 
-function RowsBox({ roomId }: { roomId: number }) {
+function RowDialog({ row, roomId, onClose }: { row: RoomRow | null; roomId: number; onClose: () => void }) {
   const queryClient = useQueryClient();
-  const { data: rows, isLoading } = useQuery({ queryKey: rowsKey(roomId), queryFn: ({ signal }) => getRows(roomId, signal) });
-  const [name, setName] = useState("");
-  const [aisle, setAisle] = useState("none");
-  const [editing, setEditing] = useState<{ id: number; name: string; aisleType: string } | null>(null);
-  const [removing, setRemoving] = useState<RoomRow | null>(null);
-  // set when Add row is pressed with no name: the name box is marked and takes the cursor
-  const [nameMissing, setNameMissing] = useState(false);
-  const nameId = useId();
-  const refresh = () => queryClient.invalidateQueries({ queryKey: rowsKey(roomId) });
-
-  const addRow = () => {
-    if (add.isPending) return;
-    if (name.trim()) return add.mutate();
-    setNameMissing(true);
-    document.getElementById(nameId)?.focus();
-  };
-  const add = useMutation({
-    mutationFn: () => createRow(roomId, { name: name.trim(), aisleType: aisle }),
-    onSuccess: async () => {
-      setName("");
-      await refresh();
-    },
-  });
+  const [name, setName] = useState(row?.name ?? "");
+  const [aisleType, setAisleType] = useState(row?.aisleType ?? "none");
+  const [missing, setMissing] = useState(false);
   const save = useMutation({
-    mutationFn: (row: { id: number; name: string; aisleType: string }) => updateRow(row.id, { name: row.name.trim(), aisleType: row.aisleType }),
+    mutationFn: () => (row ? updateRow(row.id, { name: name.trim(), aisleType }) : createRow(roomId, { name: name.trim(), aisleType })),
     onSuccess: async () => {
-      setEditing(null);
-      await refresh();
+      toast.success(row ? "Row saved" : "Row added");
+      await queryClient.invalidateQueries({ queryKey: rowsKey(roomId) });
+      onClose();
     },
   });
-  const remove = useMutation({
-    mutationFn: (id: number) => deleteRow(id),
-    onSuccess: async () => {
-      setRemoving(null);
-      await refresh();
-    },
-  });
+  const submit = () => {
+    if (!name.trim()) setMissing(true);
+    else if (!save.isPending) save.mutate();
+  };
+  return (
+    <Modal
+      open
+      onClose={onClose}
+      title={row ? "Edit row" : "Add row"}
+      width={460}
+      footer={
+        <>
+          <Button onClick={onClose}>Cancel</Button>
+          <Button variant="primary" busy={save.isPending} onClick={submit}>
+            Save
+          </Button>
+        </>
+      }
+    >
+      <form
+        className="form-horizontal"
+        style={{ "--label-width": "150px" } as CSSProperties}
+        onSubmit={(e) => {
+          e.preventDefault();
+          submit();
+        }}
+      >
+        <Field label="Row name" required error={missing ? "Enter a name." : undefined}>
+          {(id) => (
+            <TextInput
+              id={id}
+              autoFocus
+              maxLength={20}
+              value={name}
+              invalid={missing}
+              onChange={(e) => {
+                setName(e.target.value);
+                setMissing(false);
+              }}
+            />
+          )}
+        </Field>
+        <Field label="Aisle containment">
+          {(id) => (
+            <Select id={id} value={aisleType} onChange={(e) => setAisleType(e.target.value)}>
+              {AISLES.map((a) => (
+                <option key={a.value} value={a.value}>
+                  {a.label}
+                </option>
+              ))}
+            </Select>
+          )}
+        </Field>
+        <button type="submit" hidden />
+      </form>
+    </Modal>
+  );
+}
+
+const NO_ROWS: RoomRow[] = [];
+
+function RowsBox({ roomId }: { roomId: number }) {
+  const { data: rows = NO_ROWS, isLoading } = useQuery({ queryKey: rowsKey(roomId), queryFn: ({ signal }) => getRows(roomId, signal) });
+  const [editing, setEditing] = useState<RoomRow | "new" | null>(null);
+  const [removing, setRemoving] = useState<ReadonlyArray<RoomRow> | null>(null);
+  const ticks = useTicks(rows, (r) => `row ${r.name}`);
 
   return (
-    <Box title="Rows" flush className="mt-[15px]">
-      <table className="table table-edit">
+    <Box
+      title="Rows"
+      flush
+      className="mt-[15px]"
+      tools={
+        <Button variant="primary" size="sm" icon={mdiPlus} onClick={() => setEditing("new")}>
+          Add row
+        </Button>
+      }
+    >
+      <div className="flex px-[16px] py-[10px]">
+        <TickButtons picked={ticks.picked} onEdit={setEditing} onDelete={setRemoving} onClear={ticks.clear} />
+      </div>
+      <table className="table table-hover" aria-label="Rows">
         <thead>
           <tr>
+            <th style={{ width: 40 }}>{ticks.head}</th>
             <th>Row</th>
-            <th style={{ width: 170 }}>Aisle containment</th>
+            <th style={{ width: 200 }}>Aisle containment</th>
             <th className="num" style={{ width: 90 }}>Racks</th>
-            <th style={{ width: 76 }} />
           </tr>
         </thead>
         <tbody>
-          {(rows ?? []).map((r) =>
-            editing?.id === r.id ? (
-              <tr key={r.id}>
-                <td>
-                  <TextInput aria-label="Row name" value={editing.name} autoFocus onChange={(e) => setEditing({ ...editing, name: e.target.value })} />
-                </td>
-                <td>
-                  <Select aria-label="Aisle containment" value={editing.aisleType} onChange={(e) => setEditing({ ...editing, aisleType: e.target.value })}>
-                    {AISLES.map((a) => (
-                      <option key={a.value} value={a.value}>
-                        {a.label}
-                      </option>
-                    ))}
-                  </Select>
-                </td>
-                <td className="num">{r.cabinetCount}</td>
-                <td className="actions">
-                  <ToolButton icon={mdiCheck} label="Save row" disabled={!editing.name.trim() || save.isPending} onClick={() => save.mutate(editing)} />
-                  <ToolButton icon={mdiClose} label="Cancel" onClick={() => setEditing(null)} />
-                </td>
-              </tr>
-            ) : (
-              <tr key={r.id}>
-                <td>{r.name}</td>
-                <td>{AISLES.find((a) => a.value === r.aisleType)?.label ?? r.aisleType}</td>
-                <td className="num">{r.cabinetCount}</td>
-                <td className="actions">
-                  <ToolButton icon={mdiPencil} label={`Edit row ${r.name}`} onClick={() => setEditing({ id: r.id, name: r.name, aisleType: r.aisleType })} />
-                  <ToolButton icon={mdiDeleteOutline} label={`Delete row ${r.name}`} onClick={() => setRemoving(r)} />
-                </td>
-              </tr>
-            ),
-          )}
-          {rows?.length === 0 ? (
-            <tr>
-              <td colSpan={4} className="table-empty">
-                No rows
+          {rows.map((r) => (
+            <tr key={r.id} className="cursor-pointer" onClick={() => ticks.toggle(r)}>
+              <td>{ticks.box(r)}</td>
+              <td>
+                <button
+                  type="button"
+                  className="link"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setEditing(r);
+                  }}
+                >
+                  {r.name}
+                </button>
               </td>
+              <td>{AISLES.find((a) => a.value === r.aisleType)?.label ?? r.aisleType}</td>
+              <td className="num">{r.cabinetCount}</td>
             </tr>
-          ) : null}
-          {isLoading ? (
+          ))}
+          {rows.length === 0 ? (
             <tr>
               <td colSpan={4} className="table-empty">
-                Loading…
+                {isLoading ? "Loading…" : "No rows"}
               </td>
             </tr>
           ) : null}
         </tbody>
-        <tfoot>
-          <tr>
-            <td colSpan={4}>
-              <div className="row-add">
-                <label htmlFor={nameId}>New row</label>
-                <TextInput
-                  id={nameId}
-                  placeholder="Row name"
-                  maxLength={20}
-                  value={name}
-                  invalid={nameMissing}
-                  onChange={(e) => {
-                    setName(e.target.value);
-                    setNameMissing(false);
-                  }}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter") addRow();
-                  }}
-                />
-                <Select aria-label="New row aisle containment" value={aisle} onChange={(e) => setAisle(e.target.value)}>
-                  {AISLES.map((a) => (
-                    <option key={a.value} value={a.value}>
-                      {a.label}
-                    </option>
-                  ))}
-                </Select>
-                <Button variant="primary" size="sm" icon={mdiPlus} busy={add.isPending} onClick={addRow}>
-                  Add row
-                </Button>
-              </div>
-            </td>
-          </tr>
-        </tfoot>
       </table>
-      <ConfirmDialog open={removing !== null} title="Delete row" busy={remove.isPending} onClose={() => setRemoving(null)} onConfirm={() => removing && remove.mutate(removing.id)}>
-        <InfoTable>
-          <InfoRow label="Row">{removing?.name}</InfoRow>
-          <InfoRow label="Racks">{removing?.cabinetCount}</InfoRow>
-        </InfoTable>
-      </ConfirmDialog>
+      {editing ? <RowDialog key={editing === "new" ? "new" : editing.id} row={editing === "new" ? null : editing} roomId={roomId} onClose={() => setEditing(null)} /> : null}
+      {removing ? (
+        <DeleteDialog one="row" many="rows" rows={removing} remove={deleteRow} queryKey={rowsKey(roomId)} onClose={() => setRemoving(null)}>
+          <InfoRow label="Racks">{removing.reduce((sum, r) => sum + r.cabinetCount, 0)}</InfoRow>
+        </DeleteDialog>
+      ) : null}
     </Box>
   );
 }

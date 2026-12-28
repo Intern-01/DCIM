@@ -1,18 +1,21 @@
 import { mdiPlus, mdiTrayArrowDown } from "@mdi/js";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { useEffect, useMemo, useState } from "react";
-import { Link, useNavigate } from "react-router";
+import { useState } from "react";
+import { Link, useNavigate, useSearchParams } from "react-router";
 
 import { errorMessage } from "@/shared/api/apiFetch";
 import { formatDate, formatNumber, humanize } from "@/shared/format";
 import { ITEM_CLASSES, classLabel } from "@/shared/itemClasses";
 import { DataTable } from "@/shared/table/DataTable";
 import type { DataColumn, SortState } from "@/shared/table/DataTable";
+import { Filter } from "@/shared/table/Filter";
+import { usePage } from "@/shared/table/usePage";
 import { Box } from "@/shared/ui/Box";
 import { Button } from "@/shared/ui/Button";
-import { Select, TextInput } from "@/shared/ui/Field";
+import { TextInput } from "@/shared/ui/Field";
 import { Icon } from "@/shared/ui/Icon";
 import { StatusBadge } from "@/shared/ui/Status";
+import { useDebounced } from "@/shared/useDebounced";
 
 import { getMakes, getModels, isPast, makesKey } from "../api";
 import type { Model, ModelQuery } from "../api";
@@ -47,53 +50,53 @@ const COLUMNS: ReadonlyArray<DataColumn<Model>> = [
   { id: "itemCount", header: "Items", sortable: true, numeric: true, cell: (m) => m.itemCount.toLocaleString("en-GB") },
 ];
 
+const CLASSES = Object.entries(ITEM_CLASSES).map(([value, c]) => ({ value, label: c.label }));
+
 /** Settings › Models: the models library. A model fixes an item's class, size, weight, power and its point and port templates. */
 export function ModelsPage() {
   const navigate = useNavigate();
   const [itemClass, setItemClass] = useState("");
-  const [makeId, setMakeId] = useState("");
-  const [searchText, setSearchText] = useState("");
-  const [search, setSearch] = useState("");
+  const [params] = useSearchParams();
+  // a make on the dashboard opens this list with its models
+  const [makeId, setMakeId] = useState(params.get("make") ?? "");
+  const [typed, setTyped] = useState("");
+  const search = useDebounced(typed.trim());
   const [importing, setImporting] = useState(false);
-  const [page, setPage] = useState(1);
-  const [pageSize, setPageSize] = useState(50);
   const [sort, setSort] = useState<SortState | null>({ id: "makeName", desc: false });
-
-  useEffect(() => {
-    const t = setTimeout(() => {
-      setSearch(searchText.trim());
-      setPage(1);
-    }, 300);
-    return () => clearTimeout(t);
-  }, [searchText]);
-
-  const query = useMemo<ModelQuery>(
-    () => ({ itemClass, makeId, search, page, pageSize, sort: sort ? `${sort.desc ? "-" : ""}${sort.id}` : "" }),
-    [itemClass, makeId, search, page, pageSize, sort],
-  );
+  const asked = { itemClass, makeId, search, sort: sort ? `${sort.desc ? "-" : ""}${sort.id}` : "" };
+  const { page, ...paging } = usePage(asked);
+  const query: ModelQuery = { ...asked, page, pageSize: paging.pageSize };
   const models = useQuery({ queryKey: ["models", "list", query], queryFn: ({ signal }) => getModels(query, signal), placeholderData: keepPreviousData, meta: { silent: true } });
   const makes = useQuery({ queryKey: makesKey, queryFn: ({ signal }) => getMakes(signal), meta: { silent: true } });
 
   return (
-    <SettingsFrame crumbs={[{ label: "Models" }]}>
-      <Box primary flush title="Models library">
+    <SettingsFrame
+      fill
+      crumbs={[{ label: "Models" }]}
+      tools={
+        <>
+          <Button icon={mdiTrayArrowDown} onClick={() => setImporting(true)}>
+            Import from catalogue
+          </Button>
+          <Link className="btn btn-primary" to="/settings/models/new">
+            <Icon path={mdiPlus} size={16} />
+            Add model
+          </Link>
+        </>
+      }
+    >
+      <Box flush primary className="power-fill" bodyClassName="report-table">
         <DataTable
+          fill
+          label="Models"
           columns={COLUMNS}
           rows={models.data?.items ?? []}
           rowKey={(m) => m.id}
           total={models.data?.total ?? 0}
           page={page}
-          pageSize={pageSize}
-          onPageChange={setPage}
-          onPageSizeChange={(n) => {
-            setPageSize(n);
-            setPage(1);
-          }}
+          {...paging}
           sort={sort}
-          onSortChange={(s) => {
-            setSort(s);
-            setPage(1);
-          }}
+          onSortChange={setSort}
           loading={models.isFetching}
           error={models.isError ? errorMessage(models.error) : null}
           emptyLabel="No models"
@@ -101,52 +104,9 @@ export function ModelsPage() {
           onRowClick={(m) => navigate(`/settings/models/${m.id}`)}
           toolbar={
             <>
-              <Link className="btn btn-primary btn-sm" to="/settings/models/new">
-                <Icon path={mdiPlus} size={14} />
-                Add model
-              </Link>
-              <Button size="sm" icon={mdiTrayArrowDown} onClick={() => setImporting(true)}>
-                Import from catalogue
-              </Button>
-              <label className="control-label ml-2" htmlFor="models-class">
-                Class
-              </label>
-              <Select
-                id="models-class"
-                className="auto"
-                value={itemClass}
-                onChange={(e) => {
-                  setItemClass(e.target.value);
-                  setPage(1);
-                }}
-              >
-                <option value="">All</option>
-                {Object.entries(ITEM_CLASSES).map(([value, c]) => (
-                  <option key={value} value={value}>
-                    {c.label}
-                  </option>
-                ))}
-              </Select>
-              <label className="control-label ml-2" htmlFor="models-make">
-                Make
-              </label>
-              <Select
-                id="models-make"
-                className="auto"
-                value={makeId}
-                onChange={(e) => {
-                  setMakeId(e.target.value);
-                  setPage(1);
-                }}
-              >
-                <option value="">All</option>
-                {(makes.data ?? []).map((m) => (
-                  <option key={m.id} value={m.id}>
-                    {m.name}
-                  </option>
-                ))}
-              </Select>
-              <TextInput type="search" className="auto ml-2 !w-[250px]" placeholder="Make, model or part number" aria-label="Search make, model or part number" value={searchText} onChange={(e) => setSearchText(e.target.value)} />
+              <Filter id="models-class" label="Class" value={itemClass} options={CLASSES} onChange={setItemClass} />
+              <Filter id="models-make" label="Make" value={makeId} options={(makes.data ?? []).map((m) => ({ value: String(m.id), label: m.name }))} onChange={setMakeId} />
+              <TextInput type="search" className="auto ml-auto !w-[250px]" placeholder="Make, model or part number" aria-label="Search" value={typed} onChange={(e) => setTyped(e.target.value)} />
             </>
           }
         />

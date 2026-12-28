@@ -1,4 +1,3 @@
-import type { SceneObject } from "@/modules/visualization/api";
 import { apiFetch } from "@/shared/api/apiFetch";
 
 /** A live reading: number or text, unit, its point (for a trend), quality. */
@@ -102,6 +101,8 @@ export interface RackRow {
 export interface Count {
   key: string;
   count: number;
+  /** The location, make or model the key names, where there is one. */
+  id: number | null;
 }
 
 export interface DeviceCounts {
@@ -154,6 +155,7 @@ export interface Inventory {
   byStatus: Count[];
   byRoom: Count[];
   byMake: Count[];
+  byModel: Count[];
   classStatus: ClassStatus[];
   devicesByProtocol: Count[];
   devices: DeviceCounts;
@@ -215,6 +217,16 @@ export interface EnvironmentDash {
   to: string;
   bucket: string;
   trends: RoomTrend[];
+  /** Points to open the trend report with, room sensors first. */
+  temperaturePoints: number[];
+  humidityPoints: number[];
+}
+
+export interface PowerTrend {
+  from: string;
+  to: string;
+  bucket: string;
+  values: Array<{ ts: string; kw: number }>;
 }
 
 export interface AlarmRow {
@@ -245,6 +257,8 @@ export const getOverview = (locationId: number | null, signal?: AbortSignal) => 
 export const getInventory = (locationId: number | null, signal?: AbortSignal) => apiFetch<Inventory>("/api/dashboard/inventory", { query: q(locationId), signal });
 export const getSpace = (locationId: number | null, signal?: AbortSignal) => apiFetch<Space>("/api/dashboard/space", { query: q(locationId), signal });
 export const getPowerDash = (locationId: number | null, signal?: AbortSignal) => apiFetch<PowerDash>("/api/dashboard/power", { query: q(locationId), signal });
+export const getPowerTrend = (locationId: number | null, hours: number, signal?: AbortSignal) =>
+  apiFetch<PowerTrend>("/api/dashboard/power-trend", { query: { ...q(locationId), hours }, signal });
 export const getEnvironment = (locationId: number | null, hours: number, signal?: AbortSignal) =>
   apiFetch<EnvironmentDash>("/api/dashboard/environment", { query: { ...q(locationId), hours }, signal });
 export const getAlarmsDash = (locationId: number | null, signal?: AbortSignal) => apiFetch<AlarmsDash>("/api/dashboard/alarms", { query: q(locationId), signal });
@@ -255,18 +269,34 @@ export function sumKnown(values: ReadonlyArray<number | null | undefined>): numb
   return known.length === 0 ? null : Math.round(known.reduce((a, b) => a + b, 0) * 100) / 100;
 }
 
-/** A dashboard rack row as the scene object the rack pop-up takes. */
-export function rackPopupObject(r: RackRow): SceneObject {
-  return {
-    id: r.cabinetId, name: r.name, itemClass: "cabinet", status: "installed", makeName: null, modelName: null, customer: null,
-    gridCol: null, gridRow: null, rotationDeg: 0, footprintCols: 1, footprintRows: 1, widthMm: 600, depthMm: 1200, heightMm: 2000, tiles: null,
-    commStatus: "none", alarm: { state: "none", count: 0 },
-    rack: {
-      totalU: r.totalU, usedU: r.usedU, usedPct: r.usedPct, budgetedKw: r.budgetKw, measuredKw: r.measuredKw, powerLimitKw: r.limitKw,
-      budgetPct: r.budgetPct, measuredPct: r.measuredPct, maxInletTempC: r.maxInletC, rowName: r.rowName, aisleType: null,
-      itemCount: r.itemCount, sensorCount: 0,
-    },
-  };
+/** Racks in groups by how full they are; the same five groups for every site, so two sites compare. */
+export function fillGroups(racks: ReadonlyArray<Pick<RackRow, "usedU" | "usedPct">>): Array<{ label: string; count: number }> {
+  const of = (r: Pick<RackRow, "usedU" | "usedPct">) => (r.usedU === 0 ? 0 : r.usedPct <= 25 ? 1 : r.usedPct <= 50 ? 2 : r.usedPct <= 75 ? 3 : 4);
+  return ["Empty", "1–25 %", "26–50 %", "51–75 %", "76–100 %"].map((label, i) => ({ label, count: racks.filter((r) => of(r) === i).length }));
+}
+
+/** Racks by hottest inlet, in five groups around the limits: two steps of 2 °C below the warning, warning, critical. */
+export function inletGroups(racks: ReadonlyArray<Pick<RackRow, "maxInletC">>, limits: { warn: number; crit: number }): Array<{ from: number | null; to: number | null; count: number; level: "ok" | "warn" | "crit" }> {
+  const edges = [limits.warn - 4, limits.warn - 2, limits.warn, limits.crit];
+  const levels = ["ok", "ok", "ok", "warn", "crit"] as const;
+  return levels.map((level, i) => {
+    const from = edges[i - 1] ?? null;
+    const to = edges[i] ?? null;
+    return { from, to, level, count: racks.filter((r) => r.maxInletC !== null && (from === null || r.maxInletC >= from) && (to === null || r.maxInletC < to)).length };
+  });
+}
+
+/** The racks of each row, rows by name within their room. Racks without a row are left out. */
+export function byRow<R extends Pick<RackRow, "rowName" | "roomId" | "room">>(racks: ReadonlyArray<R>): Array<{ key: string; name: string; room: string; roomId: number; racks: R[] }> {
+  const rows = new Map<string, { key: string; name: string; room: string; roomId: number; racks: R[] }>();
+  for (const r of racks) {
+    if (!r.rowName) continue;
+    const key = `${r.roomId}/${r.rowName}`;
+    const row = rows.get(key) ?? { key, name: r.rowName, room: r.room, roomId: r.roomId, racks: [] };
+    row.racks.push(r);
+    rows.set(key, row);
+  }
+  return [...rows.values()].sort((a, b) => a.room.localeCompare(b.room) || a.name.localeCompare(b.name, undefined, { numeric: true }));
 }
 
 /** Low is bad (battery, fuel): crit at or below 20 %, warn at or below 50 %. */
@@ -293,7 +323,6 @@ export const NOC_PAGES = [
   { key: "power", label: "Power" },
   { key: "environment", label: "Environment" },
   { key: "space", label: "Space" },
-  { key: "alarms", label: "Alarms" },
 ] as const;
 export type NocPage = (typeof NOC_PAGES)[number]["key"];
 export const NOC_ROTATE_S = 30;

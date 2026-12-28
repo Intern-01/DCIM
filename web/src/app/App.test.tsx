@@ -80,7 +80,7 @@ test("sub-tabs switch the settings section", async () => {
   expect(within(tabs).getByRole("link", { name: "Locations" }).className).toContain("active");
   fireEvent.click(within(tabs).getByRole("link", { name: "Audit log" }));
   // each settings screen draws its own tab strip, so look it up again
-  expect(await screen.findByRole("heading", { level: 2, name: "Audit log" })).toBeTruthy();
+  expect(await screen.findByRole("table", { name: "Audit log" })).toBeTruthy();
   const strip = screen.getByRole("navigation", { name: "Settings sections" });
   expect(within(strip).getByRole("link", { name: "Audit log" }).className).toContain("active");
   expect(within(strip).getByRole("link", { name: "Locations" }).className).not.toContain("active");

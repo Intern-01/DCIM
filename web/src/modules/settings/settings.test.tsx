@@ -19,6 +19,7 @@ const node = (id: number, name: string, level: string, children: unknown[] = [],
 
 let rooms: Array<ReturnType<typeof node>> = [];
 let required: Record<string, string[]> = {};
+let audits: string[] = [];
 let calls: Array<{ method: string; url: string; body: unknown }> = [];
 
 const tree = () => [node(1, "HQ Data Centre", "site", [node(2, "Main Building", "building", [node(3, "Level 1", "floor", rooms)])])];
@@ -42,6 +43,7 @@ beforeEach(() => {
   rooms = [node(4, "Data Hall 1", "room", [], true)];
   required = { server: ["serial_no"], cabinet: [] };
   calls = [];
+  audits = [];
   localStorage.clear();
   vi.stubGlobal(
     "fetch",
@@ -66,10 +68,13 @@ beforeEach(() => {
         const found = flat.find((l) => l.id === id);
         return found ? json(detail(found, found.ancestors[found.ancestors.length - 1] ?? null)) : json({ title: "Not found", status: 404 }, 404);
       }
-      if (/^\/api\/locations\/\d+\/rows$/.test(url)) return json([{ id: 1, roomId: 4, name: "A", aisleType: "cold", cabinetCount: 10 }]);
+      if (/^\/api\/locations\/\d+\/rows$/.test(url)) return method === "POST" ? json({ id: 2, roomId: 4, cabinetCount: 0, ...body }, 201) : json([{ id: 1, roomId: 4, name: "A", aisleType: "cold", cabinetCount: 10 }]);
+      if (url === "/api/rows/1" && method === "PUT") return json({ id: 1, roomId: 4, cabinetCount: 10, ...body });
+      const listValue = /^\/api\/picklists\/(\d+)$/.exec(url);
+      if (listValue && method === "PUT") return json({ id: Number(listValue[1]), ...body });
 
       if (url === "/api/custom-fields") return json([{ id: 7, label: "Contract no.", fieldType: "text", options: [], itemClasses: ["server"], isRequired: false, isUnique: true, displayOrder: 1, usedBy: 12 }]);
-      if (url === "/api/picklists") return json([{ id: 1, listType: "customer", value: "Group IT", sortOrder: 1 }, { id: 2, listType: "vendor", value: "Dell", sortOrder: 1 }]);
+      if (url === "/api/picklists") return json([{ id: 1, listType: "customer", value: "Group IT", sortOrder: 1 }, { id: 3, listType: "customer", value: "Finance", sortOrder: 2 }, { id: 2, listType: "vendor", value: "Dell", sortOrder: 1 }]);
       if (url === "/api/required-fields") {
         return json({ fields: [{ name: "serial_no", label: "Serial number" }, { name: "asset_tag", label: "Asset tag" }], byClass: required });
       }
@@ -78,6 +83,12 @@ beforeEach(() => {
         required = { ...required, [requiredPut[1]]: body };
         return json(body);
       }
+      if (url.startsWith("/api/audit/facets")) return json({ entityTypes: ["items", "models"], users: ["admin"] });
+      if (url.startsWith("/api/audit?")) {
+        audits.push(url);
+        return json({ items: [{ id: 1, ts: "2026-12-28T01:00:00Z", username: "admin", action: "update", entityType: "items", entityId: "42", field: "name", oldValue: "A", newValue: "B", ip: null }], total: 120, page: 1, pageSize: 50 });
+      }
+      if (/^\/api\/models\?/.test(url) && method === "GET") return json({ items: [], total: 0, page: 1, pageSize: 50 });
       if (url === "/api/makes") return json([{ id: 1, name: "Dell", modelCount: 3 }]);
       if (url === "/api/models/catalogue/makes") return json(["Cisco", "Dell"]);
       if (url === "/api/models/catalogue/import") return json({ id: 9, makeName: "Dell", name: "PowerEdge R760" }, 201);
@@ -167,25 +178,73 @@ test("locations: a room added under a floor is saved and appears in the tree", a
   expect(await screen.findByRole("heading", { level: 2, name: "Rows" })).toBeTruthy();
 });
 
-test("custom fields page lists fields and saves only the item classes whose required fields changed", async () => {
+test("custom fields shows one table at a time, and saves only the item classes whose required fields changed", async () => {
   renderAt("/settings/custom-fields");
   expect(await screen.findByRole("button", { name: "Contract no." })).toBeTruthy();
-  expect(await screen.findByText("Group IT")).toBeTruthy();
+  expect(screen.queryByText("Group IT")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Required fields" }));
 
   const serialServer = (await screen.findByLabelText("Serial number required for Server")) as HTMLInputElement;
   expect(serialServer.checked).toBe(true);
-  const save = screen.getAllByRole("button", { name: "Save" }).at(-1) as HTMLButtonElement;
-  expect(save.disabled).toBe(true);
+  const saveButton = () => screen.getByRole<HTMLButtonElement>("button", { name: "Save" });
+  expect(saveButton().disabled).toBe(true);
 
   fireEvent.click(screen.getByLabelText("Asset tag required for Rack"));
   fireEvent.click(serialServer);
   fireEvent.click(serialServer); // back to the saved state: server is no longer a change
-  expect(save.disabled).toBe(false);
-  fireEvent.click(save);
+  expect(saveButton().disabled).toBe(false);
+  // a look at another table does not lose the ticks
+  fireEvent.click(screen.getByRole("button", { name: "Pick-lists" }));
+  expect(await screen.findByRole("button", { name: "Group IT" })).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Required fields" }));
+  expect(((await screen.findByLabelText("Asset tag required for Rack")) as HTMLInputElement).checked).toBe(true);
+  fireEvent.click(saveButton());
 
   await waitFor(() => expect(calls.filter((c) => c.method === "PUT")).toHaveLength(1));
   expect(calls.find((c) => c.method === "PUT")).toMatchObject({ url: "/api/required-fields/cabinet", body: ["asset_tag"] });
-  await waitFor(() => expect(save.disabled).toBe(true));
+  await waitFor(() => expect(saveButton().disabled).toBe(true));
+});
+
+test("pick-lists: the ticked value moves up and down, a value is renamed and added in a pop-up", async () => {
+  renderAt("/settings/custom-fields?view=lists");
+  const table = within(await screen.findByRole("table", { name: "Pick-list values" }));
+  await table.findByRole("button", { name: "Finance" });
+  const button = (name: string) => screen.getByRole<HTMLButtonElement>("button", { name });
+  expect([button("Up").disabled, button("Down").disabled]).toEqual([true, true]);
+  fireEvent.click(table.getByRole("checkbox", { name: "Tick Finance" }));
+  expect([button("Up").disabled, button("Down").disabled]).toEqual([false, true]); // it is the last
+  fireEvent.click(button("Up"));
+  await waitFor(() => expect(calls.filter((c) => c.method === "PUT").map((c) => [c.url, c.body])).toEqual([
+    ["/api/picklists/3", { listType: "customer", value: "Finance", sortOrder: 1 }],
+    ["/api/picklists/1", { listType: "customer", value: "Group IT", sortOrder: 2 }],
+  ]));
+
+  fireEvent.click(table.getByRole("button", { name: "Group IT" }));
+  const edit = within(await screen.findByRole("dialog", { name: "Edit value" }));
+  fireEvent.change(edit.getByLabelText("Value"), { target: { value: " Group IT Asia " } });
+  fireEvent.click(edit.getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(calls.at(-1)).toMatchObject({ method: "PUT", url: "/api/picklists/1", body: { listType: "customer", value: "Group IT Asia" } }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+  fireEvent.click(button("Add value"));
+  const add = within(await screen.findByRole("dialog", { name: "Add value" }));
+  expect(document.activeElement).toBe(add.getByLabelText("Value")); // ready to type
+  fireEvent.click(add.getByRole("button", { name: "Save" }));
+  expect(add.getByText("Enter a value.")).toBeTruthy();
+});
+
+test("audit log: a filter starts again at page 1 and Clear empties all filters", async () => {
+  renderAt("/settings/audit");
+  const table = within(await screen.findByRole("table", { name: "Audit log" }));
+  expect((await table.findByRole("link", { name: "42" })).getAttribute("href")).toBe("/assets/42");
+  fireEvent.click(screen.getByRole("button", { name: "Next" }));
+  await waitFor(() => expect(audits.at(-1)).toContain("page=2"));
+  fireEvent.change(await screen.findByLabelText("Table"), { target: { value: "items" } });
+  await waitFor(() => expect(audits.at(-1)).toContain("entityType=items"));
+  expect(audits.at(-1)).toContain("page=1");
+  fireEvent.click(screen.getByRole("button", { name: "Clear" }));
+  expect((screen.getByLabelText("Table") as HTMLSelectElement).value).toBe("");
+  expect(screen.getByRole<HTMLButtonElement>("button", { name: "Clear" }).disabled).toBe(true);
 });
 
 test("models: full depth is asked for rack-mounted models only, and starts as yes", async () => {
@@ -312,8 +371,23 @@ test("locations: no child button for a room, the room has no floor plan links, a
   const posts = () => calls.filter((c) => c.method === "POST" && c.url.includes("/rows")).length;
   const before = posts();
   fireEvent.click(await screen.findByRole("button", { name: "Add row" }));
-  expect(screen.getByLabelText("New row").getAttribute("aria-invalid")).toBe("true");
+  const add = within(await screen.findByRole("dialog", { name: "Add row" }));
+  fireEvent.click(add.getByRole("button", { name: "Save" }));
+  expect(add.getByLabelText("Row name").getAttribute("aria-invalid")).toBe("true");
   expect(posts()).toBe(before);
+  fireEvent.change(add.getByLabelText("Row name"), { target: { value: "B" } });
+  fireEvent.click(add.getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(calls.at(-1)).toMatchObject({ method: "POST", url: "/api/locations/4/rows", body: { name: "B", aisleType: "none" } });
+
+  // a tick and Edit opens the same pop-up, filled in
+  fireEvent.click(screen.getByRole("checkbox", { name: "Tick row A" }));
+  fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+  const edit = within(await screen.findByRole("dialog", { name: "Edit row" }));
+  expect([(edit.getByLabelText("Row name") as HTMLInputElement).value, (edit.getByLabelText("Aisle containment") as HTMLSelectElement).value]).toEqual(["A", "cold"]);
+  fireEvent.change(edit.getByLabelText("Aisle containment"), { target: { value: "hot" } });
+  fireEvent.click(edit.getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(calls.at(-1)).toMatchObject({ method: "PUT", url: "/api/rows/1", body: { name: "A", aisleType: "hot" } }));
 });
 
 test("locations: the add buttons offer the selected level and the one below it, and a site is called a facility", () => {

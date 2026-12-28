@@ -1,15 +1,17 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { createMemoryRouter } from "react-router";
+import { MemoryRouter, createMemoryRouter } from "react-router";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
 import { App } from "@/app/App";
 import { routes } from "@/app/routes";
+import { setSession } from "@/shared/api/session";
+import { testSession } from "@/test-setup";
 
 import type { ChainNode, PowerLink, RackPower } from "./api";
 import { connectFrom, partnerOf, sideOf } from "./chain";
 import { LinkDialog } from "./components/LinkDialog";
-import { PortsTable } from "./components/PowerPanels";
+import { PortsView } from "./components/PortsView";
 import { changesOf, draftOf, outletChoices, plugAll, upsAbove } from "./rackEdit";
 
 // ---------------------------------------------------------------- fixtures
@@ -155,9 +157,11 @@ beforeEach(() => {
       if (url === "/api/power/warnings") {
         return json([{ kind: "same_ups", severity: "critical", itemId: 9, itemName: "B05", itemClass: "cabinet", cabinetId: null, cabinetName: null, locationPath: "HQ › Data Hall 1", message: "A and B both on UPS-1", relatedItemIds: [2] }]);
       }
+      if (url === "/api/power/trace") return json({ paths: [] });
       if (url === "/api/power/ports") return json(ports(Number(query.get("itemId"))));
       if (url.startsWith("/api/power/links") && method === "GET") return json([]);
       if (url === "/api/power/links/40") return json({ ...LINK, ...body });
+      if (url === "/api/power/links/60") return json(null, 204);
       if (url === "/api/power/links/92") return json(null, method === "DELETE" ? 204 : 200);
       if (url === "/api/power/links" && method === "POST") {
         return json({ id: 900, ...body, sourceItemName: "A01-PDU-A", sourceItemClass: "rack_pdu", sourcePortName: "Outlet 2", loadItemName: "SRV-NEW", loadItemClass: "server", loadPortName: "PSU1" }, 201);
@@ -191,7 +195,10 @@ test("the page opens with the chain down to the floor PDUs, the warnings and bot
   await within(list).findByRole("link", { name: /FPDU-2/ });
   expect(within(list).getAllByRole("link").map((a) => a.textContent)).toEqual(["GEN-1", "UPS-143 %", "FPDU-136 %", "UPS-2", "FPDU-2"]);
   expect(await screen.findByText("A and B both on UPS-1")).toBeTruthy();
-  fireEvent.click(screen.getByRole("button", { name: "Fix B05" }));
+  // a warning is ticked, then solved in the pop-up of its rack
+  expect(button("Connect").disabled).toBe(true);
+  fireEvent.click(screen.getByRole("checkbox", { name: "Tick B05" }));
+  fireEvent.click(button("Connect"));
   await screen.findByRole("heading", { name: "Edit B05" });
   fireEvent.click(screen.getByRole("button", { name: "Close" }));
   const load = screen.getByRole("table", { name: "Load" });
@@ -236,7 +243,12 @@ test("a free breaker connects a rack: the partner comes on the other feed and th
   const table = await screen.findByRole("table", { name: "Breakers" });
   expect((await within(table).findByRole("link", { name: "A01" })).getAttribute("href")).toBe("/power?rack=8");
   expect(within(table).getByText("0.65 kW")).toBeTruthy();
-  fireEvent.click(within(table).getByRole("button", { name: "Connect Breaker 2" }));
+  // a breaker, its rack and its rack PDU; following a name does not tick the line
+  expect([...within(table).getByText("0.65 kW").closest("tr")!.cells].map((c) => c.textContent)).toEqual(["", "1", "A01", "A01-PDU-A", "0.65 kW"]);
+  expect(within(table).queryByRole("button")).toBeNull();
+  fireEvent.click(within(table).getByRole("checkbox", { name: "Tick Breaker 2" }));
+  expect(button("Disconnect").disabled).toBe(true);
+  fireEvent.click(button("Connect"));
 
   const dialog = await screen.findByRole("dialog");
   const value = (label: string) => (within(dialog).getByLabelText(label) as HTMLSelectElement).value;
@@ -267,6 +279,48 @@ test("a free breaker connects a rack: the partner comes on the other feed and th
   // the page behind has not moved
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   expect(screen.getByRole("table", { name: "Breakers" })).toBeTruthy();
+});
+
+test("a UPS on the Power page: the way to it, its outlets only, found by name and disconnected by tick", async () => {
+  renderAt("/power?item=3");
+  const table = within(await screen.findByRole("table", { name: "Outlets" }));
+  expect((await table.findByRole("link", { name: "FPDU-2" })).getAttribute("href")).toBe("/power?item=5");
+  expect(table.queryByText("Inlet 1")).toBeNull();
+  expect(await screen.findByRole("table", { name: "Fed from" })).toBeTruthy();
+  fireEvent.change(screen.getByPlaceholderText("Outlet or asset"), { target: { value: "nothing" } });
+  expect(table.getByText("No match")).toBeTruthy();
+  fireEvent.change(screen.getByPlaceholderText("Outlet or asset"), { target: { value: "fpdu" } });
+  fireEvent.click(table.getByRole("checkbox", { name: "Tick all" }));
+  fireEvent.click(button("Disconnect"));
+  const ask = within(await screen.findByRole("dialog", { name: "Disconnect port" }));
+  expect(ask.getByText("Output 1")).toBeTruthy();
+  fireEvent.click(ask.getByRole("button", { name: "Disconnect" }));
+  await waitFor(() => expect(calls.map((c) => [c.method, c.url])).toEqual([["DELETE", "/api/power/links/60"]]));
+});
+
+test("breakers are found by their rack, and a generator has no way to show", async () => {
+  const { unmount } = renderAt("/power?item=4");
+  const table = within(await screen.findByRole("table", { name: "Breakers" }));
+  await table.findByRole("link", { name: "A01" });
+  fireEvent.change(screen.getByPlaceholderText("Breaker or rack"), { target: { value: "a01" } });
+  expect(table.queryByText("Free")).toBeNull();
+  expect(table.getByRole("link", { name: "A01" })).toBeTruthy();
+  unmount();
+  renderAt("/power?item=1");
+  await screen.findByRole("table", { name: "Outlets" });
+  expect(screen.queryByRole("table", { name: "Fed from" })).toBeNull();
+});
+
+test("a viewer reads the Power page without boxes and buttons", async () => {
+  setSession(testSession("viewer"));
+  for (const [at, table] of [["/power", "Warnings"], ["/power?item=4", "Breakers"]] as const) {
+    const { unmount } = renderAt(at);
+    await screen.findByRole("table", { name: table });
+    await screen.findAllByRole("link", { name: /B05|^A01$/ });
+    expect(screen.queryByRole("checkbox")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Connect" })).toBeNull();
+    unmount();
+  }
 });
 
 test("Connect rack is on every view and opens over it", async () => {
@@ -304,10 +358,61 @@ test("a rack is read first; Edit changes breakers and outlets together, and only
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 });
 
+const showPorts = (id: number, name: string, itemClass: string, cabinetId: number | null = null) =>
+  render(<QueryClientProvider client={new QueryClient()}><MemoryRouter><PortsView item={{ id, name, itemClass, status: "installed", cabinetId }} /></MemoryRouter></QueryClientProvider>);
+const button = (name: string) => screen.getByRole<HTMLButtonElement>("button", { name });
+
 test("everything in a rack opens the same pop-up from the asset's Power tab", async () => {
-  render(<QueryClientProvider client={new QueryClient()}><PortsTable item={{ id: 30, name: "SRV-NEW", itemClass: "server", status: "installed", cabinetId: 9 }} canFeed={false} /></QueryClientProvider>);
-  fireEvent.click(await screen.findByRole("button", { name: "Connect PSU1" }));
+  showPorts(30, "SRV-NEW", "server", 9);
+  fireEvent.click(await screen.findByRole("checkbox", { name: "Tick PSU1" }));
+  expect(screen.queryByLabelText("Show")).toBeNull(); // two plugs need no filter
+  expect(screen.queryByRole("columnheader", { name: "Load" })).toBeNull();
+  fireEvent.click(button("Connect"));
   await screen.findByRole("heading", { name: "Edit B05" });
+});
+
+test("ports of a floor PDU: one tick connects, ticks disconnect, and only what the filter shows counts", async () => {
+  showPorts(4, "FPDU-1", "floor_pdu");
+  const table = within(await screen.findByRole("table", { name: "Ports" }));
+  const line = (await table.findByRole("link", { name: "A01-PDU-A" })).closest("tr")!;
+  expect([...line.cells].map((c) => c.textContent)).toEqual(["", "Breaker 1", "—", "A01-PDU-A", "Inlet 1", "A", "0.65 kW", "Installed"]);
+  expect(["Connect", "Disconnect", "Clear"].map((b) => button(b).disabled)).toEqual([true, true, true]);
+
+  // a free one has nothing to disconnect; the pop-up starts with its breaker
+  fireEvent.click(table.getByText("Breaker 2"));
+  expect(["Connect", "Disconnect"].map((b) => button(b).disabled)).toEqual([false, true]);
+  fireEvent.click(button("Connect"));
+  const connect = await screen.findByRole("dialog", { name: "Connect rack" });
+  fireEvent.click(within(connect).getByRole("button", { name: "Cancel" }));
+
+  fireEvent.click(table.getByRole("checkbox", { name: "Tick all" }));
+  expect(screen.getByText("2 ticked")).toBeTruthy();
+  fireEvent.change(screen.getByLabelText("Show"), { target: { value: "free" } });
+  expect(screen.getByText("1 ticked")).toBeTruthy();
+  expect(table.queryByText("Breaker 1")).toBeNull();
+  fireEvent.change(screen.getByLabelText("Show"), { target: { value: "" } });
+  fireEvent.change(screen.getByLabelText("Search"), { target: { value: "a01" } });
+  expect(table.queryByText("Breaker 2")).toBeNull();
+  fireEvent.change(screen.getByLabelText("Search"), { target: { value: "" } });
+
+  // both ticked: only the one that is connected is asked about and sent
+  fireEvent.click(button("Disconnect"));
+  const ask = within(await screen.findByRole("dialog", { name: "Disconnect port" }));
+  expect(ask.getByText("Breaker 1")).toBeTruthy();
+  expect(ask.getByText("A01-PDU-A")).toBeTruthy();
+  fireEvent.click(ask.getByRole("button", { name: "Disconnect" }));
+  await waitFor(() => expect(calls.map((c) => [c.method, c.url])).toEqual([["DELETE", "/api/power/links/40"]]));
+  await waitFor(() => expect(screen.getByText("0 ticked")).toBeTruthy());
+  expect(screen.queryByRole("dialog")).toBeNull();
+});
+
+test("a viewer sees the ports without boxes and buttons", async () => {
+  setSession(testSession("viewer"));
+  showPorts(4, "FPDU-1", "floor_pdu");
+  expect(await screen.findByText("Breaker 2")).toBeTruthy();
+  expect(screen.queryByRole("checkbox")).toBeNull();
+  expect(screen.queryByRole("button", { name: "Connect" })).toBeNull();
+  expect(screen.queryByText("0 ticked")).toBeNull();
 });
 
 test("a generator is connected with two choices: outlet and item", async () => {

@@ -45,6 +45,7 @@ const appRoutes: RouteObject[] = [
       { index: true, element: <Navigate to="/visualization" replace /> },
 
       { path: "dashboard", element: <Navigate to="/dashboard/overview" replace /> },
+      { path: "dashboard/alarms", element: <Navigate to="/events/active" replace /> },
       { path: "dashboard/:page", lazy: page(() => import("@/modules/dashboard/pages/DashboardPage"), "DashboardPage") },
 
       { path: "visualization", element: <VisualizationPage /> },

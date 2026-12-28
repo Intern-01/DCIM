@@ -109,6 +109,24 @@ public class TelemetryTests(DcimApiFactory factory, SimulatorFixture sim) : ICla
     }
 
     [Fact]
+    public async Task Load_over_time_adds_up_the_mean_of_each_point()
+    {
+        await Writer.EnsureTableAsync(Ct);
+        var reader = factory.Services.GetRequiredService<QuestDbReader>();
+        // ids no device has: the table keeps the values of earlier runs, and those reuse the ids of real points
+        long a = Random.Shared.Next(1_000_000_000, 2_000_000_000), b = a + 1;
+        var at = DateTime.UtcNow.Date.AddDays(-1).AddHours(6);
+        // a is read twice as often as b: the sum must weigh them the same
+        await WriteAsync(a, [(at, 2), (at.AddMinutes(1), 2), (at.AddMinutes(2), 4), (at.AddMinutes(3), 4), (at.AddMinutes(10), 5)]);
+        await WriteAsync(b, [(at, 1), (at.AddMinutes(2), 1)]);
+
+        List<SumBucket> sums = [];
+        await EventuallyAsync(async () => (sums = await reader.SumTrendAsync([a, b], at, at.AddHours(1), "5m", Ct)).Sum(v => v.Sum) == 9, "the summed load");
+        Assert.Equal([new SumBucket(at, 4), new SumBucket(at.AddMinutes(10), 5)], sums);       // 3 + 1, then a alone
+        Assert.Empty(await reader.SumTrendAsync([], at, at.AddHours(1), "5m", Ct));
+    }
+
+    [Fact]
     public async Task Trend_and_latest_validate_their_input()
     {
         var (_, point, _) = await PointAsync(TestApi.U("TH"));
@@ -185,10 +203,12 @@ public class TelemetryTests(DcimApiFactory factory, SimulatorFixture sim) : ICla
         await WriteAsync(point, [(old, 1), (DateTime.UtcNow.AddMinutes(-5), 2)]);
         await EventuallyAsync(async () => (await reader.PartitionsAsync(Ct)).Contains(oldDay), $"partition {oldDay}");
 
+        string? kept;
         var (scope, db) = factory.NewDb();
         using (scope)
         {
             var setting = await db.Settings.SingleAsync(s => s.Key == RetentionService.SettingKey, Ct);
+            kept = setting.Value;
             setting.Value = "200";
             await db.SaveChangesAsync(Ct);
         }
@@ -197,5 +217,9 @@ public class TelemetryTests(DcimApiFactory factory, SimulatorFixture sim) : ICla
         await EventuallyAsync(async () => !(await reader.PartitionsAsync(Ct)).Contains(oldDay), $"partition {oldDay} to go");
         Assert.Contains(DateTime.UtcNow.ToString("yyyy-MM-dd"), await reader.PartitionsAsync(Ct));
         Assert.Empty(await factory.Services.GetRequiredService<RetentionService>().RunOnceAsync(Ct));
+
+        // the settings test expects the default, whichever of the two runs first
+        var (after, db2) = factory.NewDb();
+        using (after) await db2.Settings.Where(s => s.Key == RetentionService.SettingKey).ExecuteUpdateAsync(u => u.SetProperty(s => s.Value, kept), Ct);
     }
 }

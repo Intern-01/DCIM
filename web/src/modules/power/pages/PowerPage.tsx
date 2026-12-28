@@ -40,7 +40,6 @@ export function PowerPage() {
   // Connect rack is always there; with a floor PDU open it starts from that one
   const pduId = node?.itemClass === "floor_pdu" ? node.itemId : null;
   const ports = useQuery({ queryKey: [...POWER_KEY, "ports", pduId], queryFn: ({ signal }) => getPorts(pduId!, signal), enabled: canEdit && pduId !== null });
-  const parents = [...new Map((chain.data ?? []).filter((n) => n.itemId === itemId && n.parentId !== null).map((n) => [n.parentId!, { id: n.parentId!, name: n.parentName ?? "" }])).values()];
 
   return (
     <>
@@ -59,7 +58,7 @@ export function PowerPage() {
         ) : itemId === null ? (
           <PowerOverview chain={chain.data} warnings={warnings.data} onEdit={(id) => setDialog({ rackId: id })} />
         ) : node ? (
-          <SourceView key={node.itemId} node={node} parents={parents} onRack={setDialog} />
+          <SourceView key={node.itemId} node={node} locationId={locationId} />
         ) : (
           <Box flush className="power-fill">
             <div className="table-empty">{chain.error ? errorMessage(chain.error) : chain.isPending ? "Loading…" : "Not in this location"}</div>

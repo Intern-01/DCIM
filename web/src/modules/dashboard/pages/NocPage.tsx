@@ -106,7 +106,7 @@ export function NocPage() {
       <div className="noc-progress" aria-hidden>
         <i style={{ width: `${running ? ((NOC_ROTATE_S - left) / NOC_ROTATE_S) * 100 : 0}%` }} />
       </div>
-      <main className="min-h-0 flex-1 overflow-auto p-[15px]">
+      <main className="dash-page min-h-0 flex-1 overflow-auto p-[15px]">
         <Body locationId={locationId} thresholds={thresholds} hours={24} />
       </main>
     </div>

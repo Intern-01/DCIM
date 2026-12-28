@@ -1,4 +1,4 @@
-import { BarChart, GaugeChart, LineChart, PieChart } from "echarts/charts";
+import { BarChart, LineChart } from "echarts/charts";
 import { DataZoomComponent, GridComponent, LegendComponent, MarkLineComponent, TitleComponent, TooltipComponent } from "echarts/components";
 import * as echarts from "echarts/core";
 import type { EChartsCoreOption } from "echarts/core";
@@ -6,7 +6,7 @@ import { CanvasRenderer } from "echarts/renderers";
 import { useEffect, useRef } from "react";
 import type { CSSProperties } from "react";
 
-echarts.use([LineChart, BarChart, PieChart, GaugeChart, GridComponent, TooltipComponent, LegendComponent, DataZoomComponent, MarkLineComponent, TitleComponent, CanvasRenderer]);
+echarts.use([LineChart, BarChart, GridComponent, TooltipComponent, LegendComponent, DataZoomComponent, MarkLineComponent, TitleComponent, CanvasRenderer]);
 
 /** Series colours, in order. Status colours (green/amber/red) are kept for thresholds, not series. */
 export const CHART_COLORS = ["#2b78b0", "#e08a1e", "#2a9d8f", "#8e5ea2", "#c0504d", "#5b6b7a", "#7aa63c", "#d16ba5"];

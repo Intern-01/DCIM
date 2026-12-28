@@ -13,10 +13,11 @@ import { formatValue } from "@/shared/format";
 import { classLabel } from "@/shared/itemClasses";
 import { DataTable } from "@/shared/table/DataTable";
 import type { DataColumn } from "@/shared/table/DataTable";
+import { Filter } from "@/shared/table/Filter";
 import { usePage } from "@/shared/table/usePage";
 import { Box } from "@/shared/ui/Box";
 import { Button } from "@/shared/ui/Button";
-import { Select, TextInput } from "@/shared/ui/Field";
+import { TextInput } from "@/shared/ui/Field";
 import { StatusBadge } from "@/shared/ui/Status";
 
 import { SettingsFrame } from "../SettingsFrame";
@@ -31,24 +32,6 @@ const ALL = { itemClass: "", reading: "", rule: "", severity: "", state: "" };
 /** Each value once, by its label. */
 const choices = (values: ReadonlyArray<string>, label = (v: string) => v) =>
   [...new Set(values)].map((value) => ({ value, label: label(value) })).sort((a, b) => names.compare(a.label, b.label));
-
-function Filter({ id, label, value, options, onChange }: { id: string; label: string; value: string; options: ReadonlyArray<{ value: string; label: string }>; onChange: (v: string) => void }) {
-  return (
-    <>
-      <label className="control-label ml-1" htmlFor={id}>
-        {label}
-      </label>
-      <Select id={id} className="auto" value={value} onChange={(e) => onChange(e.target.value)}>
-        <option value="">All</option>
-        {options.map((o) => (
-          <option key={o.value} value={o.value}>
-            {o.label}
-          </option>
-        ))}
-      </Select>
-    </>
-  );
-}
 
 /** Settings › Alarm rules: filter, tick, then edit or delete. Only the ticked rules that the filter shows count. */
 export function AlarmRulesPage() {
@@ -142,7 +125,7 @@ export function AlarmRulesPage() {
       cell: (r) => (
         <button
           type="button"
-          className="link whitespace-nowrap"
+          className="link link-quiet whitespace-nowrap"
           title={r.message ?? undefined}
           onClick={(e) => {
             e.stopPropagation();

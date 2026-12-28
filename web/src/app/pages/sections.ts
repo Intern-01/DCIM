@@ -3,11 +3,10 @@ import type { SubTab } from "@/shared/ui/SubTabs";
 /** Sub-tabs of the tabs that have them (plan §5). The first entry is the tab's landing page. */
 export const DASHBOARD_TABS: ReadonlyArray<SubTab> = [
   { label: "Overview", to: "/dashboard/overview" },
-  { label: "Inventory", to: "/dashboard/inventory" },
-  { label: "Space", to: "/dashboard/space" },
   { label: "Power", to: "/dashboard/power" },
   { label: "Environment", to: "/dashboard/environment" },
-  { label: "Alarms", to: "/dashboard/alarms" },
+  { label: "Space", to: "/dashboard/space" },
+  { label: "Inventory", to: "/dashboard/inventory" },
 ];
 
 export const EVENTS_TABS: ReadonlyArray<SubTab> = [

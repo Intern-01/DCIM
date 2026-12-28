@@ -1,394 +1,224 @@
+import { mdiChevronRight } from "@mdi/js";
 import clsx from "clsx";
-import { lazy, Suspense, useMemo, useState } from "react";
+import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { Link } from "react-router";
 
-import type { ModeThresholds } from "@/modules/visualization/colours";
 import { AXIS, EChart } from "@/shared/charts/EChart";
-import { formatNumber, formatValue, humanize } from "@/shared/format";
-import { LEVEL_COLOR, levelFor } from "@/shared/thresholds";
+import { formatNumber } from "@/shared/format";
 import type { Level } from "@/shared/thresholds";
-import { Box } from "@/shared/ui/Box";
-import { InfoRow, InfoTable } from "@/shared/ui/InfoTable";
-import { Led, StatusBadge } from "@/shared/ui/Status";
+import { Icon } from "@/shared/ui/Icon";
 
-import { lowLevel, modeLevel, rackPopupObject } from "../api";
-import type { CoolingTile, GeneratorTile, Live, RackRow, RoomEnv, UpsTile } from "../api";
-
-const RackPopup = lazy(() => import("@/modules/visualization/components/RackPopup"));
-
-const COMM_LEVEL: Record<string, Level> = { online: "ok", offline: "crit", unknown: "off", none: "off" };
-
-export const commLed = (comm: string) => <Led level={COMM_LEVEL[comm] ?? "off"} label={`Comm ${humanize(comm)}`} />;
-
-/** Bar fill: the series blue while normal, the level colour once over a limit. */
-const barColor = (level: Level) => (level === "ok" || level === "off" ? "#2b78b0" : LEVEL_COLOR[level]);
-
-const liveValue = (v: Live | null | undefined) => v?.value ?? null;
-const liveText = (v: Live | null | undefined) => v?.text ?? (v?.value !== null && v?.value !== undefined ? formatNumber(v.value, 0) : null);
-const fmt = (v: Live | null | undefined, digits = 1) => formatValue(v?.value, v?.unit, digits);
-
-/** Value tile: upper-case label, large value with a unit, one line under it; the top border carries the level. */
-export function StatTile({ label, value, unit, sub, level, to }: {
-  label: string;
-  value: ReactNode;
-  unit?: string;
-  sub?: ReactNode;
-  level?: Level;
-  to?: string;
-}) {
-  const body = (
-    <>
+/** One figure at the top of a tab; the whole tile opens where the figure comes from. */
+export function StatTile({ label, value, unit, sub, level, to }: { label: string; value: ReactNode; unit?: string; sub?: ReactNode; level?: Level; to: string }) {
+  return (
+    <Link to={to} className={clsx("stat", level && `stat-${level}`)}>
       <div className="stat-label">{label}</div>
       <div className="stat-value">
         {value}
         {unit ? <small>{unit}</small> : null}
       </div>
       <div className="stat-sub">{sub ?? "\u00a0"}</div>
-    </>
+    </Link>
   );
+}
+
+/** One of the six boxes of a tab. Its title row opens the page named at the right. */
+export function DashBox({ title, to, page, children }: { title: string; to: string; page: string; children: ReactNode }) {
   return (
-    <div className={clsx("stat", level && `stat-${level}`)} role="group" aria-label={label}>
-      {to ? <Link to={to} className="stat-link">{body}</Link> : body}
+    <section className="box dash-box" aria-label={title}>
+      <Link to={to} className="box-header">
+        <h2 className="box-title">{title}</h2>
+        <span className="dash-go">
+          {page}
+          <Icon path={mdiChevronRight} size={16} />
+        </span>
+      </Link>
+      <div className="dash-in">{children}</div>
+    </section>
+  );
+}
+
+/** Height of the space an element was given, now and whenever it changes. */
+function useHeight() {
+  const ref = useRef<HTMLDivElement>(null);
+  const [height, setHeight] = useState(0);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const read = () => setHeight(el.clientHeight);
+    read();
+    if (typeof ResizeObserver === "undefined") return;
+    const watch = new ResizeObserver(read);
+    watch.observe(el);
+    return () => watch.disconnect();
+  }, []);
+  return [ref, height] as const;
+}
+
+/** Line heights in px: as drawn, the least for a list that shows its top few, the least for a list that shows everything. */
+const LINE = 32;
+const LINE_TOP = 27;
+const LINE_ALL = 16;
+
+export interface DashLine {
+  key: string | number;
+  cells: ReactNode[];
+  /** Where a click on the line goes; without it the line is only text. */
+  to?: string;
+  onOpen?: () => void;
+  title?: string;
+}
+
+interface DashLinesProps {
+  label: string;
+  lines: DashLine[];
+  /** Widths of the cells of a line, as CSS grid columns; the same for every line. */
+  columns?: string;
+  empty: string;
+  /** A ranking: as many lines as fit, the rest is left out. Otherwise the lines get lower until all of them fit. */
+  top?: boolean;
+  /** Two lines next to each other when one below the other does not fit. */
+  pairs?: boolean;
+  /** The page with the whole list, for the last line when even low lines do not all fit. */
+  more?: string;
+}
+
+/** Lines that never scroll. Each opens its asset or its part of a list. */
+export function DashLines({ label, lines, columns = "fit-content(48%) minmax(0,1fr)", empty, top, pairs, more }: DashLinesProps) {
+  const [ref, height] = useHeight();
+  const sets = pairs && lines.length * LINE > height && height > 0 ? 2 : 1;
+  // before the first measurement everything is there
+  const room = height === 0 ? lines.length : sets * (top ? Math.max(Math.floor(height / LINE), Math.min(6, Math.floor(height / LINE_TOP))) : Math.floor(height / LINE_ALL));
+  const cut = lines.length > room;
+  const shown = lines.slice(0, cut && !top ? Math.max(0, room - 1) : room);
+  const count = shown.length + (cut && !top ? 1 : 0);
+  const rows = Math.ceil(count / sets);
+  return (
+    <div
+      ref={ref}
+      role="list"
+      aria-label={label}
+      className={clsx("dash-lines", height > 0 && rows * LINE_TOP > height && "dash-lines-low")}
+      style={{ gridTemplateColumns: sets === 2 ? `repeat(2, ${columns})` : columns, gridTemplateRows: `repeat(${rows}, minmax(0, ${LINE}px))`, gridAutoFlow: "column" }}
+    >
+      {lines.length === 0 ? <div className="dash-none">{empty}</div> : null}
+      {shown.map((l) => {
+        const cells = l.cells.map((c, i) => <span key={i}>{c}</span>);
+        const span = { gridColumn: `span ${l.cells.length}` };
+        return (
+          <div key={l.key} role="listitem" className="dash-line" style={span} title={l.title}>
+            {l.to ? (
+              <Link to={l.to} onClick={l.onOpen}>
+                {cells}
+              </Link>
+            ) : (
+              <div>{cells}</div>
+            )}
+          </div>
+        );
+      })}
+      {cut && !top ? (
+        <div role="listitem" className="dash-line" style={{ gridColumn: `span ${lines[0]!.cells.length}` }}>
+          {more ? <Link to={more}><span>{lines.length - shown.length} more</span></Link> : <div><span>{lines.length - shown.length} more</span></div>}
+        </div>
+      ) : null}
     </div>
   );
 }
 
-/** Half-ring gauge 0–100 % with level colour bands. `low` marks a reading where low is bad (battery, fuel). */
-export function Gauge({ value, label, warn, crit, low, height = 124 }: {
-  value: number | null;
+/** A blue bar with its figure behind it. */
+export function CountBar({ value, max, text }: { value: number; max: number; text?: string }) {
+  return (
+    <span className="dash-count">
+      <i style={{ minWidth: value > 0 ? 2 : 0, width: `calc((100% - ${text && text.length > 6 ? 90 : 52}px) * ${max > 0 ? Math.max(0, value) / max : 0})` }} />
+      {text ?? formatNumber(value, 0)}
+    </span>
+  );
+}
+
+export interface DashColumn {
+  key: string | number;
   label: string;
-  warn: number;
-  crit: number;
-  low?: boolean;
-  height?: number;
-}) {
-  const option = useMemo(() => {
-    const level = low ? lowLevel(value) : levelFor(value, { warn, crit });
-    return {
-      tooltip: { show: false },
-      series: [
-        {
-          type: "gauge",
-          startAngle: 210,
-          endAngle: -30,
-          min: 0,
-          max: 100,
-          radius: "92%",
-          center: ["50%", "56%"],
-          axisLine: { roundCap: false, lineStyle: { width: 11, color: [[1, "#e4e7eb"]] } },
-          progress: { show: value !== null, width: 11, itemStyle: { color: LEVEL_COLOR[level] } },
-          pointer: { show: false },
-          anchor: { show: false },
-          axisTick: { show: false },
-          splitLine: { show: false },
-          axisLabel: { show: false },
-          title: { offsetCenter: [0, "58%"], fontSize: 13, color: "#646b72" },
-          detail: {
-            offsetCenter: [0, "4%"],
-            fontSize: 20,
-            fontWeight: 600,
-            color: "#1d2327",
-            formatter: () => (value === null ? "—" : `${formatNumber(value, 0)} %`),
-          },
-          data: [{ value: value ?? 0, name: label }],
-        },
-      ],
-    };
-  }, [value, label, warn, crit, low]);
-  return <EChart option={option} height={height} label={`${label} ${value === null ? "no data" : `${formatNumber(value, 0)} %`}`} />;
+  to: string;
+  title?: string;
+  bars: Array<{ value: number | null; tone?: "ok" | "warn" | "crit" | "off" | "second"; text?: string }>;
 }
 
-function Props({ rows }: { rows: Array<[string, ReactNode]> }) {
-  return (
-    <InfoTable head={false}>
-      {rows.map(([k, v]) => (
-        <InfoRow key={k} label={k}>
-          {v}
-        </InfoRow>
-      ))}
-    </InfoTable>
-  );
-}
+/** More columns than this and their names run into each other. */
+const MAX_COLUMNS = 14;
 
-function AlarmBadge({ alarm }: { alarm: Live | null }) {
-  if (!alarm) return null;
-  const on = (alarm.value ?? 0) !== 0;
-  return on ? <StatusBadge level="crit">{liveText(alarm) ?? "Alarm"}</StatusBadge> : null;
-}
-
-/** One UPS: mode, load and battery gauges, runtime, output against rating. */
-export function UpsBox({ ups, thresholds }: { ups: UpsTile; thresholds: ModeThresholds }) {
-  const mode = liveText(ups.mode);
-  return (
-    <Box
-      title={
-        <span className="flex items-center gap-2">
-          {commLed(ups.commStatus)}
-          <Link to={`/assets/${ups.itemId}`}>{ups.name}</Link>
-        </span>
-      }
-      tools={
-        <>
-          <AlarmBadge alarm={ups.alarm} />
-          {mode ? <StatusBadge level={modeLevel(mode)}>{mode}</StatusBadge> : null}
-        </>
-      }
-      className="dash-device"
-    >
-      <div className="grid grid-cols-2 gap-1">
-        <Gauge value={liveValue(ups.loadPct)} label="Load" warn={thresholds.power.warn} crit={thresholds.power.crit} />
-        <Gauge value={liveValue(ups.batteryPct)} label="Battery" warn={50} crit={20} low />
-      </div>
-      <Props
-        rows={[
-          ["Output", <>{fmt(ups.outputKw)}{ups.ratingKw ? <span className="text-muted"> / {formatNumber(ups.ratingKw, 0)} kW</span> : null}</>],
-          ["Runtime", fmt(ups.runtimeMin, 0)],
-          ["Room", ups.room],
-        ]}
-      />
-    </Box>
-  );
-}
-
-/** One generator: status and mode, fuel gauge, output, starter battery, run hours. */
-export function GeneratorBox({ gen }: { gen: GeneratorTile }) {
-  const status = liveText(gen.status);
-  const mode = liveText(gen.mode);
-  const fuel = liveValue(gen.fuelPct);
-  return (
-    <Box
-      title={
-        <span className="flex items-center gap-2">
-          {commLed(gen.commStatus)}
-          <Link to={`/assets/${gen.itemId}`}>{gen.name}</Link>
-        </span>
-      }
-      tools={
-        <>
-          <AlarmBadge alarm={gen.alarm} />
-          {status ? <StatusBadge level={modeLevel(status)}>{status}</StatusBadge> : null}
-        </>
-      }
-      className="dash-device"
-    >
-      <div className="grid grid-cols-[1fr_2fr] items-center gap-1">
-        <Gauge value={fuel} label="Fuel" warn={50} crit={20} low />
-        <Props
-          rows={[
-            ["Mode", mode ?? "—"],
-            ["Output", <>{fmt(gen.outputKw)}{gen.ratingKw ? <span className="text-muted"> / {formatNumber(gen.ratingKw, 0)} kW</span> : null}</>],
-            ["Battery", fmt(gen.batteryV)],
-            ["Run hours", fmt(gen.runHours, 0)],
-            ["Room", gen.room],
-          ]}
-        />
-      </div>
-    </Box>
-  );
-}
-
-/** Room temperature / humidity now, coloured by the inlet temperature limits. */
-export function RoomTable({ rooms, thresholds }: { rooms: RoomEnv[]; thresholds: ModeThresholds }) {
-  return (
-    <table className="table table-bordered" aria-label="Rooms">
-      <thead>
-        <tr>
-          <th>Room</th>
-          <th className="text-right">Avg °C</th>
-          <th className="text-right">Max °C</th>
-          <th className="text-right">Avg RH %</th>
-          <th className="text-right">Max RH %</th>
-          <th className="text-right">Sensors</th>
-        </tr>
-      </thead>
-      <tbody>
-        {rooms.length === 0 ? (
-          <tr>
-            <td colSpan={6} className="table-empty">No room sensors</td>
-          </tr>
-        ) : (
-          rooms.map((r) => (
-            <tr key={r.locationId}>
-              <td>{r.name}</td>
-              <td className="text-right tabular-nums">{formatNumber(r.avgTempC)}</td>
-              <td className="text-right tabular-nums">
-                <span className="inline-flex items-center gap-1.5">
-                  <Led level={levelFor(r.maxTempC, thresholds.temperature)} />
-                  {formatNumber(r.maxTempC)}
-                </span>
-              </td>
-              <td className="text-right tabular-nums">{formatNumber(r.avgHumidityPct)}</td>
-              <td className="text-right tabular-nums">{formatNumber(r.maxHumidityPct)}</td>
-              <td className="text-right tabular-nums">{r.sensorCount}</td>
-            </tr>
-          ))
-        )}
-      </tbody>
-    </table>
-  );
-}
-
-export function CoolingTable({ units }: { units: CoolingTile[] }) {
-  return (
-    <table className="table table-bordered" aria-label="Cooling units">
-      <thead>
-        <tr>
-          <th>Unit</th>
-          <th>Room</th>
-          <th>Status</th>
-          <th className="text-right">Supply °C</th>
-          <th className="text-right">Return °C</th>
-          <th className="text-right">ΔT</th>
-        </tr>
-      </thead>
-      <tbody>
-        {units.length === 0 ? (
-          <tr>
-            <td colSpan={6} className="table-empty">No cooling units</td>
-          </tr>
-        ) : (
-          units.map((u) => {
-            const s = liveText(u.status);
-            const sup = liveValue(u.supplyC);
-            const ret = liveValue(u.returnC);
-            const alarm = (u.alarm?.value ?? 0) !== 0;
-            return (
-              <tr key={u.itemId}>
-                <td>
-                  <span className="inline-flex items-center gap-2">
-                    {commLed(u.commStatus)}
-                    <Link to={`/assets/${u.itemId}`}>{u.name}</Link>
-                  </span>
-                </td>
-                <td>{u.room}</td>
-                <td>
-                  {alarm ? <StatusBadge level="crit">{liveText(u.alarm) ?? "Alarm"}</StatusBadge> : s ? <StatusBadge level={modeLevel(s)}>{s}</StatusBadge> : "—"}
-                </td>
-                <td className="text-right tabular-nums">{formatNumber(sup)}</td>
-                <td className="text-right tabular-nums">{formatNumber(ret)}</td>
-                <td className="text-right tabular-nums">{sup !== null && ret !== null ? formatNumber(ret - sup) : "—"}</td>
-              </tr>
-            );
-          })
-        )}
-      </tbody>
-    </table>
-  );
-}
-
-export type RackMetric = "inlet" | "power" | "space";
-
-/**
- * Bar per rack. inlet: hottest inlet °C; power: budget and measured kW against the limit; space: U used / reserved / free.
- * Clicking a bar opens the rack pop-up.
- */
-export function RackBars({ racks, metric, thresholds, height = 260, label }: {
-  racks: RackRow[];
-  metric: RackMetric;
-  thresholds: ModeThresholds;
-  height?: number;
+/** Upright bars: the figure above, the name below. With too many, the highest ones stay, in their own order. */
+export function DashColumns({ label, columns, from = 0, empty, legend }: {
   label: string;
+  columns: DashColumn[];
+  /** Value at the foot of the bars. */
+  from?: number;
+  empty: string;
+  legend?: ReadonlyArray<{ label: string; tone?: "second" }>;
 }) {
-  const [open, setOpen] = useState<RackRow | null>(null);
-  const option = useMemo(() => {
-    const names = racks.map((r) => r.name);
-    const rotate = racks.length > 14 ? 45 : 0;
-    const xAxis = { type: "category", data: names, ...AXIS, axisLabel: { ...AXIS.axisLabel, rotate, interval: 0 } };
-    const grid = { left: 48, right: 16, top: 30, bottom: rotate ? 48 : 28 };
-    if (metric === "inlet") {
-      return {
-        grid,
-        legend: { show: false },
-        tooltip: { trigger: "axis", valueFormatter: (v: number | null) => (v === null ? "No data" : `${formatNumber(v)} °C`) },
-        xAxis,
-        yAxis: { type: "value", name: "°C", min: (v: { min: number }) => Math.max(0, Math.floor(v.min - 2)), ...AXIS },
-        series: [
-          {
-            name: "Hottest inlet",
-            type: "bar",
-            barMaxWidth: 28,
-            data: racks.map((r) => ({ value: r.maxInletC, itemStyle: { color: LEVEL_COLOR[levelFor(r.maxInletC, thresholds.temperature)] } })),
-            markLine: {
-              silent: true,
-              symbol: "none",
-              label: { formatter: "{b}", position: "insideEndTop", fontSize: 12 },
-              data: [
-                { name: "Warning", yAxis: thresholds.temperature.warn, lineStyle: { color: LEVEL_COLOR.warn, type: "dashed" } },
-                { name: "Critical", yAxis: thresholds.temperature.crit, lineStyle: { color: LEVEL_COLOR.crit, type: "dashed" } },
-              ],
-            },
-          },
-        ],
-      };
-    }
-    if (metric === "power") {
-      return {
-        grid,
-        legend: { top: 0, right: 0 },
-        tooltip: { trigger: "axis", valueFormatter: (v: number | null) => (v === null ? "No data" : `${formatNumber(v, 2)} kW`) },
-        xAxis,
-        yAxis: { type: "value", name: "kW", ...AXIS },
-        series: [
-          { name: "Budget", type: "bar", barMaxWidth: 16, data: racks.map((r) => r.budgetKw), itemStyle: { color: "#9fbfd8" } },
-          {
-            name: "Measured",
-            type: "bar",
-            barMaxWidth: 16,
-            data: racks.map((r) => ({ value: r.measuredKw, itemStyle: { color: barColor(levelFor(r.measuredPct, thresholds.power)) } })),
-          },
-          { name: "Limit", type: "line", symbol: "rect", symbolSize: [14, 2], lineStyle: { opacity: 0 }, itemStyle: { color: "#3a4148" }, data: racks.map((r) => r.limitKw) },
-        ],
-      };
-    }
-    return {
-      grid,
-      legend: { top: 0, right: 0 },
-      tooltip: { trigger: "axis", valueFormatter: (v: number) => `${v} U` },
-      xAxis,
-      yAxis: { type: "value", name: "U", max: Math.max(1, ...racks.map((r) => r.totalU)), ...AXIS },
-      series: [
-        { name: "Used", type: "bar", stack: "u", barMaxWidth: 28, data: racks.map((r) => ({ value: r.usedU, itemStyle: { color: barColor(levelFor(r.usedPct, thresholds.space)) } })) },
-        { name: "Reserved", type: "bar", stack: "u", data: racks.map((r) => r.reservedU), itemStyle: { color: "#8e5ea2" } },
-        { name: "Free", type: "bar", stack: "u", data: racks.map((r) => r.freeU - r.reservedU), itemStyle: { color: "#dfe3e8" } },
-      ],
-    };
-  }, [racks, metric, thresholds]);
-
+  if (columns.length === 0) return <div className="dash-none">{empty}</div>;
+  const value = (c: DashColumn) => Math.max(...c.bars.map((b) => b.value ?? from));
+  const keep = columns.length > MAX_COLUMNS ? new Set([...columns].sort((a, b) => value(b) - value(a)).slice(0, MAX_COLUMNS)) : null;
+  const shown = keep ? columns.filter((c) => keep.has(c)) : columns;
+  const top = Math.max(...shown.map(value), from);
+  const share = (v: number | null) => (v === null || top <= from ? 0 : Math.max(0, (v - from) / (top - from)));
   return (
     <>
-      <EChart option={option} height={height} label={`${label}. Select a bar for the rack.`} onClick={(index) => setOpen(racks[index] ?? null)} />
-      {open ? (
-        <Suspense fallback={null}>
-          <RackPopup rack={rackPopupObject(open)} thresholds={thresholds} onClose={() => setOpen(null)} />
-        </Suspense>
+      <div className="dash-cols" role="list" aria-label={label} style={{ gridTemplateColumns: `repeat(${shown.length}, minmax(0, 1fr))` }}>
+        {shown.map((c) => (
+          <div key={c.key} role="listitem" title={c.title}>
+            <Link to={c.to}>
+              <span className="dash-col-bars">
+                {c.bars.map((b, i) => (
+                  <span key={i}>
+                    {b.text}
+                    <i className={b.tone && `dash-${b.tone}`} style={{ height: `calc((100% - ${b.text === undefined ? 4 : 24}px) * ${share(b.value)})`, minHeight: b.value !== null && b.value > from ? 1 : 0 }} />
+                  </span>
+                ))}
+              </span>
+              <span className="dash-col-name">{c.label}</span>
+            </Link>
+          </div>
+        ))}
+      </div>
+      {legend || keep ? (
+        <div className="dash-legend">
+          {legend?.map((l) => (
+            <span key={l.label}>
+              <i className={l.tone && `dash-${l.tone}`} />
+              {l.label}
+            </span>
+          ))}
+          {keep ? <span>{`Highest ${MAX_COLUMNS} of ${columns.length}`}</span> : null}
+        </div>
       ) : null}
     </>
   );
 }
 
-/** Horizontal bar per category, largest first (counts). */
-export function CountBars({ rows, label, height, color = "#2b78b0", format = (k: string) => k }: {
-  rows: Array<{ key: string; count: number }>;
-  label: string;
-  height?: number;
-  color?: string;
-  format?: (key: string) => string;
-}) {
-  const option = useMemo(() => {
-    const list = [...rows].reverse();
-    return {
-      grid: { left: 110, right: 36, top: 6, bottom: 6 },
-      tooltip: { trigger: "axis", axisPointer: { type: "shadow" } },
-      xAxis: { type: "value", show: false },
-      yAxis: { type: "category", data: list.map((r) => format(r.key)), ...AXIS, axisTick: { show: false } },
-      series: [{ type: "bar", data: list.map((r) => r.count), barMaxWidth: 16, itemStyle: { color }, label: { show: true, position: "right", color: "#333", fontSize: 11.5 } }],
-    };
-  }, [rows, color, format]);
-  return <EChart option={option} height={height ?? Math.max(90, rows.length * 26 + 12)} label={label} />;
+export interface DashSeries {
+  name: string;
+  values: Array<{ ts: string; value: number }>;
 }
 
-/** Shown in alarm widgets until phase 14 raises alarms. */
-export function NoAlarmsYet() {
-  return <div className="table-empty">No alarms yet</div>;
+/** Lines over time, as tall as the box. The names are below the chart when there is more than one. */
+export function TrendChart({ series, unit, label, zero, empty }: { series: DashSeries[]; unit: string; label: string; zero?: boolean; empty: string }) {
+  const option = useMemo(() => {
+    const many = series.length > 1;
+    return {
+      grid: { left: 46, right: 18, top: 12, bottom: many ? 48 : 26 },
+      legend: { show: many, type: "scroll", bottom: 0, left: "center", itemWidth: 14, itemHeight: 8, textStyle: { color: "#333333", fontSize: 13 } },
+      tooltip: { trigger: "axis", valueFormatter: (v: number | null) => (v === null ? "—" : `${formatNumber(v)} ${unit}`) },
+      xAxis: { type: "time", splitNumber: 5, ...AXIS, splitLine: { show: false }, axisLabel: { ...AXIS.axisLabel, hideOverlap: true } },
+      yAxis: { type: "value", scale: !zero, splitNumber: 4, ...AXIS, axisLine: { show: false }, axisTick: { show: false } },
+      series: series.map((s) => ({ name: s.name, type: "line", showSymbol: false, lineStyle: { width: 1.8 }, data: s.values.map((v) => [v.ts, v.value]) })),
+    };
+  }, [series, unit, zero]);
+  if (series.every((s) => s.values.length === 0)) return <div className="dash-none">{empty}</div>;
+  return (
+    <div className="dash-chart">
+      <EChart option={option} height="100%" label={label} />
+    </div>
+  );
 }

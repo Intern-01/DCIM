@@ -481,10 +481,11 @@ test("open asset: five tabs, edit in place, a warning before changes are lost, a
   renderAt("/assets/10?q=SRV");
   expect(await heading("A04 › SRV-01")).toBeTruthy();
   expect(screen.getAllByRole("tab").map((t) => t.textContent)).toEqual(["Overview", "Details", "Power", "Monitoring", "History"]);
-  // the way the power comes, one line per feed
+  // the way the power comes, one line per feed, from the top down
   fireEvent.click(screen.getByRole("tab", { name: "Power" }));
-  const trace = await screen.findByRole("table", { name: "Trace" });
-  await waitFor(() => expect(within(trace).getAllByRole("row").map((r) => r.textContent)).toEqual(["Feed AA04-PDU-A←UPS-1", "Feed BA04-PDU-B"]));
+  const fed = await screen.findByRole("table", { name: "Fed from" });
+  await waitFor(() => expect(within(fed).getAllByRole("row").map((r) => r.textContent)).toEqual(["Fed from, feed AUPS-1›A04-PDU-A", "Fed from, feed BA04-PDU-B"]));
+  expect(screen.queryByRole("button", { name: "Racks fed" })).toBeNull(); // it feeds nothing
 
   // everything that is filled in, in sections, read only until Edit
   fireEvent.click(screen.getByRole("tab", { name: "Details" }));

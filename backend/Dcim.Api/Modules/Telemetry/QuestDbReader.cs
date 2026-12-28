@@ -6,6 +6,8 @@ namespace Dcim.Api.Modules.Telemetry;
 
 public sealed record TrendBucket(DateTime Ts, double Avg, double Min, double Max, long Count);
 
+public sealed record SumBucket(DateTime Ts, double Sum);
+
 public sealed record RawValue(DateTime Ts, long PointId, double Value);
 
 /// <summary>Reads `point_values` over QuestDB's PG wire. The table name comes from the writer, so tests read their own table.</summary>
@@ -69,6 +71,35 @@ public sealed class QuestDbReader(IConfiguration config, TelemetryWriter writer)
             while (await reader.ReadAsync(ct))
                 list.Add(new TrendBucket(DateTime.SpecifyKind(reader.GetDateTime(0), DateTimeKind.Utc),
                     Math.Round(reader.GetDouble(1), 4), reader.GetDouble(2), reader.GetDouble(3), reader.GetInt64(4)));
+        }
+        catch (PostgresException e) when (e.MessageText.Contains("does not exist", StringComparison.OrdinalIgnoreCase)) { }
+        return list;
+    }
+
+    /// <summary>Per bucket the average of each point, added up over the points (e.g. the load of every rack PDU of a room).</summary>
+    public async Task<List<SumBucket>> SumTrendAsync(IReadOnlyCollection<long> pointIds, DateTime fromUtc, DateTime toUtc, string bucket, CancellationToken ct)
+    {
+        if (!TrendBuckets.Allowed.ContainsKey(bucket)) throw new ArgumentException($"Unknown bucket {bucket}.", nameof(bucket));
+        if (pointIds.Count == 0) return [];
+        var ids = string.Join(",", pointIds.Distinct().Select(id => checked((int)id).ToString(System.Globalization.CultureInfo.InvariantCulture)));
+        await using var conn = Connection();
+        await conn.OpenAsync(ct);
+        await using var cmd = new NpgsqlCommand($"""
+            SELECT ts, sum(mean) FROM (
+                SELECT ts, point_id, avg(value) mean
+                FROM {Table}
+                WHERE point_id IN ({ids}) AND ts >= @from_utc AND ts < @to_utc
+                SAMPLE BY {bucket} ALIGN TO CALENDAR
+            ) ORDER BY ts
+            """, conn);
+        cmd.Parameters.Add(new NpgsqlParameter("from_utc", NpgsqlDbType.Timestamp) { Value = Plain(fromUtc) });
+        cmd.Parameters.Add(new NpgsqlParameter("to_utc", NpgsqlDbType.Timestamp) { Value = Plain(toUtc) });
+        var list = new List<SumBucket>();
+        try
+        {
+            await using var reader = await cmd.ExecuteReaderAsync(ct);
+            while (await reader.ReadAsync(ct))
+                list.Add(new SumBucket(DateTime.SpecifyKind(reader.GetDateTime(0), DateTimeKind.Utc), reader.GetDouble(1)));
         }
         catch (PostgresException e) when (e.MessageText.Contains("does not exist", StringComparison.OrdinalIgnoreCase)) { }
         return list;

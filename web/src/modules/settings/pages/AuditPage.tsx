@@ -1,16 +1,19 @@
 import { mdiRefresh } from "@mdi/js";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { useEffect, useMemo, useState } from "react";
+import { useState } from "react";
 import { Link } from "react-router";
 
 import { errorMessage } from "@/shared/api/apiFetch";
 import { formatDateTime, humanize } from "@/shared/format";
 import { DataTable } from "@/shared/table/DataTable";
 import type { DataColumn } from "@/shared/table/DataTable";
+import { Filter } from "@/shared/table/Filter";
+import { usePage } from "@/shared/table/usePage";
 import { Box } from "@/shared/ui/Box";
 import { Button } from "@/shared/ui/Button";
-import { Select, TextInput } from "@/shared/ui/Field";
+import { TextInput } from "@/shared/ui/Field";
 import type { Level } from "@/shared/thresholds";
+import { useDebounced } from "@/shared/useDebounced";
 
 import { getAudit, getAuditFacets } from "../api";
 import type { AuditEntry, AuditQuery } from "../api";
@@ -39,7 +42,7 @@ export function recordLink(entry: Pick<AuditEntry, "entityType" | "entityId">): 
 const value = (v: string | null) => (v === null || v === "" ? "—" : <span className="cell-clip" title={v}>{v}</span>);
 
 const COLUMNS: ReadonlyArray<DataColumn<AuditEntry>> = [
-  { id: "ts", header: "Time", width: 160, hideable: false, cell: (a) => formatDateTime(a.ts) },
+  { id: "ts", header: "Time", width: 180, hideable: false, cell: (a) => <span className="whitespace-nowrap">{formatDateTime(a.ts)}</span> },
   { id: "username", header: "User", width: 110, cell: (a) => a.username },
   { id: "action", header: "Action", width: 80, cell: (a) => <span className={`label label-${ACTION_LEVEL[a.action] ?? "off"}`}>{humanize(a.action)}</span> },
   { id: "entityType", header: "Table", cell: (a) => a.entityType },
@@ -57,123 +60,67 @@ const COLUMNS: ReadonlyArray<DataColumn<AuditEntry>> = [
   { id: "ip", header: "IP address", defaultHidden: true, cell: (a) => a.ip ?? "—" },
 ];
 
+const EMPTY = { entityType: "", entityId: "", user: "", action: "", from: "", to: "", search: "" };
+const same = (v: string) => ({ value: v, label: v });
+
 /** Settings › Audit log: one row per changed field, newest first. */
 export function AuditPage() {
-  const [entityType, setEntityType] = useState("");
-  const [entityId, setEntityId] = useState("");
-  const [user, setUser] = useState("");
-  const [action, setAction] = useState("");
-  const [from, setFrom] = useState("");
-  const [to, setTo] = useState("");
-  const [searchText, setSearchText] = useState("");
-  const [search, setSearch] = useState("");
-  const [page, setPage] = useState(1);
-  const [pageSize, setPageSize] = useState(50);
-
-  useEffect(() => {
-    const t = setTimeout(() => {
-      setSearch(searchText.trim());
-      setPage(1);
-    }, 300);
-    return () => clearTimeout(t);
-  }, [searchText]);
-
-  const query = useMemo<AuditQuery>(
-    () => ({ entityType, entityId: entityId.trim(), user, action, search, from, to, page, pageSize }),
-    [entityType, entityId, user, action, search, from, to, page, pageSize],
-  );
+  const [filter, setFilter] = useState(EMPTY);
+  const set = (key: keyof typeof EMPTY) => (value: string) => setFilter({ ...filter, [key]: value });
+  const asked = { ...filter, entityId: useDebounced(filter.entityId.trim()), search: useDebounced(filter.search.trim()) };
+  const { page, ...paging } = usePage(asked);
+  const query: AuditQuery = { ...asked, page, pageSize: paging.pageSize };
   const audit = useQuery({ queryKey: ["audit", query], queryFn: ({ signal }) => getAudit(query, signal), placeholderData: keepPreviousData, meta: { silent: true } });
   const facets = useQuery({ queryKey: ["audit", "facets"], queryFn: ({ signal }) => getAuditFacets(signal), staleTime: 60_000, meta: { silent: true } });
-  const pick = (set: (v: string) => void) => (e: { target: { value: string } }) => {
-    set(e.target.value);
-    setPage(1);
-  };
-  const filtered = Boolean(entityType || entityId || user || action || from || to || searchText);
+  const filtered = Object.values(filter).some((v) => v !== "");
 
   return (
-    <SettingsFrame crumbs={[{ label: "Audit log" }]}>
-      <Box primary flush title="Audit log" tools={<Button size="sm" icon={mdiRefresh} busy={audit.isFetching} onClick={() => audit.refetch()}>Refresh</Button>}>
+    <SettingsFrame
+      fill
+      crumbs={[{ label: "Audit log" }]}
+      tools={
+        <Button icon={mdiRefresh} busy={audit.isFetching} onClick={() => audit.refetch()}>
+          Refresh
+        </Button>
+      }
+    >
+      <Box flush primary className="power-fill" bodyClassName="report-table">
         <DataTable
+          fill
+          label="Audit log"
           columns={COLUMNS}
           rows={audit.data?.items ?? []}
           rowKey={(a) => a.id}
           total={audit.data?.total ?? 0}
           page={page}
-          pageSize={pageSize}
-          onPageChange={setPage}
-          onPageSizeChange={(n) => {
-            setPageSize(n);
-            setPage(1);
-          }}
+          {...paging}
           loading={audit.isFetching}
           error={audit.isError ? errorMessage(audit.error) : null}
           emptyLabel="No changes"
           storageKey="audit"
           toolbar={
             <>
-              <label className="control-label" htmlFor="audit-table">
-                Table
-              </label>
-              <Select id="audit-table" className="auto" value={entityType} onChange={pick(setEntityType)}>
-                <option value="">All</option>
-                {(facets.data?.entityTypes ?? []).map((t) => (
-                  <option key={t} value={t}>
-                    {t}
-                  </option>
-                ))}
-              </Select>
-              <label className="control-label ml-1" htmlFor="audit-record">
-                Record
-              </label>
-              <TextInput id="audit-record" className="auto !w-[80px]" value={entityId} onChange={pick(setEntityId)} />
-              <label className="control-label ml-1" htmlFor="audit-user">
-                User
-              </label>
-              <Select id="audit-user" className="auto" value={user} onChange={pick(setUser)}>
-                <option value="">All</option>
-                {(facets.data?.users ?? []).map((u) => (
-                  <option key={u} value={u}>
-                    {u}
-                  </option>
-                ))}
-              </Select>
-              <label className="control-label ml-1" htmlFor="audit-action">
-                Action
-              </label>
-              <Select id="audit-action" className="auto" value={action} onChange={pick(setAction)}>
-                <option value="">All</option>
-                {ACTIONS.map((a) => (
-                  <option key={a} value={a}>
-                    {humanize(a)}
-                  </option>
-                ))}
-              </Select>
+              <span className="flex basis-full items-center gap-2">
+                <Filter id="audit-table" label="Table" value={filter.entityType} options={(facets.data?.entityTypes ?? []).map(same)} onChange={set("entityType")} />
+                <Filter id="audit-user" label="User" value={filter.user} options={(facets.data?.users ?? []).map(same)} onChange={set("user")} />
+                <Filter id="audit-action" label="Action" value={filter.action} options={ACTIONS.map((a) => ({ value: a, label: humanize(a) }))} onChange={set("action")} />
+                <label className="control-label ml-1" htmlFor="audit-record">
+                  Record
+                </label>
+                <TextInput id="audit-record" className="auto !w-[90px]" value={filter.entityId} onChange={(e) => set("entityId")(e.target.value)} />
+              </span>
               <label className="control-label ml-1" htmlFor="audit-from">
                 From
               </label>
-              <TextInput id="audit-from" type="datetime-local" className="auto" value={from} max={to || undefined} onChange={pick(setFrom)} />
+              <TextInput id="audit-from" type="datetime-local" className="auto" value={filter.from} max={filter.to || undefined} onChange={(e) => set("from")(e.target.value)} />
               <label className="control-label ml-1" htmlFor="audit-to">
                 To
               </label>
-              <TextInput id="audit-to" type="datetime-local" className="auto" value={to} min={from || undefined} onChange={pick(setTo)} />
-              <TextInput type="search" className="auto ml-1 !w-[190px]" placeholder="Search field or value" aria-label="Search field or value" value={searchText} onChange={(e) => setSearchText(e.target.value)} />
-              {filtered ? (
-                <Button
-                  size="sm"
-                  onClick={() => {
-                    setEntityType("");
-                    setEntityId("");
-                    setUser("");
-                    setAction("");
-                    setFrom("");
-                    setTo("");
-                    setSearchText("");
-                    setPage(1);
-                  }}
-                >
-                  Clear
-                </Button>
-              ) : null}
+              <TextInput id="audit-to" type="datetime-local" className="auto" value={filter.to} min={filter.from || undefined} onChange={(e) => set("to")(e.target.value)} />
+              <Button disabled={!filtered} onClick={() => setFilter(EMPTY)}>
+                Clear
+              </Button>
+              <TextInput type="search" className="auto ml-auto !w-[210px]" placeholder="Field or value" aria-label="Search" value={filter.search} onChange={(e) => set("search")(e.target.value)} />
             </>
           }
         />

@@ -32,11 +32,11 @@ export function Field({ label, required, error, children }: FieldProps) {
 }
 
 export function TextInput({ className, invalid, ...rest }: InputHTMLAttributes<HTMLInputElement> & { invalid?: boolean }) {
-  return <input className={clsx("form-control", invalid && "has-error", className)} aria-invalid={invalid || undefined} {...rest} />;
+  return <input className={clsx("form-control", invalid && "has-error", className)} aria-invalid={invalid || undefined} data-autofocus={rest.autoFocus || undefined} {...rest} />;
 }
 
 export function TextArea({ className, invalid, ...rest }: TextareaHTMLAttributes<HTMLTextAreaElement> & { invalid?: boolean }) {
-  return <textarea className={clsx("form-control", invalid && "has-error", className)} aria-invalid={invalid || undefined} {...rest} />;
+  return <textarea className={clsx("form-control", invalid && "has-error", className)} aria-invalid={invalid || undefined} data-autofocus={rest.autoFocus || undefined} {...rest} />;
 }
 
 export function Select({ className, invalid, children, ...rest }: SelectHTMLAttributes<HTMLSelectElement> & { invalid?: boolean }) {

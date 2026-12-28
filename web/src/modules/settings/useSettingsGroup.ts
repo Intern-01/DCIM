@@ -72,6 +72,11 @@ export function useSettingsGroup(savedMessage: string) {
       setFormError(null);
     },
     save: () => save.mutate(),
+    /** Saves and tells whether it worked; what is wrong shows in the form. */
+    saveNow: () => save.mutateAsync().then(
+      () => true,
+      () => false,
+    ),
     saving: save.isPending,
   };
 }

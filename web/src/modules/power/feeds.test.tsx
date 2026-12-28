@@ -13,7 +13,7 @@ const server = (itemId: number, losesPower: boolean) => ({ itemId, name: `SRV-${
 async function show(itemClass: string) {
   const body = { itemId: 9, name: "X", itemClass, items: [server(1, false), server(2, true)], racks: [rack(1, "A01", ["A"], false), rack(2, "B05", ["A", "B"], true)], budgetW: 1000, budgetLostW: 500 };
   vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } })));
-  render(<QueryClientProvider client={new QueryClient()}><MemoryRouter><DownstreamTables compact currentRoomId={4} itemId={9} /></MemoryRouter></QueryClientProvider>);
+  render(<QueryClientProvider client={new QueryClient()}><MemoryRouter><DownstreamTables currentRoomId={4} itemId={9} /></MemoryRouter></QueryClientProvider>);
   await screen.findByText("A01");
   return ["A01", "B05"].map((n) => screen.getByText(n).closest("tr")!.textContent);
 }

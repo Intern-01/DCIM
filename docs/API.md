@@ -153,6 +153,7 @@ A user with location scopes (`PUT /api/users/{id}/scopes`) sees only those locat
 | GET | `/api/dashboard/inventory` | viewer |
 | GET | `/api/dashboard/space` | viewer |
 | GET | `/api/dashboard/power` | viewer |
+| GET | `/api/dashboard/power-trend` | viewer |
 | GET | `/api/dashboard/environment` | viewer |
 | GET | `/api/dashboard/alarms` | viewer |
 

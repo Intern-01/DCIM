@@ -49,6 +49,8 @@ beforeEach(() => {
       }
       if (url.includes("/api/auth/change-password")) return json(testSession("editor"));
       if (url.includes("/api/locations/tree")) return json(TREE);
+      if (url.endsWith("/api/users/7/unlock")) return json({ ...USERS[1], lockedUntil: null });
+      if (url.endsWith("/api/users/7") && method === "DELETE") return new Response(null, { status: 204 });
       if (url.endsWith("/api/users") && method === "POST") return json({ ...USERS[1], id: 9, username: body.username });
       if (url.endsWith("/api/users")) return json(USERS);
       if (url.includes("/api/health")) return json({ status: "Healthy", durationMs: 1, checks: [] });
@@ -125,9 +127,9 @@ test("Settings › Users lists accounts with role, status and scope; Add user po
   const row = (await within(table).findByRole("button", { name: "ops.viewer" })).closest("tr")!;
   expect(within(row).getByText("Locked")).toBeTruthy();
   expect(within(row).getByText("Data Hall 1")).toBeTruthy();
-  expect(within(row).getByRole("button", { name: "Unlock ops.viewer" })).toBeTruthy();
+  // your own account cannot be ticked, so not deleted
   const mine = within(table).getByRole("button", { name: "admin" }).closest("tr")!;
-  expect(within(mine).queryByRole("button", { name: "Delete admin" })).toBeNull();
+  expect(within(mine).queryByRole("checkbox")).toBeNull();
 
   fireEvent.click(screen.getByRole("button", { name: "Add user" }));
   const dialog = await screen.findByRole("dialog");
@@ -139,6 +141,37 @@ test("Settings › Users lists accounts with role, status and scope; Add user po
   expect(calls.find((c) => c.method === "POST" && c.url.endsWith("/api/users"))?.body).toMatchObject({
     username: "new.tech", role: "editor", isActive: true, password: "Start-pass-2026", mustChangePassword: true,
   });
+});
+
+test("Settings › Users: one tick edits and unlocks, ticks delete, and the roles open from the top", async () => {
+  renderAt("/settings/users");
+  const table = within(await screen.findByRole("table", { name: "Users" }, { timeout: 5000 }));
+  await table.findByRole("button", { name: "ops.viewer" });
+  const button = (name: string) => screen.getByRole<HTMLButtonElement>("button", { name });
+  expect([button("Edit").disabled, button("Delete").disabled]).toEqual([true, true]);
+  fireEvent.click(table.getByRole("checkbox", { name: "Tick all" }));
+  expect(screen.getByText("1 ticked")).toBeTruthy();
+
+  fireEvent.click(button("Edit"));
+  const edit = within(await screen.findByRole("dialog", { name: "Edit user ops.viewer" }));
+  fireEvent.click(edit.getByRole("button", { name: "Unlock" }));
+  await waitFor(() => expect(edit.queryByRole("button", { name: "Unlock" })).toBeNull());
+  expect(calls.some((c) => c.method === "POST" && c.url.endsWith("/api/users/7/unlock"))).toBe(true);
+  fireEvent.click(edit.getByRole("button", { name: "Cancel" }));
+
+  fireEvent.click(button("Delete"));
+  const ask = within(await screen.findByRole("dialog", { name: "Delete user" }));
+  expect(ask.getByText("ops.viewer")).toBeTruthy();
+  fireEvent.click(ask.getByRole("button", { name: "Delete" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(calls.filter((c) => c.method === "DELETE").map((c) => c.url.replace(/^.*\/api/, "/api"))).toEqual(["/api/users/7"]);
+
+  fireEvent.click(button("Roles"));
+  expect(await screen.findByRole("table", { name: "Roles" })).toBeTruthy();
+  fireEvent.click(within(screen.getByRole("dialog", { name: "Roles" })).getAllByRole("button", { name: "Close" })[1]!);
+
+  fireEvent.change(screen.getByLabelText("Role"), { target: { value: "admin" } });
+  expect(table.queryByRole("button", { name: "ops.viewer" })).toBeNull();
 });
 
 test("user status order: locked, disabled, must change, active", () => {

@@ -15,7 +15,7 @@ public class DashboardController(DashboardService service) : ControllerBase
     [HttpGet("overview")]
     public Task<OverviewDto> Overview([FromQuery] long? locationId, CancellationToken ct) => service.OverviewAsync(locationId, ct);
 
-    /// <summary>Item counts by class, status, room, make; class × status; devices by protocol and status.</summary>
+    /// <summary>Item counts by class, status, room, make, model; class × status; devices by protocol and status.</summary>
     [HttpGet("inventory")]
     public Task<InventoryDto> Inventory([FromQuery] long? locationId, CancellationToken ct) => service.InventoryAsync(locationId, ct);
 
@@ -26,6 +26,11 @@ public class DashboardController(DashboardService service) : ControllerBase
     /// <summary>UPS, generator and floor PDU readings; rack budget vs measured kW; power chain warning count.</summary>
     [HttpGet("power")]
     public Task<PowerDashDto> Power([FromQuery] long? locationId, CancellationToken ct) => service.PowerAsync(locationId, ct);
+
+    /// <summary>Measured load of the racks over the last <c>hours</c> (default 24): the sum of their rack PDUs.</summary>
+    [HttpGet("power-trend")]
+    public Task<PowerTrendDto> PowerTrend([FromQuery] long? locationId, [FromQuery] int hours = 24, CancellationToken ct = default) =>
+        service.PowerTrendAsync(locationId, hours, ct);
 
     /// <summary>Room temperature and humidity now and over the last <c>hours</c> (default 24), rack inlets, cooling units.</summary>
     [HttpGet("environment")]

@@ -1,4 +1,4 @@
-import { mdiDeleteOutline, mdiLockOpenVariantOutline, mdiPencil, mdiPlus } from "@mdi/js";
+import { mdiPlus } from "@mdi/js";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
 import type { CSSProperties, FormEvent } from "react";
@@ -11,12 +11,17 @@ import { ApiError, errorMessage } from "@/shared/api/apiFetch";
 import { useSession } from "@/shared/api/session";
 import type { Role } from "@/shared/api/session";
 import { formatDateTime } from "@/shared/format";
+import { DataTable } from "@/shared/table/DataTable";
+import type { DataColumn } from "@/shared/table/DataTable";
+import { Filter } from "@/shared/table/Filter";
+import { usePage } from "@/shared/table/usePage";
+import { TickButtons, useTicks } from "@/shared/table/useTicks";
 import type { Level } from "@/shared/thresholds";
 import { Box } from "@/shared/ui/Box";
-import { Button, ToolButton } from "@/shared/ui/Button";
-import { ConfirmDialog } from "@/shared/ui/ConfirmDialog";
+import { Button } from "@/shared/ui/Button";
+import { DeleteDialog } from "@/shared/ui/DeleteDialog";
 import { Checkbox, Field, Select, TextInput } from "@/shared/ui/Field";
-import { InfoRow, InfoTable } from "@/shared/ui/InfoTable";
+import { InfoRow } from "@/shared/ui/InfoTable";
 import { Modal } from "@/shared/ui/Modal";
 import { StatusBadge } from "@/shared/ui/Status";
 
@@ -25,6 +30,8 @@ import { SettingsFrame } from "../SettingsFrame";
 
 const LABELS = { "--label-width": "130px" } as CSSProperties;
 const ROLE_LEVEL: Record<string, Level> = { admin: "crit", editor: "info", viewer: "off" };
+const STATUSES = ["Active", "Must change password", "Locked", "Disabled"].map((s) => ({ value: s, label: s }));
+const NONE: User[] = [];
 
 /** Status shown in the list: locked beats disabled beats "must change". */
 export function userStatus(u: Pick<User, "isActive" | "lockedUntil" | "mustChangePassword">): { level: Level; text: string } {
@@ -47,6 +54,15 @@ function UserDialog({ user, onClose }: { user: User | null; onClose: () => void 
   const [errors, setErrors] = useState<Record<string, string[]>>({});
   const [formError, setFormError] = useState<string | null>(null);
   const err = (key: string) => fieldError(errors, key);
+  const [locked, setLocked] = useState(Boolean(user?.lockedUntil));
+  const unlock = useMutation({
+    mutationFn: (id: number) => unlockUser(id),
+    onSuccess: async () => {
+      toast.success("Account unlocked");
+      setLocked(false);
+      await queryClient.invalidateQueries({ queryKey: USERS_KEY });
+    },
+  });
 
   const save = useMutation({
     mutationFn: async () => {
@@ -130,8 +146,16 @@ function UserDialog({ user, onClose }: { user: User | null; onClose: () => void 
         </Field>
         <Field label="Status">
           {() => (
-            <div className="pt-[5px]">
+            <div className="flex items-center gap-3 pt-[5px]">
               <Checkbox label="Active" checked={form.isActive} onChange={(e) => set("isActive", e.target.checked)} />
+              {user && locked ? (
+                <>
+                  <StatusBadge level="crit">Locked</StatusBadge>
+                  <Button size="sm" busy={unlock.isPending} onClick={() => unlock.mutate(user.id)}>
+                    Unlock
+                  </Button>
+                </>
+              ) : null}
             </div>
           )}
         </Field>
@@ -174,132 +198,133 @@ const PERMISSIONS: ReadonlyArray<{ label: string; roles: Role[] }> = [
   { label: "Users and roles, audit log", roles: ["admin"] },
 ];
 
-/** Settings › Users: accounts, role, status, location scope; and what each role may do. */
-export function UsersPage() {
-  const queryClient = useQueryClient();
-  const me = useSession()?.user;
-  const users = useQuery({ queryKey: USERS_KEY, queryFn: ({ signal }) => getUsers(signal), meta: { silent: true } });
-  const [editing, setEditing] = useState<User | "new" | null>(null);
-  const [removing, setRemoving] = useState<User | null>(null);
-  const refresh = () => queryClient.invalidateQueries({ queryKey: USERS_KEY });
-  const unlock = useMutation({
-    mutationFn: (id: number) => unlockUser(id),
-    onSuccess: async () => {
-      toast.success("Account unlocked");
-      await refresh();
-    },
-  });
-  const remove = useMutation({
-    mutationFn: (id: number) => deleteUser(id),
-    onSuccess: async () => {
-      toast.success("User deleted");
-      setRemoving(null);
-      await refresh();
-    },
-    onError: () => setRemoving(null),
-  });
-  const rows = users.data ?? [];
-
+function RolesDialog({ onClose }: { onClose: () => void }) {
   return (
-    <SettingsFrame crumbs={[{ label: "Users" }]}>
-      <Box
-        primary
-        flush
-        title="Users"
-        tools={
-          <Button size="sm" variant="primary" icon={mdiPlus} onClick={() => setEditing("new")}>
-            Add user
-          </Button>
-        }
-      >
-        <table className="table table-hover" aria-label="Users">
-          <thead>
-            <tr>
-              <th>User name</th>
-              <th>Name</th>
-              <th>Role</th>
-              <th>Status</th>
-              <th>Locations</th>
-              <th>Last sign-in</th>
-              <th>Password changed</th>
-              <th style={{ width: 100 }} />
-            </tr>
-          </thead>
-          <tbody>
-            {rows.map((u) => {
-              const status = userStatus(u);
-              return (
-                <tr key={u.id}>
-                  <td>
-                    <button type="button" className="link" onClick={() => setEditing(u)}>
-                      {u.username}
-                    </button>
-                    {u.id === me?.id ? <span className="text-muted"> (you)</span> : null}
-                  </td>
-                  <td>{u.fullName ?? "—"}</td>
-                  <td>
-                    <StatusBadge level={ROLE_LEVEL[u.role]}>{roleLabel(u.role)}</StatusBadge>
-                  </td>
-                  <td>
-                    <StatusBadge level={status.level}>{status.text}</StatusBadge>
-                  </td>
-                  <td>{u.scopes.length === 0 ? "All" : u.scopes.map((s) => s.path.split(" › ").at(-1)).join(", ")}</td>
-                  <td>{u.lastLoginAt ? formatDateTime(u.lastLoginAt, false) : "—"}</td>
-                  <td>{u.passwordChangedAt ? formatDateTime(u.passwordChangedAt, false) : "—"}</td>
-                  <td className="actions">
-                    {u.lockedUntil ? <ToolButton icon={mdiLockOpenVariantOutline} label={`Unlock ${u.username}`} onClick={() => unlock.mutate(u.id)} /> : null}
-                    <ToolButton icon={mdiPencil} label={`Edit ${u.username}`} onClick={() => setEditing(u)} />
-                    {u.id !== me?.id ? <ToolButton icon={mdiDeleteOutline} label={`Delete ${u.username}`} onClick={() => setRemoving(u)} /> : null}
-                  </td>
-                </tr>
-              );
-            })}
-            {rows.length === 0 ? (
-              <tr>
-                <td colSpan={8} className="table-empty" role={users.isError ? "alert" : undefined}>
-                  {users.isPending ? "Loading…" : users.isError ? errorMessage(users.error) : "No users"}
-                </td>
-              </tr>
-            ) : null}
-          </tbody>
-        </table>
-      </Box>
-
-      <Box flush title="Roles" className="mt-[15px]">
-        <table className="table" aria-label="Roles">
-          <thead>
-            <tr>
-              <th>Permission</th>
+    <Modal open onClose={onClose} title="Roles" width={780} footer={<Button onClick={onClose}>Close</Button>}>
+      <table className="table" aria-label="Roles">
+        <thead>
+          <tr>
+            <th>Permission</th>
+            {ROLES.toReversed().map((r) => (
+              <th key={r.value} className="text-center" style={{ width: 90 }}>
+                {r.label}
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {PERMISSIONS.map((p) => (
+            <tr key={p.label}>
+              <td>{p.label}</td>
               {ROLES.toReversed().map((r) => (
-                <th key={r.value} className="text-center" style={{ width: 130 }}>
-                  {r.label}
-                </th>
+                <td key={r.value} className="text-center">
+                  {p.roles.includes(r.value) ? "Yes" : "—"}
+                </td>
               ))}
             </tr>
-          </thead>
-          <tbody>
-            {PERMISSIONS.map((p) => (
-              <tr key={p.label}>
-                <td>{p.label}</td>
-                {ROLES.toReversed().map((r) => (
-                  <td key={r.value} className="text-center">
-                    {p.roles.includes(r.value) ? "Yes" : "—"}
-                  </td>
-                ))}
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </Box>
+          ))}
+        </tbody>
+      </table>
+    </Modal>
+  );
+}
 
+/** Settings › Users: accounts with role, status and location scope. Tick to edit or delete; your own account has no box, so it cannot be deleted here. */
+export function UsersPage() {
+  const me = useSession()?.user;
+  const users = useQuery({ queryKey: USERS_KEY, queryFn: ({ signal }) => getUsers(signal), meta: { silent: true } });
+  const [role, setRole] = useState("");
+  const [status, setStatus] = useState("");
+  const [search, setSearch] = useState("");
+  const [editing, setEditing] = useState<User | "new" | null>(null);
+  const [removing, setRemoving] = useState<ReadonlyArray<User> | null>(null);
+  const [roles, setRoles] = useState(false);
+  const q = search.trim().toLowerCase();
+  const shown = (users.data ?? NONE).filter(
+    (u) => (!role || u.role === role) && (!status || userStatus(u).text === status) && (!q || `${u.username}\n${u.fullName ?? ""}\n${u.email ?? ""}`.toLowerCase().includes(q)),
+  );
+  const { page, ...paging } = usePage({ role, status, q });
+  const ticks = useTicks(shown, (u) => u.username, (u) => u.id !== me?.id);
+
+  const columns: ReadonlyArray<DataColumn<User>> = [
+    ticks.column,
+    {
+      id: "username", header: "User name", hideable: false,
+      cell: (u) => (
+        <>
+          <button
+            type="button"
+            className="link"
+            onClick={(e) => {
+              e.stopPropagation();
+              setEditing(u);
+            }}
+          >
+            {u.username}
+          </button>
+          {u.id === me?.id ? <span className="text-muted"> (you)</span> : null}
+        </>
+      ),
+    },
+    { id: "fullName", header: "Name", hideable: false, cell: (u) => u.fullName ?? "—" },
+    { id: "role", header: "Role", hideable: false, cell: (u) => <StatusBadge level={ROLE_LEVEL[u.role]}>{roleLabel(u.role)}</StatusBadge> },
+    {
+      id: "status", header: "Status", hideable: false,
+      cell: (u) => {
+        const { level, text } = userStatus(u);
+        return <StatusBadge level={level}>{text}</StatusBadge>;
+      },
+    },
+    { id: "locations", header: "Locations", hideable: false, cell: (u) => (u.scopes.length === 0 ? "All" : u.scopes.map((s) => s.path.split(" › ").at(-1)).join(", ")) },
+    { id: "lastLoginAt", header: "Last sign-in", hideable: false, cell: (u) => (u.lastLoginAt ? formatDateTime(u.lastLoginAt, false) : "—") },
+    { id: "passwordChangedAt", header: "Password changed", hideable: false, cell: (u) => (u.passwordChangedAt ? formatDateTime(u.passwordChangedAt, false) : "—") },
+  ];
+
+  return (
+    <SettingsFrame
+      fill
+      crumbs={[{ label: "Users" }]}
+      tools={
+        <>
+          <Button onClick={() => setRoles(true)}>Roles</Button>
+          <Button variant="primary" icon={mdiPlus} onClick={() => setEditing("new")}>
+            Add user
+          </Button>
+        </>
+      }
+    >
+      <Box flush primary className="power-fill" bodyClassName="report-table">
+        <DataTable
+          fill
+          label="Users"
+          columns={columns}
+          rows={shown.slice((page - 1) * paging.pageSize, page * paging.pageSize)}
+          rowKey={(u) => u.id}
+          total={shown.length}
+          page={page}
+          {...paging}
+          loading={users.isPending}
+          error={users.isError ? errorMessage(users.error) : null}
+          emptyLabel="No users"
+          onRowClick={ticks.toggle}
+          toolbar={
+            <>
+              <Filter id="users-role" label="Role" value={role} options={ROLES} onChange={setRole} />
+              <Filter id="users-status" label="Status" value={status} options={STATUSES} onChange={setStatus} />
+              <TickButtons picked={ticks.picked} onEdit={setEditing} onDelete={setRemoving} onClear={ticks.clear}>
+                <TextInput type="search" className="auto ml-3 !w-[230px]" aria-label="Search" placeholder="User, name or email" value={search} onChange={(e) => setSearch(e.target.value)} />
+              </TickButtons>
+            </>
+          }
+        />
+      </Box>
       {editing ? <UserDialog key={editing === "new" ? "new" : editing.id} user={editing === "new" ? null : editing} onClose={() => setEditing(null)} /> : null}
-      <ConfirmDialog open={removing !== null} title="Delete user" busy={remove.isPending} onClose={() => setRemoving(null)} onConfirm={() => removing && remove.mutate(removing.id)}>
-        <InfoTable>
-          <InfoRow label="User name">{removing?.username}</InfoRow>
-          <InfoRow label="Role">{removing ? roleLabel(removing.role) : ""}</InfoRow>
+      {roles ? <RolesDialog onClose={() => setRoles(false)} /> : null}
+      {removing ? (
+        <DeleteDialog one="user" many="users" rows={removing.map((u) => ({ id: u.id, name: u.username }))} remove={deleteUser} queryKey={USERS_KEY} onClose={() => setRemoving(null)}>
           <InfoRow label="Audit log">Rows kept with the user name</InfoRow>
-        </InfoTable>
-      </ConfirmDialog>
+        </DeleteDialog>
+      ) : null}
     </SettingsFrame>
   );
 }
