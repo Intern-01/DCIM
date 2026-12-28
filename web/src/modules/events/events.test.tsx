@@ -7,6 +7,8 @@ import { routes } from "@/app/routes";
 
 import { alarmCsvUrl, ruleText } from "./api";
 import type { Alarm, AlarmRule } from "./api";
+import { changesOf, commonDraft, sameReading } from "@/modules/settings/components/RuleDialogs";
+
 import { durationText } from "./pages/EventsPage";
 
 test("helpers: rule text, durations, CSV URL with only the filters that are set", () => {
@@ -33,11 +35,15 @@ const alarm = (id: number, extra: Partial<Alarm> = {}): Alarm => ({
 });
 
 const RULE: AlarmRule = {
-  id: 3, pointId: 9, pointName: "Mode", unit: null, role: "ups_mode", itemId: 2, itemName: "UPS-1", locationPath: "HQ › UPS Room", condition: "equals", threshold: 2,
+  id: 3, pointId: 9, pointName: "Mode", unit: null, role: "ups_mode", itemId: 2, itemName: "UPS-1", itemClass: "ups", locationPath: "HQ › UPS Room", condition: "equals", threshold: 2,
   thresholdText: "On battery", delayS: 60, severity: "critical", message: "On battery", enabled: true, lastValue: 2, active: true,
 };
 
 let active: Alarm[] = [];
+/** Acknowledged by somebody else since the list was read. */
+const taken = new Set<number>();
+let broken = false;
+let rules: AlarmRule[] = [];
 let calls: { method: string; url: string; body: unknown }[] = [];
 
 function json(body: unknown, status = 200): Response {
@@ -52,6 +58,16 @@ beforeEach(() => {
     this.removeAttribute("open");
   };
   calls = [];
+  taken.clear();
+  broken = false;
+  const cpu = (id: number, itemName: string, extra: Partial<AlarmRule> = {}): AlarmRule => ({
+    ...RULE, id, itemId: id, itemName, itemClass: "server", pointName: "CPU temperature", role: "server_cpu_temp", unit: "°C", condition: "above", threshold: 85, thresholdText: null, severity: "warning", message: null, active: false, lastValue: 51, ...extra,
+  });
+  rules = [
+    RULE,
+    { ...RULE, id: 4, pointName: "Load", role: "ups_load_pct", condition: "above", threshold: 80, thresholdText: null, unit: "%", severity: "warning", message: null, active: false, lastValue: 23 },
+    ...Array.from({ length: 60 }, (_, i) => cpu(100 + i, `SRV-${100 + i}`, i === 0 ? { delayS: 30 } : {})),
+  ];
   active = [alarm(11), alarm(12, { severity: "warning", message: "TH-A04 Temperature 28.1 °C above 27 °C", value: 28.1, unit: "°C", pointName: "Temperature", itemId: 30, itemName: "TH-A04", locationPath: "HQ › Data Hall 1", acknowledgedAt: "2026-12-22T01:20:00Z", acknowledgedBy: "system", comment: "Checked" })];
   localStorage.clear();
   vi.stubGlobal(
@@ -64,13 +80,27 @@ beforeEach(() => {
       if (url === "/api/alarms/active") return json(active);
       if (url === "/api/alarms/counts")
         return json({ active: active.length, critical: active.filter((a) => a.severity === "critical").length, warning: active.filter((a) => a.severity === "warning").length, unacknowledged: active.filter((a) => !a.acknowledgedAt).length });
+      if (broken && method === "POST") return json({ title: "Error", detail: "Server is down", status: 500 }, 500);
+      if (url === "/api/alarms/13/ack" && taken.has(13)) return json({ title: "Conflict", detail: "Alarm 13 was acknowledged by editor.", status: 409 }, 409);
+      if (url === "/api/alarms/12/comment" && method === "PUT") return json(active[1]);
       if (url === "/api/alarms/11/ack" && method === "POST") {
         const body = JSON.parse(String(init!.body)) as { comment: string | null };
         active = active.map((a) => (a.id === 11 ? { ...a, acknowledgedAt: "2026-12-22T01:30:00Z", acknowledgedBy: "system", comment: body.comment } : a));
         return json(active[0]);
       }
       if (url === "/api/alarms/history") return json({ rows: [alarm(10, { state: "cleared", clearedAt: "2026-12-22T00:42:00Z", raisedAt: "2026-12-22T00:40:00Z" })], total: 1, page: 1, pageSize: 50 });
-      if (url === "/api/alarm-rules") return json([RULE, { ...RULE, id: 4, pointName: "Load", condition: "above", threshold: 80, thresholdText: null, unit: "%", severity: "warning", message: null, active: false, lastValue: 23 }]);
+      if (url === "/api/alarm-rules" && method === "GET") return json(rules);
+      if (url === "/api/alarm-rules/bulk") {
+        const body = JSON.parse(String(init!.body)) as { ids: number[]; threshold?: number };
+        if (body.threshold === 999) return json({ title: "Invalid", status: 400, errors: { threshold: ["Too high."] } }, 400);
+        rules = rules.map((rule) => (body.ids.includes(rule.id) ? { ...rule, threshold: body.threshold ?? rule.threshold } : rule));
+        return json({ changed: body.ids.length });
+      }
+      if (url === "/api/alarm-rules/bulk-delete") {
+        const { ids } = JSON.parse(String(init!.body)) as { ids: number[] };
+        rules = rules.filter((rule) => !ids.includes(rule.id));
+        return json({ changed: ids.length });
+      }
       if (url === "/api/notification-recipients") return json([]);
       if (url === "/api/notifications/test") return json({ results: [{ channel: "email", to: "ops@example.com", ok: false, response: "SMTP is not configured: no SMTP host in Settings › Notifications." }] });
       if (url === "/api/settings") return json([]);
@@ -92,52 +122,209 @@ const renderAt = (path: string) => {
   return router;
 };
 
-test("Events › Active alarms lists critical first, the top bar counts them, and Ack records the comment", async () => {
+test("Events › Active alarms: tick, acknowledge with one comment; the filter decides what is counted", async () => {
+  active.push(alarm(13, { message: "Fan fault", itemId: 4, itemName: "CRAC-1" }));
+  taken.add(13);
   const router = renderAt("/events");
-  const table = await screen.findByRole("table", { name: "Active alarms" });
+  const table = within(await screen.findByRole("table", { name: "Active alarms" }));
   expect(router.state.location.pathname).toBe("/events/active");
-  await waitFor(() => expect(within(table).getAllByRole("row")).toHaveLength(3));
-  const [, first, second] = within(table).getAllByRole("row");
-  expect(within(first!).getByText("Critical")).toBeTruthy();
-  expect(within(first!).getByRole("link", { name: "UPS-1" }).getAttribute("href")).toBe("/assets/2");
-  expect(within(second!).getByText("Warning")).toBeTruthy();
-  expect(within(second!).getByText("Checked")).toBeTruthy();
-  expect(within(second!).getByText("system")).toBeTruthy();
-  expect(await screen.findByText("1 critical")).toBeTruthy();
-  expect(screen.getByText("1 not acknowledged")).toBeTruthy();
-  const bell = screen.getByRole("link", { name: "Active alarms: 2" });
-  expect(bell.className).toContain("topbar-alarms-crit");
+  expect((await table.findByRole("link", { name: "UPS-1" })).getAttribute("href")).toBe("/assets/2");
+  expect(table.getAllByRole("row")).toHaveLength(4);
+  // an acknowledged one has nothing to tick
+  expect(table.getAllByRole("checkbox")).toHaveLength(3);
+  expect(screen.getByRole("link", { name: "Active alarms: 3" }).className).toContain("topbar-alarms-crit");
+  const main = () => screen.getByRole("button", { name: /^Acknowledge/ }) as HTMLButtonElement;
+  expect(main().disabled).toBe(true);
 
-  fireEvent.click(within(first!).getByRole("button", { name: "Ack" }));
-  const dialog = await screen.findByRole("dialog", { name: "Acknowledge alarm" });
-  fireEvent.change(within(dialog).getByLabelText("Comment"), { target: { value: "  Utility down  " } });
-  fireEvent.click(within(dialog).getByRole("button", { name: "Acknowledge" }));
-  await waitFor(() => expect(calls.some((c) => c.method === "POST" && c.url === "/api/alarms/11/ack")).toBe(true));
-  expect(calls.find((c) => c.url === "/api/alarms/11/ack")!.body).toEqual({ comment: "Utility down" });
-  await waitFor(() => expect(within(table).queryByRole("button", { name: "Ack" })).toBeNull());
-  expect(within(table).getByText("Utility down")).toBeTruthy();
+  // a click on the line ticks it too
+  fireEvent.click(table.getByText("CRAC-1").closest("tr")!);
+  expect(main().textContent).toBe("Acknowledge 1 alarm");
+  fireEvent.change(screen.getByPlaceholderText("Alarm or asset"), { target: { value: "ups" } });
+  expect(main().disabled).toBe(true);
+  fireEvent.change(screen.getByPlaceholderText("Alarm or asset"), { target: { value: "" } });
+  fireEvent.click(table.getByRole("checkbox", { name: "Tick all" }));
+  expect(main().textContent).toBe("Acknowledge 2 alarms");
+
+  fireEvent.click(main());
+  const dialog = within(await screen.findByRole("dialog", { name: "Acknowledge 2 alarms" }));
+  fireEvent.change(dialog.getByLabelText("Comment"), { target: { value: "  Utility down  " } });
+  fireEvent.click(dialog.getByRole("button", { name: "Acknowledge" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  // the second was acknowledged by somebody else meanwhile (409): that is not a failure
+  expect(calls.filter((c) => c.method === "POST").map((c) => [c.url, c.body])).toEqual([
+    ["/api/alarms/11/ack", { comment: "Utility down" }],
+    ["/api/alarms/13/ack", { comment: "Utility down" }],
+  ]);
+  await waitFor(() => expect(table.queryByRole("checkbox", { name: "Tick UPS-1 Mode: On battery" })).toBeNull());
+  expect(main().disabled).toBe(true);
+  expect(screen.queryByText(/was acknowledged by editor/)).toBeNull();
 });
 
-test("Events › Alarm history shows the cleared alarm with its duration and a CSV link with the filters", async () => {
-  renderAt("/events/history");
+test("Events: the pop-up stays open when an alarm could not be acknowledged", async () => {
+  broken = true;
+  renderAt("/events/active");
+  const table = within(await screen.findByRole("table", { name: "Active alarms" }));
+  fireEvent.click(await table.findByRole("checkbox", { name: "Tick UPS-1 Mode: On battery" }));
+  fireEvent.click(screen.getByRole("button", { name: "Acknowledge 1 alarm" }));
+  const dialog = within(await screen.findByRole("dialog"));
+  fireEvent.click(dialog.getByRole("button", { name: "Acknowledge" }));
+  expect(await screen.findByText("Server is down")).toBeTruthy();
+  expect(screen.getByRole("dialog")).toBeTruthy();
+});
+
+test("Events: the text of an alarm opens it, with its comment", async () => {
+  renderAt("/events/active");
+  fireEvent.click(await screen.findByRole("button", { name: /TH-A04 Temperature/ }));
+  const dialog = within(await screen.findByRole("dialog", { name: "Alarm" }));
+  expect(dialog.getByText("HQ › Data Hall 1")).toBeTruthy();
+  expect(dialog.getByText("28.1 °C")).toBeTruthy();
+  const comment = dialog.getByLabelText("Comment") as HTMLTextAreaElement;
+  expect(comment.value).toBe("Checked");
+  expect((dialog.getByRole("button", { name: "Save" }) as HTMLButtonElement).disabled).toBe(true);
+  fireEvent.change(comment, { target: { value: "Filter changed" } });
+  fireEvent.click(dialog.getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(calls.find((c) => c.method === "PUT")).toEqual({ method: "PUT", url: "/api/alarms/12/comment", body: { comment: "Filter changed" } }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+});
+
+test("Events › Alarm history: one request after typing, the export has the filters, Clear empties them", async () => {
+  const router = renderAt("/reports/alarms");
   expect(await screen.findByText("2 min")).toBeTruthy();
+  expect(router.state.location.pathname).toBe("/events/history");
   expect(screen.getByText("Critical", { selector: ".label" }).className).toContain("label-off");
+  const asked = (part: string) => calls.filter((c) => c.url.startsWith("/api/alarms/history?") && c.url.includes(part));
   fireEvent.change(screen.getByLabelText("Severity"), { target: { value: "critical" } });
-  await waitFor(() => expect(calls.some((c) => c.url.startsWith("/api/alarms/history?") && c.url.includes("severity=critical"))).toBe(true));
-  const csv = screen.getByRole("link", { name: "CSV" });
-  expect(csv.getAttribute("href")).toContain("/api/reports/alarms.csv?severity=critical");
+  await waitFor(() => expect(asked("severity=critical")).toHaveLength(1));
+  for (const value of ["t", "te", "tem"]) fireEvent.change(screen.getByPlaceholderText("Alarm or asset"), { target: { value } });
+  await waitFor(() => expect(asked("search=")).toHaveLength(1));
+  expect(asked("search=tem")).toHaveLength(1);
+  expect(screen.getByRole("link", { name: "Export CSV" }).getAttribute("href")).toContain("/api/reports/alarms.csv?severity=critical&search=tem");
+  fireEvent.click(screen.getByRole("button", { name: "Clear" }));
+  expect(screen.getByRole("link", { name: "Export CSV" }).getAttribute("href")).not.toContain("severity");
+  expect((screen.getByRole("button", { name: "Clear" }) as HTMLButtonElement).disabled).toBe(true);
 });
 
-test("Settings › Alarm rules shows each rule as one line and filters to rules in alarm", async () => {
+test("rules: what they have in common, and what was typed", () => {
+  const [ups, load, first, second] = rules;
+  expect(commonDraft([first!, second!])).toEqual({ draft: { condition: "above", threshold: "85", delayS: "", severity: "warning", message: "", enabled: "yes" }, mixed: new Set(["delayS"]) });
+  expect(sameReading([first!, second!])).toBe(true);
+  expect(sameReading([ups!, load!])).toBe(false);
+  const { draft } = commonDraft([ups!]);
+  expect(changesOf(draft, draft)).toEqual({ changes: {}, errors: {} });
+  expect(changesOf(draft, { ...draft, message: " ", enabled: "no", delayS: "0" })).toEqual({ changes: { message: "", enabled: false, delayS: 0 }, errors: {} });
+  expect(Object.keys(changesOf(draft, { ...draft, threshold: "" }).errors)).toEqual(["threshold"]);
+});
+
+const patches = () => calls.filter((c) => c.method === "PATCH").map((c) => c.body as Record<string, unknown>);
+
+test("Settings › Alarm rules: a page at a time; filter, tick all, one change for all of them", async () => {
   renderAt("/settings/alarm-rules");
-  const table = await screen.findByRole("table", { name: "Alarm rules" });
-  expect(await within(table).findByText("= On battery")).toBeTruthy();
-  expect(within(table).getByText("> 80 %")).toBeTruthy();
-  expect(within(table).getByText("In alarm")).toBeTruthy();
-  expect(screen.getByText("2 of 2")).toBeTruthy();
-  fireEvent.click(screen.getByLabelText("In alarm"));
-  await waitFor(() => expect(within(table).queryByText("> 80 %")).toBeNull());
-  expect(screen.getByText("1 of 2")).toBeTruthy();
+  const table = within(await screen.findByRole("table", { name: "Alarm rules" }));
+  expect(await table.findByText("= On battery")).toBeTruthy();
+  expect(table.getAllByRole("row")).toHaveLength(51);
+  expect(screen.getByText("1–50 of 62")).toBeTruthy();
+  const edit = () => screen.getByRole("button", { name: "Edit" }) as HTMLButtonElement;
+  expect(edit().disabled).toBe(true);
+
+  // the readings are those of the class
+  fireEvent.change(screen.getByLabelText("Class"), { target: { value: "server" } });
+  expect(within(screen.getByLabelText("Reading")).getAllByRole("option").map((o) => o.textContent)).toEqual(["All", "CPU temperature"]);
+  fireEvent.click(table.getByRole("checkbox", { name: "Tick all" }));
+  expect(screen.getByText("60 rules ticked")).toBeTruthy();
+  // ticks count only while the filter shows them
+  fireEvent.change(screen.getByLabelText("Class"), { target: { value: "ups" } });
+  expect(screen.getByText("0 rules ticked")).toBeTruthy();
+  // a reading that the next class does not have is let go for good
+  fireEvent.change(screen.getByLabelText("Reading"), { target: { value: "Load" } });
+  expect(screen.getByText("1–1 of 1")).toBeTruthy();
+  fireEvent.change(screen.getByLabelText("Class"), { target: { value: "server" } });
+  expect((screen.getByLabelText("Reading") as HTMLSelectElement).value).toBe("");
+
+  fireEvent.click(edit());
+  const dialog = within(await screen.findByRole("dialog", { name: "Edit 60 rules" }));
+  const save = dialog.getByRole("button", { name: "Save 60 rules" }) as HTMLButtonElement;
+  expect(save.disabled).toBe(true);
+  expect((dialog.getByLabelText("Delay") as HTMLInputElement).placeholder).toBe("No change");
+  fireEvent.change(dialog.getByLabelText("Threshold"), { target: { value: "999" } });
+  fireEvent.click(save);
+  expect(await dialog.findByText("Too high.")).toBeTruthy();
+  fireEvent.change(dialog.getByLabelText("Threshold"), { target: { value: "80" } });
+  fireEvent.click(save);
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(patches().at(-1)).toEqual({ ids: Array.from({ length: 60 }, (_, i) => 100 + i), threshold: 80 });
+  expect((await table.findAllByText("> 80 °C")).length).toBe(50);
+  expect(screen.getByText("0 rules ticked")).toBeTruthy();
+});
+
+test("Settings › Alarm rules: different readings share no threshold; one rule is opened by its text", async () => {
+  renderAt("/settings/alarm-rules");
+  const table = within(await screen.findByRole("table", { name: "Alarm rules" }));
+  await table.findByText("= On battery");
+  fireEvent.change(screen.getByLabelText("Class"), { target: { value: "ups" } });
+  fireEvent.click(table.getByRole("checkbox", { name: "Tick all" }));
+  fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+  let dialog = within(await screen.findByRole("dialog", { name: "Edit 2 rules" }));
+  expect((dialog.getByLabelText("Threshold") as HTMLInputElement).disabled).toBe(true);
+  expect((dialog.getByLabelText("Condition") as HTMLSelectElement).disabled).toBe(true);
+  fireEvent.change(dialog.getByLabelText("Enabled"), { target: { value: "no" } });
+  fireEvent.click(dialog.getByRole("button", { name: "Save 2 rules" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(patches()).toEqual([{ ids: [3, 4], enabled: false }]);
+
+  fireEvent.click(table.getByRole("button", { name: "> 80 %" }));
+  dialog = within(await screen.findByRole("dialog", { name: "Edit rule" }));
+  expect(dialog.getByText("23.0 %")).toBeTruthy();
+  fireEvent.change(dialog.getByLabelText("Threshold"), { target: { value: "" } });
+  fireEvent.click(dialog.getByRole("button", { name: "Save" }));
+  expect(await dialog.findByText("Threshold must be a number.")).toBeTruthy();
+  fireEvent.change(dialog.getByLabelText("Threshold"), { target: { value: "7" } });
+  expect(dialog.queryByText("Threshold must be a number.")).toBeNull();
+  expect(patches()).toHaveLength(1);
+});
+
+test("Settings › Alarm rules: the low and the high rule of one reading are told apart by the Rule filter", async () => {
+  const humid = (id: number, condition: string, threshold: number): AlarmRule => ({
+    ...RULE, id, itemId: 70 + (id % 2), itemName: `TH-${id % 2}`, itemClass: "sensor", pointName: "Humidity", role: "humidity", unit: "%", condition, threshold, thresholdText: null, severity: "warning", message: null, active: false,
+  });
+  rules = [...rules, humid(300, "below", 20), humid(301, "below", 20), humid(302, "above", 60), humid(303, "above", 60)];
+  renderAt("/settings/alarm-rules");
+  const table = within(await screen.findByRole("table", { name: "Alarm rules" }));
+  await table.findByText("= On battery");
+  fireEvent.change(screen.getByLabelText("Reading"), { target: { value: "Humidity" } });
+  expect(within(screen.getByLabelText("Rule")).getAllByRole("option").map((o) => o.textContent).toSorted()).toEqual(["< 20 %", "> 60 %", "All"]);
+  fireEvent.change(screen.getByLabelText("Rule"), { target: { value: "> 60 %" } });
+  expect(screen.getByText("1–2 of 2")).toBeTruthy();
+  fireEvent.click(table.getByRole("checkbox", { name: "Tick all" }));
+  fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+  const dialog = within(await screen.findByRole("dialog", { name: "Edit 2 rules" }));
+  expect((dialog.getByLabelText("Threshold") as HTMLInputElement).value).toBe("60");
+  fireEvent.change(dialog.getByLabelText("Threshold"), { target: { value: "65" } });
+  fireEvent.click(dialog.getByRole("button", { name: "Save 2 rules" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(patches()).toEqual([{ ids: [302, 303], threshold: 65 }]);
+  // the changed rules stay in sight
+  expect((screen.getByLabelText("Rule") as HTMLSelectElement).value).toBe("");
+  expect(await table.findAllByText("> 65 %")).toHaveLength(2);
+  // another reading does not have the rule that is chosen
+  fireEvent.change(screen.getByLabelText("Rule"), { target: { value: "< 20 %" } });
+  fireEvent.change(screen.getByLabelText("Reading"), { target: { value: "Load" } });
+  expect((screen.getByLabelText("Rule") as HTMLSelectElement).value).toBe("");
+  expect(screen.getByText("1–1 of 1")).toBeTruthy();
+});
+
+test("Settings › Alarm rules: state filter, and delete asks first", async () => {
+  renderAt("/settings/alarm-rules");
+  const table = within(await screen.findByRole("table", { name: "Alarm rules" }));
+  await table.findByText("= On battery");
+  fireEvent.change(screen.getByLabelText("State"), { target: { value: "alarm" } });
+  expect(screen.getByText("1–1 of 1")).toBeTruthy();
+  fireEvent.click(table.getByText("Mode").closest("tr")!);
+  fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+  const dialog = within(await screen.findByRole("dialog", { name: "Delete 1 rule" }));
+  expect(calls.some((c) => c.url.includes("bulk-delete"))).toBe(false);
+  fireEvent.click(dialog.getByRole("button", { name: "Delete 1 rule" }));
+  await waitFor(() => expect(calls.find((c) => c.url.includes("bulk-delete"))?.body).toEqual({ ids: [3] }));
+  expect(await screen.findByText("No alarm rules")).toBeTruthy();
 });
 
 test("Settings › Notifications test send shows the server's answer", async () => {

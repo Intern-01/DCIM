@@ -1,4 +1,5 @@
 using System.Net;
+using System.Net.Http.Json;
 using System.Net.Sockets;
 using System.Text;
 using System.Text.Json.Nodes;
@@ -162,6 +163,53 @@ public class AlarmTests(DcimApiFactory factory, SimulatorFixture sim) : IClassFi
 
         Assert.Equal(1, (await api.Post($"/api/alarm-rules/defaults?deviceId={device}", new { }))["created"]!.GetValue<int>());   // Load again
         Assert.Equal(0, (await api.Post($"/api/alarm-rules/defaults?deviceId={device}", new { }))["created"]!.GetValue<int>());
+    }
+
+    [Fact]
+    public async Task Many_rules_change_and_go_together()
+    {
+        var (room, item, device) = await UpsAsync();
+        var (_, other, _) = await UpsAsync();
+        async Task<JsonNode[]> Loads() => [.. (await RulesAsync(item)).Concat(await RulesAsync(other)).Where(r => r!["pointName"]!.GetValue<string>() == "Load").Select(r => r!)];
+        long[] Ids(IEnumerable<JsonNode?> rules) => [.. rules.Select(r => r!["id"]!.GetValue<long>())];
+        async Task<JsonNode> Change(object body) => JsonNode.Parse(await (await api.Http.PatchAsJsonAsync("/api/alarm-rules/bulk", body, Ct)).EnsureSuccessStatusCode().Content.ReadAsStringAsync(Ct))!;
+        var loads = await Loads();
+        Assert.All(loads, r => Assert.Equal("ups", r["itemClass"]!.GetValue<string>()));
+
+        // one reading: threshold and all; what is left out stays
+        Assert.Equal(2, (await Change(new { ids = Ids(loads), threshold = 1.0, delayS = 0, message = " High load " }))["changed"]!.GetValue<int>());
+        Assert.All(await Loads(), r => Assert.Equal(("above", 1.0, 0, "warning", "High load"),
+            (r["condition"]!.GetValue<string>(), r["threshold"]!.GetValue<double>(), r["delayS"]!.GetValue<int>(), r["severity"]!.GetValue<string>(), r["message"]!.GetValue<string>())));
+        await PollAsync(device);
+        Assert.Single(await ActiveAsync(room));
+
+        // different readings: no threshold, but a severity; a rule that is critical already keeps its state
+        var mine = await RulesAsync(item);
+        var refused = await api.Problem(await api.Http.PatchAsJsonAsync("/api/alarm-rules/bulk", new { ids = Ids(mine), threshold = 5.0 }, Ct), HttpStatusCode.BadRequest);
+        Assert.NotNull(refused["errors"]!["threshold"]);
+        Assert.Single(await ActiveAsync(room));
+        Assert.Equal(1, (await Change(new { ids = Ids(mine), severity = "critical" }))["changed"]!.GetValue<int>());
+        Assert.Empty(await ActiveAsync(room));                          // the changed rule starts again
+        await PollAsync(device);
+        Assert.Single(await ActiveAsync(room));
+        Assert.Equal(0, (await Change(new { ids = Ids(mine), severity = "critical" }))["changed"]!.GetValue<int>());
+        Assert.Single(await ActiveAsync(room));
+
+        // an empty message is removed; nothing to change, an unknown rule and a wrong value are refused
+        await Change(new { ids = Ids(loads), message = "" });
+        Assert.All(await Loads(), r => Assert.Null(r["message"]));
+        foreach (var body in new object[] { new { ids = Ids(loads) }, new { ids = new[] { 999_999_999L }, delayS = 1 }, new { ids = Array.Empty<long>(), delayS = 1 }, new { ids = Ids(loads), delayS = -1 } })
+            Assert.Equal(HttpStatusCode.BadRequest, (await api.Http.PatchAsJsonAsync("/api/alarm-rules/bulk", body, Ct)).StatusCode);
+
+        // delete: the alarm goes with the rule, one that is gone already does not matter
+        Assert.Equal(3, (await api.Post("/api/alarm-rules/bulk-delete", new { ids = Ids(mine).Append(999_999_999L) }))["changed"]!.GetValue<int>());
+        Assert.Empty(await RulesAsync(item));
+        Assert.Empty(await ActiveAsync(room));
+        Assert.Equal(3, (await RulesAsync(other)).Count);
+
+        var editor = new TestApi(factory.ClientAs("editor"));
+        Assert.Equal(HttpStatusCode.Forbidden, (await editor.PostRaw("/api/alarm-rules/bulk-delete", new { ids = Ids(loads) })).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await editor.Http.PatchAsJsonAsync("/api/alarm-rules/bulk", new { ids = Ids(loads), delayS = 5 }, Ct)).StatusCode);
     }
 
     [Fact]

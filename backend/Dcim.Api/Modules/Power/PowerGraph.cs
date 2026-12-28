@@ -22,6 +22,7 @@ public sealed class PowerGraph
     public IReadOnlyDictionary<long, Port> Ports { get; }
     private readonly ILookup<long, Link> _up;     // load → links feeding it
     private readonly ILookup<long, Link> _down;   // source → links it feeds
+    private readonly HashSet<long> _withInlet;
     private readonly Dictionary<long, HashSet<long>> _upsMemo = [];
 
     public PowerGraph(IEnumerable<Node> nodes, IEnumerable<Link> links, IEnumerable<Port> ports)
@@ -29,6 +30,7 @@ public sealed class PowerGraph
         Nodes = nodes.ToDictionary(n => n.Id);
         Links = links.Where(l => Nodes.ContainsKey(l.SourceItemId) && Nodes.ContainsKey(l.LoadItemId)).ToList();
         Ports = ports.ToDictionary(p => p.Id);
+        _withInlet = Ports.Values.Where(p => p.Kind == "inlet").Select(p => p.ItemId).ToHashSet();
         _up = Links.ToLookup(l => l.LoadItemId);
         _down = Links.ToLookup(l => l.SourceItemId);
     }
@@ -48,6 +50,7 @@ public sealed class PowerGraph
 
     public IEnumerable<Link> Upstream(long itemId) => _up[itemId];
     public IEnumerable<Link> Downstream(long itemId) => _down[itemId];
+    public bool HasInlet(long itemId) => _withInlet.Contains(itemId);
     public string? PortName(long? portId) => portId is { } id && Ports.TryGetValue(id, out var p) ? p.Name : null;
     public static bool IsSource(string itemClass) => SourceClasses.Contains(itemClass);
 

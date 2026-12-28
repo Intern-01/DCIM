@@ -144,7 +144,7 @@ public sealed class ItemService(
             WarrantyExpiry = i.WarrantyExpiry, Vendor = i.Vendor, Notes = i.Notes, CustomFields = JsonDocument.Parse(i.CustomFields).RootElement.Clone(),
             Cabinet = cab is null ? null : new CabinetDetailsDto(cab.TotalU, cab.RowId, rowName, cab.MaxWeightKg, cab.PowerLimitKw),
             Power = pwr is null ? null : new PowerDetailsDto(pwr.RatingKva, pwr.RatingKw, pwr.InputVoltage, pwr.OutputVoltage, pwr.Phase,
-                pwr.RedundancyGroup, pwr.FuelTankL, pwr.RatingA, pwr.Metered),
+                pwr.RedundancyGroup, pwr.FuelTankL, pwr.RatingA, pwr.Metered, pwr.FuelUseLPerKwh),
             PowerPorts = ports,
             ContentCount = await db.Items.CountAsync(c => c.CabinetId == id, ct),
             AttachmentCount = await db.Attachments.CountAsync(a => a.OwnerType == "item" && a.OwnerId == id, ct),
@@ -221,7 +221,7 @@ public sealed class ItemService(
             else
             {
                 p.RatingKva = src.RatingKva; p.RatingKw = src.RatingKw; p.InputVoltage = src.InputVoltage; p.OutputVoltage = src.OutputVoltage;
-                p.Phase = src.Phase; p.RedundancyGroup = src.RedundancyGroup; p.FuelTankL = src.FuelTankL; p.RatingA = src.RatingA; p.Metered = src.Metered;
+                p.Phase = src.Phase; p.RedundancyGroup = src.RedundancyGroup; p.FuelTankL = src.FuelTankL; p.FuelUseLPerKwh = src.FuelUseLPerKwh; p.RatingA = src.RatingA; p.Metered = src.Metered;
             }
         }
         Apply(item, dto, locationId, placement, customJson);
@@ -459,7 +459,7 @@ public sealed class ItemService(
     private static PowerEquipmentDetail ToPower(long itemId, PowerDetailsDto d) => new()
     {
         ItemId = itemId, RatingKva = d.RatingKva, RatingKw = d.RatingKw, InputVoltage = d.InputVoltage, OutputVoltage = d.OutputVoltage,
-        Phase = d.Phase, RedundancyGroup = Clean(d.RedundancyGroup), FuelTankL = d.FuelTankL, RatingA = d.RatingA, Metered = d.Metered,
+        Phase = d.Phase, RedundancyGroup = Clean(d.RedundancyGroup), FuelTankL = d.FuelTankL, FuelUseLPerKwh = d.FuelUseLPerKwh, RatingA = d.RatingA, Metered = d.Metered,
     };
 
     /// <summary>A transaction of our own unless the caller (e.g. import) already started one.</summary>

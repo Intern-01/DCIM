@@ -85,6 +85,7 @@ services.AddScoped<Dcim.Api.Modules.Models.CatalogueService>();
 services.AddScoped<Dcim.Api.Modules.Racks.RackRules>();
 services.AddScoped<Dcim.Api.Modules.Racks.RackService>();
 services.AddScoped<Dcim.Api.Modules.Power.PowerService>();
+services.AddScoped<Dcim.Api.Modules.Power.RackFeedService>();
 services.AddScoped<Dcim.Api.Modules.Dashboard.DashboardService>();
 services.AddScoped<Dcim.Api.Modules.Alarms.AlarmService>();
 services.AddScoped<Dcim.Api.Modules.Alarms.NotificationSender>();

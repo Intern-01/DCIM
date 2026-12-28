@@ -17,7 +17,8 @@ public record AlarmFilter(long? LocationId, DateTime? From, DateTime? To, string
 /// <summary>Alarm lists, acknowledge and comment, alarm rules, notification recipients, alarm CSV (plan 14.2–14.4).</summary>
 public sealed class AlarmService(
     DcimDbContext db, ICurrentUser user, AlarmEngine engine, TimeProvider clock,
-    IValidator<AlarmRuleWriteDto> ruleValidator, IValidator<RecipientWriteDto> recipientValidator, LocationScope scope)
+    IValidator<AlarmRuleWriteDto> ruleValidator, IValidator<AlarmRuleBulkDto> bulkValidator, IValidator<AlarmRuleIdsDto> idsValidator,
+    IValidator<RecipientWriteDto> recipientValidator, LocationScope scope)
 {
     public const int MaxPageSize = 500;
 
@@ -169,7 +170,9 @@ public sealed class AlarmService(
     }
 
     // ---------------------------------------------------------------- rules
-    public async Task<List<AlarmRuleDto>> RulesAsync(long? locationId, long? itemId, CancellationToken ct)
+    public Task<List<AlarmRuleDto>> RulesAsync(long? locationId, long? itemId, CancellationToken ct) => RulesAsync(locationId, itemId, null, ct);
+
+    private async Task<List<AlarmRuleDto>> RulesAsync(long? locationId, long? itemId, long? ruleId, CancellationToken ct)
     {
         var index = await LocationIndex.LoadAsync(db, ct);
         var q = from r in db.AlarmRules.AsNoTracking()
@@ -183,17 +186,18 @@ public sealed class AlarmService(
             q = q.Where(x => locs.Contains(x.I.LocationId));
         }
         if (itemId is { } item) q = q.Where(x => x.I.Id == item);
+        if (ruleId is { } only) q = q.Where(x => x.R.Id == only);
         var rows = await q.ToListAsync(ct);
         var ids = rows.Select(x => x.R.Id).ToList();
         var active = (await db.Alarms.AsNoTracking().Where(a => a.State == "active" && a.RuleId != null && ids.Contains(a.RuleId.Value)).Select(a => a.RuleId!.Value).ToListAsync(ct)).ToHashSet();
         return [.. rows.OrderBy(x => x.I.Name, StringComparer.OrdinalIgnoreCase).ThenBy(x => x.P.Name).ThenBy(x => x.R.Threshold)
-            .Select(x => new AlarmRuleDto(x.R.Id, x.P.Id, x.P.Name, x.P.Unit, x.P.Role, x.I.Id, x.I.Name, index.Path(x.I.LocationId),
+            .Select(x => new AlarmRuleDto(x.R.Id, x.P.Id, x.P.Name, x.P.Unit, x.P.Role, x.I.Id, x.I.Name, x.I.ItemClass, index.Path(x.I.LocationId),
                 x.R.Condition, x.R.Threshold, EnumLabels.For(x.P.Role, x.R.Threshold), x.R.DelayS, x.R.Severity, x.R.Message, x.R.Enabled,
                 x.P.LastValue, active.Contains(x.R.Id)))];
     }
 
     private async Task<AlarmRuleDto> RuleAsync(long id, CancellationToken ct) =>
-        (await RulesAsync(null, null, ct)).FirstOrDefault(r => r.Id == id) ?? throw ApiException.NotFound("Alarm rule", id);
+        (await RulesAsync(null, null, id, ct)).FirstOrDefault() ?? throw ApiException.NotFound("Alarm rule", id);
 
     private static void Apply(AlarmRule r, AlarmRuleWriteDto dto)
     {
@@ -225,7 +229,7 @@ public sealed class AlarmService(
         if (dto.PointId != rule.PointId && !await db.Points.AnyAsync(p => p.Id == dto.PointId, ct))
             throw ApiException.Invalid("pointId", $"Point {dto.PointId} does not exist.");
         Apply(rule, dto);
-        await ClearRuleAlarmsAsync(id, ct);
+        await ClearRuleAlarmsAsync([id], ct);
         await db.SaveChangesAsync(ct);
         engine.Forget(id);
         return await RuleAsync(id, ct);
@@ -234,16 +238,59 @@ public sealed class AlarmService(
     public async Task DeleteRuleAsync(long id, CancellationToken ct)
     {
         var rule = await db.AlarmRules.FirstOrDefaultAsync(r => r.Id == id, ct) ?? throw ApiException.NotFound("Alarm rule", id);
-        await ClearRuleAlarmsAsync(id, ct);
+        await ClearRuleAlarmsAsync([id], ct);
         db.AlarmRules.Remove(rule);
         await db.SaveChangesAsync(ct);
         engine.Forget(id);
     }
 
-    private async Task ClearRuleAlarmsAsync(long ruleId, CancellationToken ct)
+    /// <summary>The same change on many rules, all or nothing. A condition and a threshold only mean something on rules of one reading.</summary>
+    public async Task<AlarmRuleBulkResultDto> BulkChangeRulesAsync(AlarmRuleBulkDto dto, CancellationToken ct)
+    {
+        await bulkValidator.EnsureValidAsync(dto, ct);
+        var ids = dto.Ids.Distinct().ToList();
+        var rules = await db.AlarmRules.Where(r => ids.Contains(r.Id)).ToListAsync(ct);
+        if (rules.Count < ids.Count) throw ApiException.Invalid("ids", $"{ids.Count - rules.Count} of the rules no longer exist.");
+        if (dto.Condition is not null || dto.Threshold is not null)
+        {
+            var pointIds = rules.Select(r => r.PointId).Distinct().ToList();
+            var readings = await db.Points.Where(p => pointIds.Contains(p.Id)).Select(p => new { p.Role, p.Name, p.Unit }).Distinct().CountAsync(ct);
+            if (readings > 1) throw ApiException.Invalid(dto.Threshold is not null ? "threshold" : "condition", "The rules are for different readings.");
+        }
+        foreach (var r in rules)
+        {
+            if (dto.Condition is not null) r.Condition = dto.Condition;
+            if (dto.Threshold is { } threshold) r.Threshold = threshold;
+            if (dto.DelayS is { } delay) r.DelayS = delay;
+            if (dto.Severity is not null) r.Severity = dto.Severity;
+            if (dto.Message is not null) r.Message = string.IsNullOrWhiteSpace(dto.Message) ? null : dto.Message.Trim();
+            if (dto.Enabled is { } enabled) r.Enabled = enabled;
+        }
+        // the alarm of a rule that stays as it was is not touched
+        var changed = db.ChangeTracker.Entries<AlarmRule>().Where(e => e.State == EntityState.Modified).Select(e => e.Entity.Id).ToList();
+        await ClearRuleAlarmsAsync(changed, ct);
+        await db.SaveChangesAsync(ct);
+        changed.ForEach(engine.Forget);
+        return new AlarmRuleBulkResultDto(changed.Count);
+    }
+
+    /// <summary>Deletes many rules and clears their alarms; one that is gone already is no failure.</summary>
+    public async Task<AlarmRuleBulkResultDto> BulkDeleteRulesAsync(AlarmRuleIdsDto dto, CancellationToken ct)
+    {
+        await idsValidator.EnsureValidAsync(dto, ct);
+        var rules = await db.AlarmRules.Where(r => dto.Ids.Contains(r.Id)).ToListAsync(ct);
+        var ids = rules.Select(r => r.Id).ToList();
+        await ClearRuleAlarmsAsync(ids, ct);
+        db.AlarmRules.RemoveRange(rules);
+        await db.SaveChangesAsync(ct);
+        ids.ForEach(engine.Forget);
+        return new AlarmRuleBulkResultDto(ids.Count);
+    }
+
+    private async Task ClearRuleAlarmsAsync(IReadOnlyCollection<long> ruleIds, CancellationToken ct)
     {
         var now = clock.GetUtcNow().UtcDateTime;
-        foreach (var a in await db.Alarms.Where(a => a.RuleId == ruleId && a.State == "active").ToListAsync(ct))
+        foreach (var a in await db.Alarms.Where(a => a.RuleId != null && ruleIds.Contains(a.RuleId.Value) && a.State == "active").ToListAsync(ct))
         {
             a.State = "cleared";
             a.ClearedAt = now;
@@ -346,6 +393,29 @@ public sealed class AlarmRuleWriteValidator : AbstractValidator<AlarmRuleWriteDt
         RuleFor(x => x.Severity).Must(s => AlarmSeverities.All.Contains(s)).WithMessage("Severity must be critical or warning.");
         RuleFor(x => x.Message).MaximumLength(200);
     }
+}
+
+public sealed class AlarmRuleBulkValidator : AbstractValidator<AlarmRuleBulkDto>
+{
+    public AlarmRuleBulkValidator()
+    {
+        RuleFor(x => x.Ids).Must(AlarmRuleIdsValidator.Fits).WithMessage(AlarmRuleIdsValidator.Text);
+        RuleFor(x => x.Condition).Must(c => c is null || AlarmConditions.All.Contains(c)).WithMessage("Condition must be above, below, equals or not_equals.");
+        RuleFor(x => x.Threshold).Must(t => t is null || double.IsFinite(t.Value)).WithMessage("Threshold must be a number.");
+        RuleFor(x => x.DelayS).InclusiveBetween(0, 86_400).WithMessage("Delay must be 0–86400 s.");
+        RuleFor(x => x.Severity).Must(s => s is null || AlarmSeverities.All.Contains(s)).WithMessage("Severity must be critical or warning.");
+        RuleFor(x => x.Message).MaximumLength(200);
+        RuleFor(x => x).Must(x => x.Condition != null || x.Threshold != null || x.DelayS != null || x.Severity != null || x.Message != null || x.Enabled != null)
+            .WithMessage("Nothing to change.");
+    }
+}
+
+public sealed class AlarmRuleIdsValidator : AbstractValidator<AlarmRuleIdsDto>
+{
+    public const int Most = 20_000;
+    public const string Text = "Between 1 and 20000 rules at a time.";
+    public static bool Fits(List<long>? ids) => ids is { Count: > 0 and <= Most };
+    public AlarmRuleIdsValidator() => RuleFor(x => x.Ids).Must(Fits).WithMessage(Text);
 }
 
 public sealed class RecipientWriteValidator : AbstractValidator<RecipientWriteDto>

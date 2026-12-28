@@ -1,42 +1,45 @@
 import { mdiDeleteOutline, mdiPencil, mdiPowerPlugOutline } from "@mdi/js";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
-import { toast } from "sonner";
 
 import { formatNumber } from "@/shared/format";
-import { ConfirmDialog } from "@/shared/ui/ConfirmDialog";
 import { StatusBadge } from "@/shared/ui/Status";
 import { ToolButton } from "@/shared/ui/Button";
-import { InfoRow, InfoTable } from "@/shared/ui/InfoTable";
 
-import { POWER_KEY, deleteLink, getLinks, getPorts } from "../api";
+import { POWER_KEY, getLinks, getPorts } from "../api";
 import type { PortUse } from "../api";
+import { connectFrom } from "../chain";
 import { LinkDialog } from "./LinkDialog";
-import type { LinkDraft } from "./LinkDialog";
+import type { LinkItem } from "./LinkDialog";
 import { ItemLink } from "./PowerViews";
+import { RackDialog } from "./RackDialog";
+import type { RackStart } from "./RackDialog";
+import { RemoveLink } from "./RemoveLink";
 
-export { DownstreamTables, TraceLines, TraceTable } from "./PowerViews";
+export { DownstreamTables, TraceLines } from "./PowerViews";
 
 /** The item's power ports, what each is plugged into, and add / edit / remove for each link. */
-export function PortsTable({ itemId, itemName, canFeed }: { itemId: number; itemName: string; canFeed: boolean }) {
-  const queryClient = useQueryClient();
+export function PortsTable({ item, canFeed }: { item: LinkItem & { cabinetId: number | null }; canFeed: boolean }) {
+  const itemId = item.id;
   const ports = useQuery({ queryKey: [...POWER_KEY, "ports", itemId], queryFn: ({ signal }) => getPorts(itemId, signal) });
   const links = useQuery({ queryKey: [...POWER_KEY, "links", itemId], queryFn: ({ signal }) => getLinks(itemId, signal) });
-  const [dialog, setDialog] = useState<{ linkId?: number; draft?: LinkDraft; fixedLoad?: boolean } | null>(null);
+  const [dialog, setDialog] = useState<{ side: "feeds" | "fed"; linkId?: number; portId?: number } | null>(null);
+  const [rack, setRack] = useState<RackStart | null>(null);
   const [removing, setRemoving] = useState<PortUse | null>(null);
-  const remove = useMutation({
-    mutationFn: (id: number) => deleteLink(id),
-    onSuccess: async () => {
-      toast.success("Link removed");
-      setRemoving(null);
-      await queryClient.invalidateQueries({ queryKey: POWER_KEY });
-    },
-  });
 
   const rows = ports.data ?? [];
   // links made without port records still count
   const portless = (links.data ?? []).filter((l) => (l.loadItemId === itemId ? l.loadPortId === null : l.sourcePortId === null));
-  const editing = dialog?.linkId ? (links.data ?? []).find((l) => l.id === dialog.linkId) : null;
+  const editing = (links.data ?? []).find((l) => l.id === dialog?.linkId);
+
+  /** The same pop-up as on the Power page: that of the rack for all that stands in one, else the one of the link. */
+  const open = (kind: "inlet" | "outlet", at: { linkId?: number; port?: PortUse }) => {
+    const inRack = item.cabinetId !== null && !["generator", "ups", "floor_pdu"].includes(item.itemClass);
+    const rackId = inRack ? item.cabinetId : item.itemClass === "floor_pdu" && kind === "outlet" ? (at.port?.otherCabinetId ?? null) : null;
+    if (rackId !== null) setRack({ rackId });
+    else if (item.itemClass === "floor_pdu" && kind === "outlet" && at.port && !at.linkId) setRack(connectFrom(itemId, rows.filter((p) => p.kind === "outlet"), at.port.id));
+    else setDialog({ side: kind === "inlet" ? "fed" : "feeds", linkId: at.linkId, portId: at.port?.id });
+  };
 
   return (
     <>
@@ -84,17 +87,11 @@ export function PortsTable({ itemId, itemName, canFeed }: { itemId: number; item
               <td className="actions">
                 {p.linkId ? (
                   <>
-                    <ToolButton icon={mdiPencil} label={`Edit link on ${p.name}`} onClick={() => setDialog({ linkId: p.linkId! })} />
+                    <ToolButton icon={mdiPencil} label={`Edit link on ${p.name}`} onClick={() => open(p.kind, { linkId: p.linkId!, port: p })} />
                     <ToolButton icon={mdiDeleteOutline} label={`Remove link on ${p.name}`} onClick={() => setRemoving(p)} />
                   </>
-                ) : p.kind === "inlet" ? (
-                  <ToolButton
-                    icon={mdiPowerPlugOutline}
-                    label={`Connect ${p.name}`}
-                    onClick={() => setDialog({ draft: { loadItemId: itemId, loadItemName: itemName, loadPortId: p.id }, fixedLoad: true })}
-                  />
-                ) : canFeed ? (
-                  <ToolButton icon={mdiPowerPlugOutline} label={`Connect ${p.name}`} onClick={() => setDialog({ draft: { sourceItemId: itemId, sourcePortId: p.id } })} />
+                ) : p.kind === "inlet" || canFeed ? (
+                  <ToolButton icon={mdiPowerPlugOutline} label={`Connect ${p.name}`} onClick={() => open(p.kind, { port: p })} />
                 ) : null}
               </td>
             </tr>
@@ -114,7 +111,7 @@ export function PortsTable({ itemId, itemName, canFeed }: { itemId: number; item
                   <StatusBadge status={l.status} />
                 </td>
                 <td className="actions">
-                  <ToolButton icon={mdiPencil} label="Edit link" onClick={() => setDialog({ linkId: l.id })} />
+                  <ToolButton icon={mdiPencil} label="Edit link" onClick={() => open(inbound ? "inlet" : "outlet", { linkId: l.id })} />
                 </td>
               </tr>
             );
@@ -122,22 +119,9 @@ export function PortsTable({ itemId, itemName, canFeed }: { itemId: number; item
         </tbody>
       </table>
 
-      {dialog ? <LinkDialog link={editing ?? null} draft={dialog.draft} fixedLoad={dialog.fixedLoad} onClose={() => setDialog(null)} /> : null}
-      <ConfirmDialog
-        open={removing !== null}
-        title="Remove power link"
-        busy={remove.isPending}
-        onConfirm={() => removing?.linkId && remove.mutate(removing.linkId)}
-        onClose={() => setRemoving(null)}
-      >
-        {removing ? (
-          <InfoTable>
-            <InfoRow label={removing.kind === "inlet" ? "From" : "To"}>{`${removing.otherItemName ?? ""}  ${removing.otherPortName ?? ""}`}</InfoRow>
-            <InfoRow label={removing.kind === "inlet" ? "Inlet" : "Outlet"}>{`${itemName}  ${removing.name}`}</InfoRow>
-            <InfoRow label="Feed">{removing.feed}</InfoRow>
-          </InfoTable>
-        ) : null}
-      </ConfirmDialog>
+      {dialog && (dialog.linkId === undefined || editing) ? <LinkDialog item={item} side={dialog.side} link={editing} portId={dialog.portId} onClose={() => setDialog(null)} /> : null}
+      {rack ? <RackDialog start={rack} onClose={() => setRack(null)} /> : null}
+      <RemoveLink port={removing} itemName={item.name} onClose={() => setRemoving(null)} />
     </>
   );
 }

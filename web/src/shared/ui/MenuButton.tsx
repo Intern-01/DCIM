@@ -6,7 +6,7 @@ import { Button } from "./Button";
 import { Icon } from "./Icon";
 
 /** Button that opens a short list of actions under it. The list closes on a click elsewhere, on Escape, or when an action calls `close`. */
-export function MenuButton({ label, busy, onOpen, children }: { label: string; busy?: boolean; onOpen?: () => void; children: (close: () => void) => ReactNode }) {
+export function MenuButton({ label, busy, variant, size = "sm", onOpen, children }: { label: string; busy?: boolean; variant?: "primary"; size?: "md" | "sm"; onOpen?: () => void; children: (close: () => void) => ReactNode }) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -23,7 +23,7 @@ export function MenuButton({ label, busy, onOpen, children }: { label: string; b
   }, [open]);
   return (
     <div className="relative" ref={ref}>
-      <Button size="sm" busy={busy} aria-haspopup="true" aria-expanded={open} onClick={() => {
+      <Button size={size} variant={variant} busy={busy} aria-haspopup="true" aria-expanded={open} onClick={() => {
           if (!open) onOpen?.();
           setOpen(!open);
         }}

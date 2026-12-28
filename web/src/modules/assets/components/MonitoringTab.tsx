@@ -1,28 +1,28 @@
-import { mdiContentSave, mdiLanConnect, mdiPencil } from "@mdi/js";
-import { useMutation, useQuery } from "@tanstack/react-query";
-import { Suspense, lazy, useState } from "react";
+import { mdiLanConnect } from "@mdi/js";
+import { useQuery } from "@tanstack/react-query";
+import { useState } from "react";
 import type { ReactNode } from "react";
 import { Link } from "react-router";
-import { toast } from "sonner";
 
-import { getItemDevices, getRackDevices, getRackPoints, pointValue, protocolLabel, testDevice, toDeviceWrite } from "@/modules/monitoring/api";
-import type { DeviceRow, DeviceTest } from "@/modules/monitoring/api";
-import { ConnectionForm } from "@/modules/monitoring/components/ConnectionForm";
-import { NEW_DEVICE, useConnection } from "@/modules/monitoring/components/useConnection";
+import { getItemDevices, getRackDevices, getRackPoints, pointValue, protocolLabel } from "@/modules/monitoring/api";
+import type { DeviceRow } from "@/modules/monitoring/api";
+import { ConnectDialog } from "@/modules/monitoring/components/ConnectDialog";
+import type { ConnectStart } from "@/modules/monitoring/components/ConnectDialog";
+import { DeviceStatus } from "@/modules/monitoring/components/DeviceStatus";
+import { ReadingsTable } from "@/modules/monitoring/components/ReadingsTable";
+import { addressText } from "@/modules/monitoring/deviceState";
+import { useDeviceTest } from "@/modules/monitoring/useDeviceActions";
 import { errorMessage } from "@/shared/api/apiFetch";
 import { useCan } from "@/shared/api/session";
-import { formatDateTime, humanize } from "@/shared/format";
+import { formatDateTime } from "@/shared/format";
 import { classLabel } from "@/shared/itemClasses";
 import { Button } from "@/shared/ui/Button";
-import { Led, StatusBadge, statusLevel } from "@/shared/ui/Status";
 
 import { elevationKey, getItemPoints, getRackElevation } from "../api";
-import type { Item, ItemPoint } from "../api";
+import type { Item } from "../api";
 import { useAssetPath } from "../useAssetPath";
 import { RackSummaryTable } from "./RackSummaryTable";
 import { SectionCard } from "./SectionCard";
-
-const PointTrendModal = lazy(async () => ({ default: (await import("./PointTrendModal")).PointTrendModal }));
 
 /** The reading that stands for a device in its rack, best first. */
 const MAIN_ROLES = ["pdu_kw", "server_power_w", "temperature", "server_inlet_temp", "humidity"];
@@ -37,15 +37,6 @@ function Empty({ cols, children }: { cols: number; children: ReactNode }) {
   );
 }
 
-function Comm({ device }: { device: DeviceRow }) {
-  return (
-    <span className="inline-flex items-center gap-2" title={device.lastError ?? undefined}>
-      <Led level={device.enabled ? statusLevel(device.commStatus) : "off"} />
-      {device.enabled ? humanize(device.commStatus) : "Disabled"}
-    </span>
-  );
-}
-
 const devicesOf = (item: Item) => ({
   queryKey: ["devices", "item", item.id],
   queryFn: ({ signal }: { signal: AbortSignal }) => getItemDevices(item.id, signal),
@@ -56,122 +47,59 @@ const devicesOf = (item: Item) => ({
 /** The connection of an asset and what it reads. An admin connects it here; saving adds the readings of its model. */
 function ItemMonitoring({ item }: { item: Item }) {
   const isAdmin = useCan("admin");
-  const [trend, setTrend] = useState<ItemPoint | null>(null);
-  /** The device whose settings are open; null while a new one is typed or none is open. */
-  const [open, setOpen] = useState<DeviceRow | null>(null);
-  const [test, setTest] = useState<DeviceTest | null>(null);
+  const [dialog, setDialog] = useState<ConnectStart | null>(null);
+  const test = useDeviceTest();
   const devices = useQuery(devicesOf(item));
   const points = useQuery({ queryKey: ["points", "item", item.id], queryFn: ({ signal }) => getItemPoints(item.id, signal), refetchInterval: 15_000, meta: { silent: true } });
-
-  const runTest = useMutation({
-    mutationFn: (id: number) => testDevice(id),
-    onSuccess: (r) => {
-      setTest(r);
-      const bad = r.points.filter((p) => p.error).length;
-      if (!r.reached) toast.error(r.error ?? "Device not reached");
-      else if (bad > 0) toast.warning(`${r.points.length - bad} of ${r.points.length} readings read`);
-      else toast.success(`${r.points.length} readings read in ${r.durationMs} ms`);
-    },
-  });
-  const connection = useConnection(open?.id ?? null, null, (saved) => {
-    setOpen(null);
-    setTest(null);
-    if (saved.enabled && saved.pointCount > 0) runTest.mutate(saved.id);
-  });
-
-  if (connection.draft) {
-    return (
-      <SectionCard
-        title="Connection"
-        tools={
-          <>
-            {connection.formError ? (
-              <span className="help-error !mt-0" role="alert">
-                {connection.formError}
-              </span>
-            ) : null}
-            <Button size="sm" variant="primary" icon={mdiContentSave} busy={connection.save.isPending} onClick={() => connection.save.mutate()}>
-              Save
-            </Button>
-            <Button
-              size="sm"
-              onClick={() => {
-                connection.cancel();
-                setOpen(null);
-              }}
-            >
-              Cancel
-            </Button>
-          </>
-        }
-      >
-        <ConnectionForm connection={connection} device={open} itemName={item.name} />
-      </SectionCard>
-    );
-  }
-
   const none = devices.data?.length === 0;
+  const cols = isAdmin ? 6 : 5;
   return (
     <>
       <SectionCard
         title="Connection"
         tools={
           isAdmin && none ? (
-            <Button size="sm" variant="primary" icon={mdiLanConnect} onClick={() => connection.start({ ...NEW_DEVICE, itemId: item.id })}>
+            <Button size="sm" variant="primary" icon={mdiLanConnect} onClick={() => setDialog({ itemId: item.id })}>
               Connect
             </Button>
           ) : null
         }
       >
-        <table className="table" aria-label="Connection">
+        <table className="table power-table" aria-label="Connection">
           <thead>
             <tr>
-              <th>Device</th>
               <th>Protocol</th>
               <th>Address</th>
-              <th>Poll</th>
-              <th>Comm</th>
-              <th>Last good read</th>
-              {isAdmin ? <th /> : null}
+              <th>Reads every</th>
+              <th>Status</th>
+              <th>Last read</th>
+              {isAdmin ? <th className="actions" /> : null}
             </tr>
           </thead>
           <tbody>
-            {devices.isError ? <Empty cols={7}>{errorMessage(devices.error)}</Empty> : null}
-            {none ? <Empty cols={7}>Not connected</Empty> : null}
+            {devices.isError ? <Empty cols={cols}>{errorMessage(devices.error)}</Empty> : null}
+            {none ? <Empty cols={cols}>Not connected</Empty> : null}
             {(devices.data ?? []).map((d) => (
               <tr key={d.id}>
                 <td>
-                  <Link className="link" to={`/monitoring/devices/${d.id}`}>
-                    #{d.id}
+                  <Link className="link" to={`/monitoring?item=${item.id}`}>
+                    {protocolLabel(d.protocol)}
                   </Link>
                 </td>
-                <td>{protocolLabel(d.protocol)}</td>
+                <td>{addressText(d)}</td>
+                <td>{`${d.pollIntervalS} s`}</td>
                 <td>
-                  {d.host}:{d.port}
-                </td>
-                <td>{d.pollIntervalS} s</td>
-                <td>
-                  <Comm device={d} />
+                  <DeviceStatus device={d} />
                 </td>
                 <td>{formatDateTime(d.lastSuccessAt)}</td>
                 {isAdmin ? (
-                  <td>
-                    <span className="flex justify-end gap-1">
-                      <Button size="sm" icon={mdiLanConnect} busy={runTest.isPending} onClick={() => runTest.mutate(d.id)}>
-                        Test read
-                      </Button>
-                      <Button
-                        size="sm"
-                        icon={mdiPencil}
-                        aria-label={`Edit connection #${d.id}`}
-                        onClick={() => {
-                          setOpen(d);
-                          connection.start(toDeviceWrite(d));
-                        }}
-                      >
-                        Edit
-                      </Button>
-                    </span>
+                  <td className="actions">
+                    <Button size="sm" busy={test.busy} onClick={() => test.run(d.id)}>
+                      Test
+                    </Button>
+                    <Button size="sm" onClick={() => setDialog({ device: d })}>
+                      Edit connection
+                    </Button>
                   </td>
                 ) : null}
               </tr>
@@ -180,48 +108,16 @@ function ItemMonitoring({ item }: { item: Item }) {
         </table>
       </SectionCard>
       <SectionCard title="Readings">
-        <table className="table table-hover" aria-label="Readings">
-          <thead>
-            <tr>
-              <th>Reading</th>
-              <th className="num">Value</th>
-              {test ? <th className="num">Test read</th> : null}
-              <th>Quality</th>
-              <th>Updated</th>
-            </tr>
-          </thead>
-          <tbody>
-            {points.isError ? <Empty cols={5}>{errorMessage(points.error)}</Empty> : null}
-            {points.data?.length === 0 ? <Empty cols={5}>No readings</Empty> : null}
-            {(points.data ?? []).map((p) => {
-              const t = test?.points.find((x) => x.pointId === p.id);
-              return (
-                <tr key={p.id} className="cursor-pointer" onClick={() => setTrend(p)}>
-                  <td>
-                    <button type="button" className="link" onClick={() => setTrend(p)}>
-                      {p.name}
-                    </button>
-                  </td>
-                  <td className="num">{pointValue(p)}</td>
-                  {test ? (
-                    <td className="num" title={t?.error ?? undefined}>
-                      {t ? (t.error ? <span className="text-[var(--color-crit)]">Error</span> : pointValue({ lastValue: t.value, lastText: t.text, unit: t.unit })) : "—"}
-                    </td>
-                  ) : null}
-                  <td>
-                    <StatusBadge status={p.enabled && p.lastTs ? p.quality : "unknown"}>{!p.enabled ? "Disabled" : p.lastTs ? humanize(p.quality) : "Not read yet"}</StatusBadge>
-                  </td>
-                  <td>{formatDateTime(p.lastTs)}</td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
+        <ReadingsTable points={points.data} error={points.error} test={devices.data?.map((d) => test.of(d.id)).find((t) => t !== null) ?? null} />
       </SectionCard>
-      {trend ? (
-        <Suspense fallback={null}>
-          <PointTrendModal point={trend} itemName={item.name} onClose={() => setTrend(null)} />
-        </Suspense>
+      {dialog ? (
+        <ConnectDialog
+          start={dialog}
+          onClose={() => setDialog(null)}
+          onSaved={(saved) => {
+            if (saved.enabled && saved.pointCount > 0) test.run(saved.id);
+          }}
+        />
       ) : null}
     </>
   );
@@ -269,7 +165,7 @@ function RackMonitoring({ item }: { item: Item }) {
                 </td>
                 <td>{classLabel(d.itemClass)}</td>
                 <td>
-                  <Comm device={d} />
+                  <DeviceStatus device={d} />
                 </td>
                 <td className="num">{reading(d)}</td>
                 <td>{formatDateTime(d.lastSuccessAt)}</td>

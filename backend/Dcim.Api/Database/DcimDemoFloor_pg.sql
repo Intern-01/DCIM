@@ -162,6 +162,7 @@ BEGIN
     SELECT id INTO v_id FROM items WHERE location_id = v_hall AND name = 'CRAC-' || k;
     IF v_id IS NULL THEN
       v_id := pg_temp.fitem('CRAC-' || k, 'crac', c_crac, v_hall, p_serial => 'STZ-3PRO-' || lpad(k::text, 4, '0'));
+      INSERT INTO power_equipment_details (item_id, rating_kw) VALUES (v_id, 50);   -- cooling capacity
       PERFORM pg_temp.fdevice(v_id, 'modbus', 1502, k, 10 + k);
     END IF;
     i := (k - 1) / 2;   -- pairs from the top wall down: corner, four hot aisles, corner

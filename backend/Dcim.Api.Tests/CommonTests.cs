@@ -35,6 +35,14 @@ public class PagingTests
     }
 
     [Fact]
+    public void Rows_with_the_same_value_keep_one_order_over_the_pages()
+    {
+        var same = new[] { new Location { Id = 3, Name = "A" }, new Location { Id = 1, Name = "B" }, new Location { Id = 2, Name = "A" } }.AsQueryable();
+        Assert.Equal([2L, 3L, 1L], PagingExtensions.ApplySort(same, "name").Select(l => l.Id));
+        Assert.Equal([1L, 2L, 3L], PagingExtensions.ApplySort(same, "-name").Select(l => l.Id));
+    }
+
+    [Fact]
     public void Unknown_sort_falls_back_to_default()
     {
         Assert.Equal([1L, 2L, 3L], PagingExtensions.ApplySort(Data, "nope").Select(l => l.Id));

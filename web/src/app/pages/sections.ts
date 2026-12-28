@@ -17,7 +17,6 @@ export const EVENTS_TABS: ReadonlyArray<SubTab> = [
 
 export const REPORTS_TABS: ReadonlyArray<SubTab> = [
   { label: "Assets", to: "/reports/assets" },
-  { label: "Alarms", to: "/reports/alarms" },
   { label: "Trends", to: "/reports/trends" },
   { label: "Rack elevation", to: "/reports/elevation" },
 ];

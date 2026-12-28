@@ -87,7 +87,8 @@ export const getAlarmCounts = (locationId: number | null, signal?: AbortSignal) 
   apiFetch<AlarmCounts>("/api/alarms/counts", { query: { locationId: locationId ?? undefined }, signal });
 export const getAlarmHistory = (f: AlarmFilter, page: number, pageSize: number, signal?: AbortSignal) =>
   apiFetch<AlarmPage>("/api/alarms/history", { query: { ...filterQuery(f), page, pageSize }, signal });
-export const ackAlarm = (id: number, comment: string) => apiFetch<Alarm>(`/api/alarms/${id}/ack`, { method: "POST", body: { comment: comment.trim() || null } });
+/** Shows no toast itself: many are sent at once, and one that is acknowledged already is no failure. */
+export const ackAlarm = (id: number, comment: string) => apiFetch<Alarm>(`/api/alarms/${id}/ack`, { method: "POST", body: { comment: comment.trim() || null }, toastError: false });
 export const commentAlarm = (id: number, comment: string) => apiFetch<Alarm>(`/api/alarms/${id}/comment`, { method: "PUT", body: { comment: comment.trim() || null } });
 
 /** Alarm CSV (plan §4: GET /reports/alarms.csv) with the history filters. */
@@ -102,6 +103,7 @@ export interface AlarmRule {
   role: string | null;
   itemId: number;
   itemName: string;
+  itemClass: string;
   locationPath: string | null;
   condition: string;
   threshold: number;
@@ -136,8 +138,11 @@ export const RULES_KEY = ["alarm-rules"] as const;
 export const getAlarmRules = (locationId: number | null, signal?: AbortSignal) =>
   apiFetch<AlarmRule[]>("/api/alarm-rules", { query: { locationId: locationId ?? undefined }, signal });
 export const createAlarmRule = (body: AlarmRuleWrite) => apiFetch<AlarmRule>("/api/alarm-rules", { method: "POST", body, toastError: false });
-export const updateAlarmRule = (id: number, body: AlarmRuleWrite) => apiFetch<AlarmRule>(`/api/alarm-rules/${id}`, { method: "PUT", body, toastError: false });
-export const deleteAlarmRule = (id: number) => apiFetch<void>(`/api/alarm-rules/${id}`, { method: "DELETE" });
+/** The same change on one or many rules: what is left out stays as it is, an empty message is removed. */
+export type RuleChanges = Partial<Omit<AlarmRuleWrite, "pointId" | "message"> & { message: string }>;
+export const changeAlarmRules = (ids: ReadonlyArray<number>, changes: RuleChanges) =>
+  apiFetch<{ changed: number }>("/api/alarm-rules/bulk", { method: "PATCH", body: { ids, ...changes }, toastError: false });
+export const deleteAlarmRules = (ids: ReadonlyArray<number>) => apiFetch<{ changed: number }>("/api/alarm-rules/bulk-delete", { method: "POST", body: { ids } });
 export const createDefaultRules = () => apiFetch<{ created: number; pointsWithRules: number }>("/api/alarm-rules/defaults", { method: "POST" });
 
 /** The rule as one line: "> 27 °C", "= On battery". */

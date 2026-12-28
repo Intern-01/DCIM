@@ -25,12 +25,12 @@ Options: `--modbus-port`, `--snmp-port`, `--bacnet-port`. Any SNMP community is 
 | Rack rear | inlet + 9 °C + 1.2 °C per kW of a feed: 32–36 °C; humidity 0.6 × front |
 | Movement | drift (7 / 23 / 61 min sines) + noise (new every 5 s) + daily cycle (warmest 15:00 UTC+8) |
 | Rack PDU load | racks 1–20: 1.0–2.2 kW per feed, A04 and B07 3.3 kW; racks 21–200: 0.4–1.0 kW; feed A 4 % above feed B |
-| Utility failure | minute 10 and 40 of every hour, 2 minutes |
-| During a failure | UPS mode 2, UPS alarm 1, input 0 V, battery −0.08 %/s, inlet +0.6 °C, CRAC return +0.8 °C |
-| Generator | starts 10 s into a failure, runs until 60 s after it ends, about 42 kW |
-| After a failure | battery recharges +0.01 %/s |
+| Utility failure | minute 10 and 40 of every hour, 4 minutes: 100 s on battery, then the ATS moves the load to the generator |
+| On battery | UPS mode 2, UPS alarm 1, input 0 V, battery −0.08 %/s, inlet +0.6 °C, CRAC return +0.8 °C |
+| Generator | starts 10 s into a failure, runs until 60 s after it ends; carries its two UPS × 1.04 while the ATS is on generator, 0 kW otherwise |
+| After the battery | battery recharges +0.01 %/s |
 | Floor PDU 2k−1 / 2k | the PDU-As / PDU-Bs of racks 40(k−1)+1 … 40k, k = 1–5; B05-PDU-B hangs on floor PDU 1 (deliberately mis-wired) |
-| UPS | load of its floor PDUs ÷ 0.98 + 0.8 kW, 180 kW capacity: UPS-1 = 1, 5 · UPS-2 = 2, 6 · UPS-3 = 3, 7, 9 · UPS-4 = 4, 8, 10 |
+| UPS | load of its floor PDUs ÷ 0.98 + 0.8 kW, 200 kW capacity: UPS-1 = 1, 5 · UPS-2 = 2, 6 · UPS-3 = 3, 7, 9 · UPS-4 = 4, 8, 10 |
 | Rack number | 1–10 A01–A10 · 11–20 B01–B10 · 21–30 A11–A20 · 31–40 B11–B20 · then 20 a row: 41–60 row C … 181–200 row K (no row I) |
 
 ## Enum codes
@@ -40,6 +40,7 @@ Options: `--modbus-port`, `--snmp-port`, `--bacnet-port`. Any SNMP community is 
 | `ups_mode` | 1 Online · 2 On battery · 3 Bypass |
 | `gen_status` | 0 Stopped · 1 Running |
 | `gen_mode` | 0 Off · 1 Manual · 2 Auto |
+| `gen_ats_position` | 1 Mains · 2 Generator |
 | `crac_status` | 0 Off · 1 On |
 | `*_alarm` | 0 Normal · 1 Alarm |
 
@@ -81,6 +82,7 @@ Function 3 (holding) and 4 (input) return the same map. Addresses are 1-based, a
 | 40011 | engine °C | uint16 | 0.1 |
 | 40012 | oil kPa | uint16 | 1 |
 | 40013 | alarm | enum | 1 |
+| 40014 | ATS position | enum | 1 |
 
 **Units 4 and 13–22: CRAC-1, CRAC-3 … CRAC-12 (unit = 10 + number)**
 
@@ -91,6 +93,8 @@ Function 3 (holding) and 4 (input) return the same map. Addresses are 1-based, a
 | 40003 | return °C | int16 | 0.1 |
 | 40004 | humidity % | uint16 | 0.1 |
 | 40005 | alarm | enum | 1 |
+| 40006 | fan speed % | uint16 | 1 |
+| 40007 | cooling output % | uint16 | 1 |
 
 An unknown unit answers exception 11, a register past the end answers exception 2.
 
@@ -127,6 +131,8 @@ Root `1.3.6.1.4.1.55555`. GET only; an unknown OID gives `noSuchObject` (v2c) or
 | analog-value:1 | supply °C | real |
 | analog-value:2 | return °C | real |
 | analog-value:3 | humidity % | real |
+| analog-value:4 | fan speed % | real |
+| analog-value:5 | cooling output % | real |
 | binary-value:2 | alarm | enumerated |
 
 Answers Who-Is and ReadProperty (present-value, object-name, object-identifier).

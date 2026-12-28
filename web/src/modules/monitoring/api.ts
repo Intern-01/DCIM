@@ -4,7 +4,6 @@ import type { ItemPoint } from "@/modules/assets/api";
 import { formatValue } from "@/shared/format";
 
 export const PROTOCOLS = ["snmp", "modbus", "bacnet"] as const;
-export const COMM_STATUSES = ["online", "offline", "unknown"] as const;
 export const SNMP_VERSIONS = ["v1", "v2c", "v3"] as const;
 export const AUTH_PROTOCOLS = ["MD5", "SHA", "SHA256", "SHA384", "SHA512"] as const;
 export const PRIV_PROTOCOLS = ["DES", "AES", "AES192", "AES256"] as const;
@@ -16,12 +15,19 @@ export const POINT_ROLES = [
   "temperature", "humidity",
   "pdu_kw", "pdu_inlet_a", "pdu_voltage", "pdu_kwh",
   "ups_mode", "ups_load_pct", "ups_battery_pct", "ups_battery_temp", "ups_runtime_min", "ups_output_kw", "ups_output_v", "ups_output_a", "ups_input_v", "ups_frequency", "ups_alarm",
-  "gen_status", "gen_mode", "gen_output_kw", "gen_output_v", "gen_output_a", "gen_frequency", "gen_fuel_pct", "gen_run_hours", "gen_engine_temp", "gen_oil_pressure", "gen_battery_v", "gen_alarm",
-  "crac_status", "crac_supply_temp", "crac_return_temp", "crac_alarm",
+  "gen_status", "gen_mode", "gen_ats_position", "gen_output_kw", "gen_output_v", "gen_output_a", "gen_frequency", "gen_fuel_pct", "gen_run_hours", "gen_engine_temp", "gen_oil_pressure", "gen_battery_v", "gen_alarm",
+  "crac_status", "crac_supply_temp", "crac_return_temp", "crac_fan_pct", "crac_cooling_pct", "crac_alarm",
   "server_inlet_temp", "server_cpu_temp", "server_power_w", "server_alarm",
 ] as const;
 
 export const protocolLabel = (p: string) => (p === "bacnet" ? "BACnet/IP" : p === "modbus" ? "Modbus TCP" : p.toUpperCase());
+
+/** Data types that apply to each protocol (the drivers refuse the others). */
+export const TYPES_FOR: Record<string, ReadonlyArray<string>> = {
+  snmp: ["int32", "uint32", "int16", "uint16", "counter", "gauge", "float32", "real", "enum"],
+  modbus: ["int16", "uint16", "int32", "uint32", "float32", "enum"],
+  bacnet: ["real", "enum"],
+};
 
 /** Address format help per protocol, shown under the address field. */
 export const ADDRESS_HINT: Record<string, string> = {
@@ -129,17 +135,23 @@ export const pointValue = (p: Pick<PointRow, "lastValue" | "lastText" | "unit">)
   p.lastText || formatValue(p.lastValue, p.unit, p.unit === "%" || p.unit === "W" ? 0 : 2);
 
 export const MONITORING_KEY = ["monitoring"] as const;
-export const deviceKey = (id: number) => [...MONITORING_KEY, "device", id] as const;
 export const devicePointsKey = (id: number) => [...MONITORING_KEY, "points", id] as const;
 
-export const getDevices = (filter: { protocol?: string; status?: string }, signal?: AbortSignal) =>
-  apiFetch<DeviceRow[]>("/api/devices", { query: { protocol: filter.protocol || undefined, status: filter.status || undefined }, signal });
-export const getDevice = (id: number, signal?: AbortSignal) => apiFetch<DeviceRow>(`/api/devices/${id}`, { signal });
+/** Every device this user may see, by name. */
+export const allDevices = {
+  queryKey: [...MONITORING_KEY, "devices", "all"],
+  queryFn: ({ signal }: { signal: AbortSignal }) => apiFetch<DeviceRow[]>("/api/devices", { signal }),
+  meta: { silent: true },
+};
 export const getItemDevices = (itemId: number, signal?: AbortSignal) => apiFetch<DeviceRow[]>("/api/devices", { query: { itemId }, signal });
 /** Every device in a rack, and their points. */
 export const getRackDevices = (cabinetId: number, signal?: AbortSignal) => apiFetch<DeviceRow[]>("/api/devices", { query: { cabinetId }, signal });
 export const getRackPoints = (cabinetId: number, signal?: AbortSignal) => apiFetch<PointRow[]>("/api/points", { query: { cabinetId }, signal });
-export const getDeviceTemplate = (itemId: number, signal?: AbortSignal) => apiFetch<DeviceTemplate>("/api/devices/template", { query: { itemId }, signal });
+export const deviceTemplate = (itemId: number) => ({
+  queryKey: ["devices", "template", itemId],
+  queryFn: ({ signal }: { signal: AbortSignal }) => apiFetch<DeviceTemplate>("/api/devices/template", { query: { itemId }, signal }),
+  meta: { silent: true },
+});
 /** Adds a device with the readings of its item's model. */
 export const createDevice = (body: DeviceWrite, index: number | null) =>
   apiFetch<DeviceRow>("/api/devices", { method: "POST", body, query: { applyTemplate: true, index: index ?? undefined }, toastError: false });

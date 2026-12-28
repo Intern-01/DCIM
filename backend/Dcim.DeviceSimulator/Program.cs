@@ -34,13 +34,14 @@ public static class SimulatorProgram
 
         var status = Task.Run(async () =>
         {
-            var last = (bool?)null;
+            var last = "";
             while (!stop.IsCancellationRequested)
             {
-                if (last != world.OnBattery)
+                var now = world.OnBattery ? "FAILED, UPS on battery" : world.OnGenerator ? "FAILED, on generator" : "normal";
+                if (last != now)
                 {
-                    Console.WriteLine($"{DateTime.Now:HH:mm:ss}  utility {(world.OnBattery ? "FAILED, UPS on battery" : "normal")}");
-                    last = world.OnBattery;
+                    Console.WriteLine($"{DateTime.Now:HH:mm:ss}  utility {now}");
+                    last = now;
                 }
                 try { await Task.Delay(1000, stop.Token); } catch (OperationCanceledException) { }
             }

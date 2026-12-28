@@ -7,7 +7,8 @@ import { routes } from "@/app/routes";
 
 import { deviceBody, toDeviceWrite } from "./api";
 import type { DeviceRow } from "./api";
-import { filterDevices } from "./pages/MonitoringPage";
+import { connectChoices } from "./connectChoices";
+import { addressText, countsByClass, deviceState, matches, problemsOf } from "./deviceState";
 
 const device = (id: number, itemName: string, extra: Partial<DeviceRow> = {}): DeviceRow => ({
   id, itemId: id * 10, itemName, itemClass: "rack_pdu", protocol: "snmp", host: "10.0.0." + id, port: 161, snmpVersion: "v2c", hasCommunity: true,
@@ -22,13 +23,52 @@ const DEVICES = [
   device(4, "OLD-PDU", { enabled: false, commStatus: "unknown" }),
 ];
 
-test("device filter: search item / class / host, comm status, disabled on its own", () => {
-  expect(filterDevices(DEVICES, "ups", "").map((d) => d.itemName)).toEqual(["UPS-1"]);
-  expect(filterDevices(DEVICES, "10.0.0.3", "").map((d) => d.itemName)).toEqual(["B07-TH"]);
-  expect(filterDevices(DEVICES, "sensor", "").map((d) => d.itemName)).toEqual(["B07-TH"]);
-  expect(filterDevices(DEVICES, "", "online").map((d) => d.itemName)).toEqual(["A01-PDU-A", "UPS-1"]);
-  expect(filterDevices(DEVICES, "", "unknown")).toEqual([]); // the disabled one is only under "disabled"
-  expect(filterDevices(DEVICES, "", "disabled").map((d) => d.itemName)).toEqual(["OLD-PDU"]);
+// the assets of the tree: rack A01 with a PDU and a switch, UPS-1 on the floor, B07 with a sensor
+const item = (id: number, name: string, itemClass: string, cabinet: [number, string] | null = null, extra = {}) => ({
+  id, name, itemClass, status: "installed", makeName: null, modelName: null, ruHeight: null, locationId: 1, locationPath: "Hall", cabinetId: cabinet?.[0] ?? null, cabinetName: cabinet?.[1] ?? null,
+  rowName: null, uPosition: null, face: null, serialNo: null, assetTag: null, hostname: null, mgmtIp: null, customer: null, department: null, owner: null, budgetedW: null, createdAt: "", updatedAt: null, ...extra,
+});
+const ITEMS = [
+  item(100, "A01", "cabinet"),
+  item(10, "A01-PDU-A", "rack_pdu", [100, "A01"]),
+  item(101, "SW-A01-01", "network", [100, "A01"], { uPosition: 42 }),
+  item(20, "UPS-1", "ups"),
+  item(200, "B07", "cabinet"),
+  item(30, "B07-TH", "sensor", [200, "B07"]),
+  item(40, "OLD-PDU", "rack_pdu", [200, "B07"]),
+  item(41, "BLANK", "passive", [200, "B07"]),
+  item(50, "UPS-9", "ups"),
+];
+
+test("state of a device: disabled and offline before the last error, which means a reading failed", () => {
+  const states = [...DEVICES, device(5, "X", { lastError: "1 of 4 points: no such name" }), device(6, "Y", { commStatus: "unknown" })].map((d) => deviceState(d).text);
+  expect(states).toEqual(["Online", "Online", "Offline", "Disabled", "Reading failed", "Not read yet"]);
+  const failing = device(5, "A00", { lastError: "1 of 4 points: no such name" });
+  expect(problemsOf([failing, ...DEVICES]).map((d) => d.itemName)).toEqual(["B07-TH", "A00"]); // offline first
+  expect(countsByClass(DEVICES)).toEqual([
+    { itemClass: "rack_pdu", online: 1, total: 1 }, // the disabled one is not counted
+    { itemClass: "sensor", online: 0, total: 1 },
+    { itemClass: "ups", online: 1, total: 1 },
+  ]);
+});
+
+test("search finds the name, the rack, the class and the address", () => {
+  const found = (q: string) => DEVICES.filter((d) => matches(d, d.itemName.startsWith("B07") ? "B07" : null, q)).map((d) => d.itemName);
+  expect(found("ups")).toEqual(["UPS-1"]);
+  expect(found("10.0.0.3")).toEqual(["B07-TH"]);
+  expect(found("sensor")).toEqual(["B07-TH"]);
+  expect(found("b07")).toEqual(["B07-TH"]);
+  expect(addressText(DEVICES[1]!)).toBe("10.0.0.2:502  unit 1");
+  expect(addressText(DEVICES[0]!)).toBe("10.0.0.1:161");
+});
+
+test("what can be connected: the open rack first, nothing that is connected or passive", () => {
+  const groups = connectChoices(ITEMS, DEVICES, 100);
+  expect(groups.map((g) => [g.label, g.items.map((i) => i.label)])).toEqual([
+    ["A01", ["SW-A01-01  (Network)"]],
+    ["Not in a rack", ["UPS-9  (UPS)"]],
+    ["Racks", ["A01  (Rack)", "B07  (Rack)"]],
+  ]);
 });
 
 test("device body keeps stored secrets (null) and clears the fields of other protocols", () => {
@@ -56,9 +96,11 @@ const POINTS = [
 ];
 
 let devices = DEVICES;
+let points = POINTS;
 
 beforeEach(() => {
   devices = DEVICES;
+  points = POINTS;
   HTMLDialogElement.prototype.showModal ??= function (this: HTMLDialogElement) {
     this.setAttribute("open", "");
   };
@@ -77,7 +119,18 @@ beforeEach(() => {
       if (method !== "GET") calls.push({ method, url: full, body });
 
       if (url === "/api/devices" && method === "GET") return json(devices);
-      if (url === "/api/devices/2" && method === "GET") return json(DEVICES[1]);
+      if (url === "/api/devices/2" && method === "DELETE") return new Response(null, { status: 204 });
+      if (url === "/api/points/21" && method === "PUT") return json({ ...POINTS[0], ...body });
+      if (url === "/api/points/22" && method === "DELETE") {
+        points = points.filter((p) => p.id !== 22);
+        return new Response(null, { status: 204 });
+      }
+      if (url === "/api/points" && method === "POST" && !body.role) return json({ title: "Invalid", status: 400, errors: { role: ["Role is required."] } }, 400);
+      if (url === "/api/points" && method === "POST") {
+        points = [...points, { ...POINTS[0]!, ...body, id: 23 }];
+        return json(points.at(-1), 201);
+      }
+      if (url === "/api/items/by-location") return json({ items: ITEMS, total: ITEMS.length });
       if (url === "/api/devices/2" && method === "PUT") return json({ ...DEVICES[1], ...body });
       if (url === "/api/devices/2/test") {
         return json({ reached: true, error: null, durationMs: 14, points: [
@@ -85,11 +138,15 @@ beforeEach(() => {
           { pointId: 22, name: "Output power", address: "40010", value: null, text: null, unit: "kW", error: "Illegal data address" },
         ] });
       }
-      if (url === "/api/points") return json(POINTS);
+      if (url === "/api/points") return json(full.includes("cabinetId") ? [{ ...POINTS[0], id: 31, deviceConnectionId: 1, itemId: 10, itemName: "A01-PDU-A", name: "Power", unit: "kW", lastValue: 3.3 }] : points);
       if (url === "/api/devices/template") return json({ protocols: ["modbus"], needsIndex: false, readings: ["Mode", "Load"] });
-      if (url === "/api/devices" && method === "POST") return json({ ...DEVICES[1], ...body, id: 2, pointCount: 2 }, 201);
-      if (url === "/api/items/20") return json({ id: 20, name: "UPS-1", itemClass: "ups" });
-      if (url === "/api/locations/tree") return json([]);
+      if (url === "/api/devices" && method === "POST" && body.host === "10.0.0.300") return json({ title: "Invalid", status: 400, errors: { host: ["Not a valid IP address or name."] } }, 400);
+      if (url === "/api/devices" && method === "POST") {
+        devices = [...DEVICES, { ...DEVICES[1]!, ...body, id: 9, itemName: "UPS-9", pointCount: 2 }];
+        return json(devices.at(-1), 201);
+      }
+      if (url === "/api/devices/9/test") return json({ reached: false, error: "Timeout after 3000 ms", durationMs: 3000, points: [] });
+      if (url === "/api/locations/tree") return json([{ id: 1, code: "H", name: "Hall", level: "room", spaceType: "hall", canContainAssets: true, status: "active", itemCount: 9, rackCount: 2, children: [] }]);
       if (url === "/api/settings/display") return json({});
       if (url === "/api/health") return json({ status: "Healthy", checks: [] });
       return json({ title: "Not Found", status: 404 }, 404);
@@ -104,68 +161,160 @@ afterEach(() => {
 
 const renderAt = (path: string) => render(<App router={createMemoryRouter(routes, { initialEntries: [path] })} />);
 
-test("monitoring page lists devices with comm status and counts; filters narrow the list", async () => {
-  renderAt("/monitoring");
-  const table = await screen.findByRole("table", { name: "Devices" });
-  expect(await within(table).findByRole("link", { name: "UPS-1" })).toBeTruthy();
-  expect(screen.getByText("2 online")).toBeTruthy();
-  expect(screen.getByText("1 offline")).toBeTruthy();
-  expect(screen.getByText("1 disabled")).toBeTruthy();
-  expect(within(table).getByText("Timeout after 3000 ms")).toBeTruthy();
-  expect(within(table).getByText("Modbus TCP")).toBeTruthy();
+const tree = async () => within(await screen.findByRole("list", { name: "Assets by location" }));
 
-  fireEvent.change(screen.getByLabelText("Comm status"), { target: { value: "offline" } });
-  await waitFor(() => expect(within(table).getAllByRole("row")).toHaveLength(2));
-  expect(within(table).getByRole("link", { name: "B07-TH" })).toBeTruthy();
-  expect(screen.getByText("1 of 4 devices")).toBeTruthy();
+test("overview: problems first, devices per class, and a tree with only what is monitored", async () => {
+  renderAt("/monitoring");
+  const problems = within(await screen.findByRole("table", { name: "Problems" }));
+  const row = (await problems.findByRole("link", { name: "B07-TH" })).closest("tr")!;
+  expect(row.textContent).toContain("OfflineTimeout after 3000 ms");
+  const counts = within(screen.getByRole("table", { name: "Devices" }));
+  expect(counts.getByText("Sensor").closest("tr")!.textContent).toBe("Sensor0 / 1");
+
+  // closed, the room shows that something in it is wrong; open it to the rack
+  const list = await tree();
+  expect(list.getByRole("img", { name: "Offline" })).toBeTruthy();
+  fireEvent.click(list.getByRole("button", { name: /Hall/ }));
+  fireEvent.click(list.getByRole("button", { name: /Racks/ }));
+  expect(list.getByRole("link", { name: /A01/ })).toBeTruthy();
+  fireEvent.click(list.getByRole("button", { name: "Expand A01" }));
+  expect(list.getByRole("link", { name: /A01-PDU-A/ })).toBeTruthy();
+  expect(list.queryByRole("link", { name: /SW-A01-01/ })).toBeNull();
+
+  // a problem is solved in the pop-up, over the same page
+  fireEvent.click(problems.getByRole("button", { name: "Edit B07-TH" }));
+  expect(await screen.findByRole("heading", { name: "Edit B07-TH" })).toBeTruthy();
 });
 
-test("monitoring page shows a long list in pages of 100; a search starts at the first page", async () => {
-  devices = Array.from({ length: 250 }, (_, i) => ({ ...DEVICES[0]!, id: 1000 + i, itemName: `SRV-${String(i + 1).padStart(3, "0")}` }));
+test("search opens the tree down to the device", async () => {
   renderAt("/monitoring");
-  const table = await screen.findByRole("table", { name: "Devices" });
-  expect(await within(table).findByRole("link", { name: "SRV-001" })).toBeTruthy();
-  expect(within(table).getAllByRole("row")).toHaveLength(101);
-  fireEvent.click(screen.getByRole("button", { name: "3" }));
-  expect(await within(table).findByRole("link", { name: "SRV-250" })).toBeTruthy();
-  expect(within(table).getAllByRole("row")).toHaveLength(51);
-  fireEvent.change(screen.getByLabelText("Search devices"), { target: { value: "SRV-00" } });
-  expect(await within(table).findByRole("link", { name: "SRV-001" })).toBeTruthy();
-  expect(screen.queryByRole("navigation", { name: "Pages" })).toBeNull();
+  await tree();
+  fireEvent.change(screen.getByLabelText("Find device"), { target: { value: "10.0.0.3" } });
+  const list = await tree();
+  expect(await list.findByRole("link", { name: /B07-TH/ })).toBeTruthy();
+  expect(list.queryByRole("link", { name: /UPS-1/ })).toBeNull();
+  fireEvent.change(screen.getByLabelText("Find device"), { target: { value: "nothing" } });
+  expect(await screen.findByText("Nothing found")).toBeTruthy();
 });
 
-test("device page: live points, test read column and errors, edit + save sends the connection", async () => {
-  renderAt("/monitoring/devices/2");
-  const points = await screen.findByRole("table", { name: "Points" });
-  expect(await within(points).findByRole("button", { name: "Load" })).toBeTruthy();
-  expect(within(points).getByText("41.20 kW")).toBeTruthy();
+test("a device: its readings, a test in their table, and the connection edited in a pop-up", async () => {
+  renderAt("/monitoring?item=20");
+  const readings = within(await screen.findByRole("table", { name: "Readings" }));
+  expect(await readings.findByRole("button", { name: "Load" })).toBeTruthy();
+  expect(readings.getByText("41.20 kW")).toBeTruthy();
+  expect((await tree()).getByRole("link", { name: /UPS-1/ }).getAttribute("aria-current")).toBe("true");
 
-  fireEvent.click(screen.getByRole("button", { name: "Test read" }));
-  expect(await within(points).findByRole("columnheader", { name: "Test read" })).toBeTruthy();
-  expect(within(points).getByText("24 %")).toBeTruthy();
-  expect(within(screen.getByRole("table", { name: "Test errors" })).getByText("Illegal data address")).toBeTruthy();
-  expect(screen.getByText("Partly read")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Test" }));
+  expect(await readings.findByRole("columnheader", { name: "Test" })).toBeTruthy();
+  expect(readings.getByText("24 %")).toBeTruthy();
+  expect(readings.getByText("Illegal data address")).toBeTruthy();
 
   fireEvent.click(screen.getByRole("button", { name: "Edit" }));
-  fireEvent.change(await screen.findByLabelText("Unit id"), { target: { value: "7" } });
-  fireEvent.change(screen.getByLabelText("Poll every (s)"), { target: { value: "15" } });
+  fireEvent.change(await screen.findByLabelText("Unit ID"), { target: { value: "7" } });
+  expect(screen.queryByLabelText("Read every (s)")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "More settings" }));
+  fireEvent.change(screen.getByLabelText("Read every (s)"), { target: { value: "15" } });
   fireEvent.click(screen.getByRole("button", { name: "Save" }));
   await waitFor(() => expect(calls.some((c) => c.method === "PUT")).toBe(true));
   expect(calls.find((c) => c.method === "PUT")?.body).toMatchObject({
     itemId: 20, protocol: "modbus", host: "10.0.0.2", port: 502, modbusUnitId: 7, pollIntervalS: 15, snmpVersion: null, community: "", bacnetDeviceInstance: null,
   });
+  await waitFor(() => expect(screen.queryByRole("heading", { name: "Edit UPS-1" })).toBeNull());
 });
 
-test("+ Device: the protocol follows the model, and saving asks for its readings in the same step", async () => {
-  renderAt("/monitoring/devices/new?itemId=20");
+test("one Edit button: readings are changed, removed and added on the second tab, and one Save sends it all", async () => {
+  renderAt("/monitoring?item=20");
+  await within(await screen.findByRole("table", { name: "Readings" })).findByRole("button", { name: "Load" });
+  expect(screen.getAllByRole("button", { name: /edit/i })).toHaveLength(1);
+  fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+  const save = (await screen.findByRole("button", { name: "Save" })) as HTMLButtonElement;
+  expect(save.disabled).toBe(true); // nothing changed yet
+  fireEvent.click(screen.getByRole("tab", { name: "Readings" }));
+  expect((screen.getByLabelText("Name") as HTMLInputElement).value).toBe("Load");
+  fireEvent.change(screen.getByLabelText("Scale"), { target: { value: "0.5" } });
+
+  fireEvent.change(screen.getByLabelText("Reading"), { target: { value: "22" } });
+  fireEvent.click(screen.getByRole("button", { name: "Remove" }));
+  expect(screen.getByRole("option", { name: "Output power (removed on save)" })).toBeTruthy();
+  expect(calls).toHaveLength(0);
+
+  fireEvent.click(screen.getByRole("button", { name: "Add" }));
+  fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Runtime" } });
+  fireEvent.change(screen.getByLabelText("Address"), { target: { value: "40004" } });
+  fireEvent.click(screen.getByRole("tab", { name: "Connection" }));
+  fireEvent.click(save);
+
+  // the new one lacks its role: its tab opens with the reason, and what went before is not sent twice
+  expect(await screen.findByText("Role is required.")).toBeTruthy();
+  expect((screen.getByLabelText("Name") as HTMLInputElement).value).toBe("Runtime");
+  fireEvent.change(screen.getByLabelText("Role"), { target: { value: "ups_runtime_min" } });
+  fireEvent.click(save);
+  await waitFor(() => expect(screen.queryByRole("heading", { name: "Edit UPS-1" })).toBeNull());
+  expect(calls.filter((c) => c.method === "DELETE").map((c) => c.url)).toEqual(["/api/points/22"]);
+  expect(calls.find((c) => c.url === "/api/points/21")?.body).toMatchObject({ deviceConnectionId: 2, address: "40002", scale: 0.5 });
+  expect(calls.filter((c) => c.url === "/api/points").at(-1)?.body).toMatchObject({ deviceConnectionId: 2, name: "Runtime", role: "ups_runtime_min", address: "40004", dataType: "int16" });
+  expect(calls.some((c) => c.url === "/api/devices/2")).toBe(false); // the connection was not touched
+});
+
+test("a reading that was marked to go can be kept, and a new one is dropped", async () => {
+  renderAt("/monitoring?item=20");
+  fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
+  fireEvent.click(await screen.findByRole("tab", { name: "Readings" }));
+  await screen.findByRole("option", { name: "Load" });
+  const save = screen.getByRole("button", { name: "Save" }) as HTMLButtonElement;
+  fireEvent.click(screen.getByRole("button", { name: "Remove" }));
+  expect(save.disabled).toBe(false);
+  fireEvent.click(screen.getByRole("button", { name: "Keep" }));
+  expect(save.disabled).toBe(true);
+  fireEvent.click(screen.getByRole("button", { name: "Add" }));
+  expect(screen.getByRole("option", { name: "New reading" })).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Remove" }));
+  expect(screen.queryByRole("option", { name: "New reading" })).toBeNull();
+  expect(save.disabled).toBe(true);
+});
+
+test("Disconnect asks first and goes back to the overview", async () => {
+  renderAt("/monitoring?item=20");
+  await screen.findByRole("table", { name: "Connection" });
+  fireEvent.click(screen.getByRole("button", { name: "More" }));
+  fireEvent.click(screen.getByRole("button", { name: "Disconnect" }));
+  expect(calls.some((c) => c.method === "DELETE")).toBe(false);
+  expect(await screen.findByText("10 deleted")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Disconnect" }));
+  expect(await screen.findByRole("table", { name: "Problems" })).toBeTruthy();
+  expect(calls.at(-1)).toMatchObject({ method: "DELETE", url: "/api/devices/2" });
+});
+
+test("a rack lists every device in it with its readings", async () => {
+  renderAt("/monitoring?rack=100");
+  const inside = within(await screen.findByRole("table", { name: "Devices in the rack" }));
+  expect((await inside.findByText("3.30 kW")).closest("tr")!.textContent).toContain("A01-PDU-ARack PDUOnlinePower 3.30 kW");
+  expect(inside.getAllByRole("row")).toHaveLength(2);
+});
+
+test("Connect device: chosen from a list, the protocol follows the model, and it opens at the right", async () => {
+  renderAt("/monitoring");
+  fireEvent.click(await screen.findByRole("button", { name: "Connect device" }));
+  await screen.findByRole("option", { name: "UPS-9 (UPS)" });
+  expect(screen.queryByRole("option", { name: "UPS-1 (UPS)" })).toBeNull();
+  fireEvent.change(screen.getByLabelText("Device"), { target: { value: "50" } });
   expect(await screen.findByText("Mode, Load")).toBeTruthy();
   expect((screen.getByLabelText("Protocol") as HTMLSelectElement).value).toBe("modbus");
   expect((screen.getByLabelText("Port") as HTMLInputElement).value).toBe("502");
-  expect((screen.getByLabelText("Number {n}") as HTMLInputElement).disabled).toBe(true);
-  fireEvent.change(screen.getByLabelText("Host"), { target: { value: "10.0.0.21" } });
-  fireEvent.click(screen.getByRole("button", { name: "Save" }));
-  await waitFor(() => expect(calls.some((c) => c.method === "POST")).toBe(true));
-  const post = calls.find((c) => c.method === "POST")!;
+  expect(screen.queryByLabelText("Device number")).toBeNull();
+  const connect = screen.getByRole("button", { name: "Connect" }) as HTMLButtonElement;
+  expect(connect.disabled).toBe(true);
+  // a typing mistake is told under the box, and the pop-up stays open
+  fireEvent.change(screen.getByLabelText("IP address"), { target: { value: "10.0.0.300" } });
+  fireEvent.click(connect);
+  expect(await screen.findByText("Not a valid IP address or name.")).toBeTruthy();
+  fireEvent.change(screen.getByLabelText("IP address"), { target: { value: "10.0.0.21" } });
+  fireEvent.click(connect);
+  const posts = () => calls.filter((c) => c.method === "POST" && c.url.startsWith("/api/devices?")); // without the test read that follows
+  await waitFor(() => expect(posts()).toHaveLength(2));
+  const post = posts()[1]!;
   expect(post.url).toContain("applyTemplate=true");
-  expect(post.body).toMatchObject({ itemId: 20, protocol: "modbus", host: "10.0.0.21", port: 502, modbusUnitId: 1 });
+  expect(post.body).toMatchObject({ itemId: 50, protocol: "modbus", host: "10.0.0.21", port: 502, modbusUnitId: 1 });
+  const connection = within(await screen.findByRole("table", { name: "Connection" }));
+  expect(connection.getByText(/10\.0\.0\.21:502/)).toBeTruthy();
 });

@@ -14,11 +14,12 @@ public sealed class World(TimeProvider clock)
     public const int Upses = 4;
     public const int Cracs = 12;
     private const int RacksPerPduPair = 40;
-    public const double UpsCapacityKw = 180;          // 200 kVA at 0.9 pf
+    public const double UpsCapacityKw = 200;          // 200 kVA at pf 1, the rating of the demo UPS
     public const int OutageCycleS = 30 * 60;          // utility fails every 30 minutes ...
     public const int OutageStartS = 10 * 60;          // ... at minute 10 and 40 of the hour
-    public const int OutageLengthS = 120;             // ... for 2 minutes
+    public const int OutageLengthS = 240;             // ... for 4 minutes
     public const int GeneratorStartDelayS = 10;
+    public const int TransferS = 100;                 // the ATS moves the load to the generator (longer than a real one: long enough to see the battery alarm)
     public const int GeneratorCooldownS = 60;
 
     /// <summary>Forces an outage on or off (for tests); null = follow the schedule.</summary>
@@ -32,10 +33,19 @@ public sealed class World(TimeProvider clock)
     /// <summary>Seconds into the current 30-minute cycle.</summary>
     private double CycleS => ((Seconds % OutageCycleS) + OutageCycleS) % OutageCycleS;
 
-    public bool OnBattery => OutageOverride ?? (CycleS >= OutageStartS && CycleS < OutageStartS + OutageLengthS);
+    /// <summary>The mains is out.</summary>
+    private bool Outage => OutageOverride ?? (CycleS >= OutageStartS && CycleS < OutageStartS + OutageLengthS);
+
+    /// <summary>The mains is out and the generator has taken over. A forced outage stays on battery.</summary>
+    public bool OnGenerator => OutageOverride is null && Outage && OutageElapsedS >= TransferS;
+
+    public bool OnBattery => Outage && !OnGenerator;
 
     /// <summary>Seconds since the outage started (0 when there is none).</summary>
-    private double OutageElapsedS => OutageOverride == true ? 60 : OnBattery ? CycleS - OutageStartS : 0;
+    private double OutageElapsedS => OutageOverride == true ? 60 : Outage ? CycleS - OutageStartS : 0;
+
+    /// <summary>Seconds since the UPS last came off battery (large when not in this cycle yet).</summary>
+    private double SinceBatteryS => OnGenerator ? OutageElapsedS - TransferS : SinceOutageEndS + OutageLengthS - TransferS;
 
     /// <summary>Seconds since the last outage ended (large when none in this cycle yet).</summary>
     private double SinceOutageEndS
@@ -49,7 +59,7 @@ public sealed class World(TimeProvider clock)
     }
 
     public bool GeneratorRunning =>
-        (OnBattery && OutageElapsedS >= GeneratorStartDelayS) || (!OnBattery && SinceOutageEndS < GeneratorCooldownS);
+        (Outage && OutageElapsedS >= GeneratorStartDelayS) || (!Outage && SinceOutageEndS < GeneratorCooldownS);
 
     // ---- smooth movement ----
     /// <summary>Slow drift in [-1, 1] that differs per key: three sines of 7, 23 and 61 minutes plus a little jitter.</summary>
@@ -200,18 +210,18 @@ public sealed class World(TimeProvider clock)
 
     public double UpsLoadPct(int u) => UpsOutputKw(u) / UpsCapacityKw * 100;
 
-    /// <summary>Drops 0.08 %/s on battery (about 90 % after 2 minutes), recharges 0.01 %/s afterwards.</summary>
+    /// <summary>Drops 0.08 %/s on battery (92 % when the generator takes over), recharges 0.01 %/s afterwards.</summary>
     public double UpsBatteryPct(int u)
     {
-        var low = 100 - OutageLengthS * 0.08;
+        var low = 100 - TransferS * 0.08;
         if (OnBattery) return Math.Max(0, 100 - OutageElapsedS * 0.08);
-        return Math.Min(100, low + SinceOutageEndS * 0.01);
+        return Math.Min(100, low + SinceBatteryS * 0.01);
     }
 
     /// <summary>Inside the battery cabinet: a little above the room; discharging warms it by up to 3 °C, which fades in 10 minutes.</summary>
     public double UpsBatteryC(int u)
     {
-        var heat = OnBattery ? OutageElapsedS / OutageLengthS : Math.Max(0, 1 - SinceOutageEndS / 600.0);
+        var heat = OnBattery ? OutageElapsedS / TransferS : Math.Max(0, 1 - SinceBatteryS / 600.0);
         return 24.6 + (u - 1) * 0.3 + 3 * Math.Clamp(heat, 0, 1) + 0.2 * Drift(830 + u) + 0.05 * Noise(830 + u);
     }
 
@@ -241,16 +251,19 @@ public sealed class World(TimeProvider clock)
 
     public double GenRunHours => 412 + Math.Floor(Seconds / OutageCycleS) % 100 * 0.05;
 
-    /// <summary>The generator carries the cooling while the UPS rides through on battery.</summary>
-    public double GenOutputKw => GeneratorRunning ? 42 + 2 * Drift(902) + 0.5 * Noise(902) : 0;
+    /// <summary>Where the ATS takes the power from: 1 = mains, 2 = generator.</summary>
+    public int GenAts => OnGenerator ? 2 : 1;
+
+    /// <summary>Generator g carries UPS 2g−1 and 2g with their losses, once the ATS has moved the load.</summary>
+    public double GenOutputKw(int g) => OnGenerator ? (UpsOutputKw(2 * g - 1) + UpsOutputKw(2 * g)) * 1.04 : 0;
 
     public double GenOutputVolts => GeneratorRunning ? 400 + 4 * Drift(903) + Noise(903) : 0;
 
-    public double GenOutputAmps => GeneratorRunning ? GenOutputKw * 1000 / (Math.Sqrt(3) * GenOutputVolts) : 0;
+    public double GenOutputAmps(int g) => GeneratorRunning ? GenOutputKw(g) * 1000 / (Math.Sqrt(3) * GenOutputVolts) : 0;
 
     public double GenFrequency => GeneratorRunning ? 50 + 0.1 * Drift(904) + 0.03 * Noise(904) : 0;
 
-    public double GenEngineC => GeneratorRunning ? 38 + Math.Min(40, (OnBattery ? OutageElapsedS : OutageLengthS) * 0.5) : 38 + Drift(905);
+    public double GenEngineC => GeneratorRunning ? 38 + Math.Min(40, (Outage ? OutageElapsedS : OutageLengthS) * 0.5) : 38 + Drift(905);
 
     public double GenOilKpa => GeneratorRunning ? 350 + 10 * Drift(906) : 0;
 
@@ -265,6 +278,11 @@ public sealed class World(TimeProvider clock)
     public double CracReturnC(int c) => (c == 1 ? 27.5 : c == 2 ? 28.1 : 27.0 + c * 7 % 10 / 8.0) + 0.6 * Drift(CracKey(1010, c)) + 0.1 * Noise(CracKey(1010, c)) + (OnBattery ? 0.8 : 0);
 
     public double CracHumidity(int c) => (c == 1 ? 45 : 46) + 2 * Drift(CracKey(1020, c)) + 0.3 * Noise(CracKey(1020, c));
+
+    public double CracFanPct(int c) => 60 + c * 7 % 10 + 4 * Drift(CracKey(1030, c)) + (OnBattery ? 6 : 0);
+
+    /// <summary>Share of the unit's cooling capacity in use: air moved × how much warmer it comes back (12 °C at full output).</summary>
+    public double CracCoolingPct(int c) => Math.Clamp(CracFanPct(c) * (CracReturnC(c) - CracSupplyC(c)) / 12, 0, 100);
 
     private static int CracKey(int table, int c) => c <= 2 ? table + c : table * 1000 + c;
 

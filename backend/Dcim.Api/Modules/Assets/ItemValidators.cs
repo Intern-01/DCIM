@@ -29,7 +29,8 @@ public sealed class ItemWriteValidator : AbstractValidator<ItemWriteDto>
         RuleFor(x => x.Cabinet!.MaxWeightKg).GreaterThan(0).When(x => x.Cabinet?.MaxWeightKg is not null).WithMessage("Max weight must be greater than 0.");
         RuleFor(x => x.Size).Custom((s, c) => SizeRules.Check(s, "size", c.AddFailure));
         RuleFor(x => x.Size).Must(s => s is null || s == new SizeDto()).When(x => x.ItemClass == ItemClasses.Sensor).WithMessage("A sensor has no size.");
-        RuleFor(x => x.Power).Null().When(x => !ItemRules.HasPowerDetails(x.ItemClass)).WithMessage("Power details only apply to UPS, generators and PDUs.");
+        RuleFor(x => x.Power).Null().When(x => !ItemRules.HasPowerDetails(x.ItemClass)).WithMessage("Power details only apply to UPS, generators, PDUs and cooling units.");
+        RuleFor(x => x.Power!.FuelUseLPerKwh).GreaterThan(0).When(x => x.Power?.FuelUseLPerKwh is not null).WithMessage("Fuel use must be greater than 0.");
         RuleFor(x => x.Power!.Phase).Must(p => p is null or 1 or 3).When(x => x.Power is not null).WithMessage("Phase must be 1 or 3.");
     }
 }
@@ -64,8 +65,9 @@ public sealed class BulkPatchValidator : AbstractValidator<BulkPatchDto>
 
 public static class ItemRules
 {
+    /// <summary>Has a rating. A cooling unit has only the kW: the heat it takes away.</summary>
     public static bool HasPowerDetails(string itemClass) =>
-        itemClass is ItemClasses.Ups or ItemClasses.Generator or ItemClasses.FloorPdu or ItemClasses.RackPdu;
+        itemClass is ItemClasses.Ups or ItemClasses.Generator or ItemClasses.FloorPdu or ItemClasses.RackPdu or ItemClasses.Crac;
 
     /// <summary>Statuses that take an item out of its rack.</summary>
     public static bool IsOffFloor(string status) => status is ItemStatuses.Storage or ItemStatuses.Archived;

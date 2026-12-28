@@ -205,6 +205,7 @@ CREATE TABLE power_equipment_details (
   phase             integer CHECK (phase IS NULL OR phase IN (1,3)),
   redundancy_group  text,
   fuel_tank_l       double precision,
+  fuel_use_l_per_kwh double precision CHECK (fuel_use_l_per_kwh IS NULL OR fuel_use_l_per_kwh > 0),   -- empty = the usual 0.27
   rating_a          double precision,
   metered           boolean NOT NULL DEFAULT false,
   created_at        timestamptz NOT NULL DEFAULT now(),

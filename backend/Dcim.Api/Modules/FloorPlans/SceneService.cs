@@ -15,9 +15,9 @@ public sealed class SceneService(DcimDbContext db, FloorPlanRules rules, RackSer
 {
     private static readonly Dictionary<string, string[]> KeyRoles = new()
     {
-        [ItemClasses.Ups] = ["ups_mode", "ups_load_pct", "ups_battery_pct", "ups_battery_temp", "ups_runtime_min", "ups_output_kw", "ups_alarm"],
-        [ItemClasses.Generator] = ["gen_status", "gen_mode", "gen_fuel_pct", "gen_engine_temp", "gen_output_kw", "gen_battery_v", "gen_alarm"],
-        [ItemClasses.Crac] = ["crac_status", "crac_supply_temp", "crac_return_temp", "humidity", "crac_alarm"],
+        [ItemClasses.Ups] = ["ups_mode", "ups_alarm", "ups_input_v", "ups_output_v", "ups_battery_pct", "ups_battery_temp", "ups_load_pct", "ups_output_kw", "ups_runtime_min"],
+        [ItemClasses.Generator] = ["gen_status", "gen_mode", "gen_ats_position", "gen_alarm", "gen_fuel_pct", "gen_battery_v", "gen_engine_temp", "gen_run_hours", "gen_output_kw"],
+        [ItemClasses.Crac] = ["crac_status", "crac_alarm", "crac_supply_temp", "crac_return_temp", "crac_fan_pct", "humidity", "crac_cooling_pct"],
         [ItemClasses.FloorPdu] = ["pdu_kw", "pdu_inlet_a", "pdu_voltage", "pdu_kwh"],
     };
 
@@ -54,6 +54,10 @@ public sealed class SceneService(DcimDbContext db, FloorPlanRules rules, RackSer
                               from r in rj.DefaultIfEmpty()
                               where rackIds.Contains(c.ItemId)
                               select new { c.ItemId, c.TotalU, RowName = r.Name, AisleType = r.AisleType }).ToDictionaryAsync(c => c.ItemId, ct);
+
+        var unitIds = placed.Where(i => KeyRoles.ContainsKey(i.ItemClass)).Select(i => i.Id).ToList();
+        var ratings = await db.PowerEquipmentDetails.AsNoTracking().Where(p => unitIds.Contains(p.ItemId))
+            .ToDictionaryAsync(p => p.ItemId, p => new SceneRatingDto(p.RatingKva, p.RatingKw, p.RedundancyGroup, p.FuelTankL, p.FuelUseLPerKwh), ct);
 
         var points = await db.Points.AsNoTracking().Where(p => allIds.Contains(p.ItemId) && p.Enabled).ToListAsync(ct);
         var pointsByItem = points.ToLookup(p => p.ItemId);
@@ -125,6 +129,7 @@ public sealed class SceneService(DcimDbContext db, FloorPlanRules rules, RackSer
                 {
                     Values = pointsByItem[i.Id].Where(p => roles.Contains(p.Role)).OrderBy(p => Array.IndexOf(roles, p.Role))
                         .Select(Live).ToList(),
+                    Rating = ratings.GetValueOrDefault(i.Id),
                 };
             }
             objects.Add(obj);

@@ -169,21 +169,16 @@ public class PowerTests(DcimApiFactory factory)
     }
 
     [Fact]
-    public async Task Tree_starts_at_the_generator_and_ports_show_their_links()
+    public async Task Chain_stops_at_the_floor_PDUs_and_ports_show_their_links()
     {
         var c = await ChainAsync();
-        var tree = await api.Get($"/api/power/tree?locationId={c.Room}");
-        var root = tree["roots"]!.AsArray().Single()!;
-        Assert.Equal(c.Gen, root["itemId"]!.GetValue<long>());
-        Assert.Equal(1, root["loads"]!.GetValue<int>());                  // the server, once
-        Assert.Equal(400, root["budgetW"]!.GetValue<double>());
-        var ups = root["children"]!.AsArray();
-        Assert.Equal([c.Ups1, c.Ups2], ups.Select(u => u!["itemId"]!.GetValue<long>()));
-        var leaf = ups[0]!["children"]![0]!["children"]![0]!["children"]![0]!;
-        Assert.Equal(c.Server, leaf["itemId"]!.GetValue<long>());
-        Assert.Equal("A", leaf["feed"]!.GetValue<string>());
-        Assert.Null(leaf["capacityKw"]);                                 // loads have no rating
-        Assert.Null(leaf["measuredKw"]);
+        var chain = (await api.Get($"/api/power/chain?locationId={c.Room}")).AsArray();
+        // the generator, each UPS with its floor PDU; rack PDUs and devices are on the rack
+        Assert.Equal([(c.Gen, 0), (c.Ups1, 1), (c.Fpdu1, 2), (c.Ups2, 1), (c.Fpdu2, 2)],
+            chain.Select(n => (n!["itemId"]!.GetValue<long>(), n["depth"]!.GetValue<int>())));
+        Assert.Equal(c.Ups1, chain[2]!["parentId"]!.GetValue<long>());
+        Assert.Equal(3, chain[2]!["freeOutlets"]!.GetValue<int>());
+        Assert.Null(chain[1]!["otherFailsKw"]);                           // nothing is measured
 
         var ports = (await api.Get($"/api/power/ports?itemId={c.Server}")).AsArray();
         Assert.All(ports, p => Assert.NotNull(p!["linkId"]));
@@ -193,5 +188,110 @@ public class PowerTests(DcimApiFactory factory)
         var sources = (await api.Get($"/api/power/sources?locationId={c.Room}")).AsArray();
         Assert.Equal(7, sources.Count);
         Assert.Equal(3, sources.Single(s => s!["id"]!.GetValue<long>() == c.PduA)!["freeOutlets"]!.GetValue<int>());
+    }
+
+    /// <summary>A rack with two rack PDUs and two servers, nothing connected.</summary>
+    private async Task<(long Rack, long PduA, long PduB, long Low, long High)> BareRackAsync(long room)
+    {
+        var make = await api.MakeAsync();
+        var rpduM = await PortedModelAsync(make, "rack_pdu", "zero_u", 1, 2);
+        var srvM = await PortedModelAsync(make, "server", "rackable", 2, 0, 1);
+        var rack = await api.CabinetAsync(room, await api.CabinetModelAsync(make));
+        var a = await api.MountAsync(rpduM, rack, null, cls: "rack_pdu");
+        var b = await api.MountAsync(rpduM, rack, null, cls: "rack_pdu");
+        return (rack, a, b, await api.MountAsync(srvM, rack, 5), await api.MountAsync(srvM, rack, 20));
+    }
+
+    [Fact]
+    public async Task A_new_rack_is_connected_with_its_devices_in_one_save()
+    {
+        var c = await ChainAsync();
+        var r = await BareRackAsync(c.Room);
+        var url = $"/api/power/racks/{r.Rack}";
+        var bare = await api.Get(url);
+        // from the top of the rack down
+        Assert.Equal([r.High, r.Low], bare["devices"]!.AsArray().Select(d => d!["id"]!.GetValue<long>()));
+        var feeds = bare["feeds"]!.AsArray().Select((f, i) => new { pduId = f!["pduId"]!.GetValue<long>(), sourceId = i == 0 ? c.Fpdu1 : c.Fpdu2, breakerId = Port(c.Ports[i == 0 ? c.Fpdu1 : c.Fpdu2], "outlet", 2) }).ToList();
+        var supplies = bare["devices"]!.AsArray().SelectMany((d, n) => d!["supplies"]!.AsArray().Select((s, i) => new
+        {
+            deviceId = d["id"]!.GetValue<long>(), inletId = s!["inletId"]!.GetValue<long>(), outletId = bare["feeds"]![i]!["freeOutlets"]![n]!["id"]!.GetValue<long>(),
+        })).ToList();
+        Assert.Equal(4, supplies.Count);
+
+        await api.Ok(await api.PutRaw(url, new { feeds, supplies }));
+        var rack = await api.Get(url);
+        Assert.Equal(["A", "B"], rack["feeds"]!.AsArray().Select(f => f!["feed"]!.GetValue<string>()));
+        Assert.Equal([c.Gen, c.Ups1, c.Fpdu1], rack["feeds"]![0]!["paths"]![0]!.AsArray().Select(h => h!["itemId"]!.GetValue<long>()));
+        Assert.Equal(["A Out 1", "B Out 1"], rack["devices"]![0]!["supplies"]!.AsArray().Select(s => $"{s!["feed"]!.GetValue<string>()} {s["outlet"]!.GetValue<string>()}"));
+        Assert.Empty(rack["feeds"]![0]!["freeOutlets"]!.AsArray());
+        Assert.Empty((await api.Get($"/api/power/warnings?locationId={c.Room}")).AsArray());
+
+        // B to the floor PDU of A: the same link, moved, and both on one UPS
+        var pduB = feeds[1].pduId;
+        var before = Link(await api.Get($"/api/power/links?itemId={pduB}"));
+        var moved = await api.Ok(await api.PutRaw(url, new { feeds = new[] { new { pduId = pduB, sourceId = c.Fpdu1, breakerId = Port(c.Ports[c.Fpdu1], "outlet", 3) } } }));
+        Assert.Single(moved["sharedUps"]!.AsArray());
+        Assert.Equal(before, Link(await api.Get($"/api/power/links?itemId={pduB}")));
+
+        // what cannot feed a rack, a breaker of another unit, and what is no rack
+        async Task<JsonNode> Bad(long rackId, long source, long? breaker, HttpStatusCode code) =>
+            await api.Problem(await api.PutRaw($"/api/power/racks/{rackId}", new { feeds = new[] { new { pduId = pduB, sourceId = source, breakerId = breaker } } }), code);
+        Assert.Contains("not a floor PDU or UPS", (await Bad(r.Rack, c.Gen, null, HttpStatusCode.BadRequest)).ToJsonString());
+        await Bad(r.Rack, c.Fpdu2, Port(c.Ports[c.Fpdu1], "outlet", 4), HttpStatusCode.BadRequest);
+        await Bad(c.Server, c.Fpdu1, null, HttpStatusCode.NotFound);
+
+        long Link(JsonNode links) => links.AsArray().Single(l => l!["loadItemId"]!.GetValue<long>() == pduB)!["id"]!.GetValue<long>();
+    }
+
+    [Fact]
+    public async Task A_device_that_is_not_plugged_in_is_a_warning_unless_its_rack_has_no_feed()
+    {
+        var c = await ChainAsync();
+        async Task<List<(string, long)>> Kinds() => (await api.Get($"/api/power/warnings?locationId={c.Room}")).AsArray()
+            .Select(x => (x!["kind"]!.GetValue<string>(), x["itemId"]!.GetValue<long>())).ToList();
+        foreach (var key in new[] { "pdua-srv", "pdub-srv" })
+            Assert.Equal(HttpStatusCode.NoContent, (await api.Http.DeleteAsync($"/api/power/links/{c.Links[key]}", TestApi.Ct)).StatusCode);
+        Assert.Equal([("not_connected", c.Server)], await Kinds());
+        foreach (var key in new[] { "fpdu1-pdua", "fpdu2-pdub" })
+            Assert.Equal(HttpStatusCode.NoContent, (await api.Http.DeleteAsync($"/api/power/links/{c.Links[key]}", TestApi.Ct)).StatusCode);
+        Assert.DoesNotContain(await Kinds(), k => k.Item1 == "not_connected");
+    }
+
+    [Fact]
+    public async Task A_rack_is_saved_in_one_go_so_plugs_can_change_places()
+    {
+        var c = await ChainAsync();
+        var url = $"/api/power/racks/{c.Cabinet}";
+        long Out(long item, int i) => Port(c.Ports[item], "outlet", i);
+        long In(int i) => Port(c.Ports[c.Server], "inlet", i);
+        async Task<JsonNode> Save(object body) => await api.Ok(await api.PutRaw(url, body));
+
+        // both supplies swap outlets, B of the rack goes to breaker 3
+        var saved = await Save(new
+        {
+            feeds = new[] { new { pduId = c.PduB, sourceId = c.Fpdu2, breakerId = Out(c.Fpdu2, 3) } },
+            supplies = new[] { new { deviceId = c.Server, inletId = In(1), outletId = Out(c.PduB, 1) }, new { deviceId = c.Server, inletId = In(2), outletId = Out(c.PduA, 1) } },
+        });
+        Assert.Equal(Out(c.Fpdu2, 3), saved["feeds"]![1]!["breakerId"]!.GetValue<long>());
+        Assert.Equal([Out(c.PduB, 1), Out(c.PduA, 1)], saved["devices"]![0]!["supplies"]!.AsArray().Select(s => s!["outletId"]!.GetValue<long>()));
+
+        // a wrong part saves nothing at all
+        var r = await api.PutRaw(url, new
+        {
+            feeds = new[] { new { pduId = c.PduA, sourceId = (long?)null } },
+            supplies = new[] { new { deviceId = c.Server, inletId = In(1), outletId = Out(c.PduA, 1) } },
+        });
+        Assert.Contains("already feeds", Detail(await api.Problem(r, HttpStatusCode.Conflict)));
+        Assert.Equal(c.Fpdu1, (await api.Get(url))["feeds"]![0]!["sourceId"]!.GetValue<long>());
+        await api.Problem(await api.PutRaw(url, new { feeds = new[] { new { pduId = c.PduA, sourceId = c.Fpdu1 } } }), HttpStatusCode.BadRequest);              // no breaker
+        await api.Problem(await api.PutRaw(url, new { supplies = new[] { new { deviceId = c.Server, inletId = In(1), outletId = Out(c.Fpdu1, 4) } } }), HttpStatusCode.BadRequest);  // not in this rack
+
+        // unplug, then plug in again
+        saved = await Save(new { feeds = new[] { new { pduId = c.PduA, sourceId = (long?)null } }, supplies = new[] { new { deviceId = c.Server, inletId = In(1), outletId = (long?)null } } });
+        Assert.Null(saved["feeds"]![0]!["sourceId"]);
+        Assert.Null(saved["devices"]![0]!["supplies"]![0]!["linkId"]);
+        saved = await Save(new { feeds = new[] { new { pduId = c.PduA, sourceId = c.Fpdu1, breakerId = Out(c.Fpdu1, 1) } }, supplies = new[] { new { deviceId = c.Server, inletId = In(1), outletId = Out(c.PduA, 2) } } });
+        Assert.Equal("A", saved["devices"]![0]!["supplies"]![0]!["feed"]!.GetValue<string>());
+        Assert.Equal([c.Gen, c.Ups1, c.Fpdu1], saved["feeds"]![0]!["paths"]![0]!.AsArray().Select(h => h!["itemId"]!.GetValue<long>()));
     }
 }

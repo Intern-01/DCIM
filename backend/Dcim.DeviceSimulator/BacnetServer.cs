@@ -4,7 +4,8 @@ namespace Dcim.DeviceSimulator;
 
 /// <summary>
 /// BACnet/IP device 1002 (CRAC-2). Answers Who-Is and ReadProperty present-value / object-name.
-/// binary-value:1 status · analog-value:1 supply °C · analog-value:2 return °C · analog-value:3 humidity % · binary-value:2 alarm.
+/// binary-value:1 status · analog-value:1 supply °C · analog-value:2 return °C · analog-value:3 humidity % ·
+/// analog-value:4 fan speed % · analog-value:5 cooling output % · binary-value:2 alarm.
 /// </summary>
 public sealed class BacnetServer(World world, string bind, int port) : IDisposable
 {
@@ -43,6 +44,8 @@ public sealed class BacnetServer(World world, string bind, int port) : IDisposab
             (BacnetObjectTypes.OBJECT_ANALOG_VALUE, 1) => (float)Math.Round(world.CracSupplyC(2), 2),
             (BacnetObjectTypes.OBJECT_ANALOG_VALUE, 2) => (float)Math.Round(world.CracReturnC(2), 2),
             (BacnetObjectTypes.OBJECT_ANALOG_VALUE, 3) => (float)Math.Round(world.CracHumidity(2), 2),
+            (BacnetObjectTypes.OBJECT_ANALOG_VALUE, 4) => (float)Math.Round(world.CracFanPct(2)),
+            (BacnetObjectTypes.OBJECT_ANALOG_VALUE, 5) => (float)Math.Round(world.CracCoolingPct(2)),
             _ => "missing",
         };
         if (present is "missing") return null;
@@ -64,6 +67,8 @@ public sealed class BacnetServer(World world, string bind, int port) : IDisposab
         (BacnetObjectTypes.OBJECT_BINARY_VALUE, 2) => "Common alarm",
         (BacnetObjectTypes.OBJECT_ANALOG_VALUE, 1) => "Supply air temperature",
         (BacnetObjectTypes.OBJECT_ANALOG_VALUE, 2) => "Return air temperature",
+        (BacnetObjectTypes.OBJECT_ANALOG_VALUE, 4) => "Fan speed",
+        (BacnetObjectTypes.OBJECT_ANALOG_VALUE, 5) => "Cooling output",
         _ => "Return air humidity",
     };
 

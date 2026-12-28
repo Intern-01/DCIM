@@ -19,10 +19,10 @@ public sealed class ModbusServer(World world, IPAddress bind, int port)
     public ushort[]? Registers(byte unit) => unit switch
     {
         1 or 2 => Ups(unit),
-        3 => Generator(),
+        3 => Generator(1),
         4 => Crac(1),
         5 or 6 => Ups(unit - 2),
-        7 => Generator(),
+        7 => Generator(2),
         >= 13 and <= 10 + World.Cracs => Crac(unit - 10),
         _ => null,
     };
@@ -42,7 +42,7 @@ public sealed class ModbusServer(World world, IPAddress bind, int port)
         U16(world.UpsBatteryC(u) * 10),                 // 40011 battery °C ×10
     ];
 
-    private ushort[] Generator()
+    private ushort[] Generator(int g)
     {
         var hours = (uint)Math.Round(world.GenRunHours);
         return
@@ -53,12 +53,13 @@ public sealed class ModbusServer(World world, IPAddress bind, int port)
             U16(world.GenBatteryVolts * 10),            // 40004 starter battery V ×10
             (ushort)(hours >> 16), (ushort)hours,       // 40005–40006 run hours (uint32, high word first)
             U16(world.GenOutputVolts * 10),             // 40007 V ×10
-            U16(world.GenOutputAmps * 10),              // 40008 A ×10
-            U16(world.GenOutputKw * 10),                // 40009 kW ×10
+            U16(world.GenOutputAmps(g) * 10),              // 40008 A ×10
+            U16(world.GenOutputKw(g) * 10),                // 40009 kW ×10
             U16(world.GenFrequency * 100),              // 40010 Hz ×100
             U16(world.GenEngineC * 10),                 // 40011 engine °C ×10
             U16(world.GenOilKpa),                       // 40012 oil kPa
             (ushort)world.GenAlarm,                     // 40013 alarm
+            (ushort)world.GenAts,                       // 40014 ATS position
         ];
     }
 
@@ -69,6 +70,8 @@ public sealed class ModbusServer(World world, IPAddress bind, int port)
         I16(world.CracReturnC(c) * 10),                 // 40003 return °C ×10 (int16)
         U16(world.CracHumidity(c) * 10),                // 40004 humidity % ×10
         (ushort)world.CracAlarm(c),                     // 40005 alarm
+        U16(world.CracFanPct(c)),                       // 40006 fan speed %
+        U16(world.CracCoolingPct(c)),                   // 40007 cooling output %
     ];
 
     private static ushort U16(double v) => (ushort)Math.Clamp(Math.Round(v), 0, ushort.MaxValue);

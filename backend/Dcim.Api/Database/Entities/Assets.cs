@@ -68,6 +68,8 @@ public class PowerEquipmentDetail : ITimestamped
     public int? Phase { get; set; }
     public string? RedundancyGroup { get; set; }
     public double? FuelTankL { get; set; }
+    /// <summary>Litres a generator burns per kWh; null = the usual figure.</summary>
+    public double? FuelUseLPerKwh { get; set; }
     public double? RatingA { get; set; }
     public bool Metered { get; set; }
     public DateTime CreatedAt { get; set; }

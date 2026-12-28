@@ -65,10 +65,23 @@ public class SeedTests(DcimApiFactory factory)
         var a06 = objects.Where(o => o!["sensor"]?["cabinetName"]?.GetValue<string>() == "A06").Select(o => o!["sensor"]!["heightM"]!.GetValue<double>()).Order().ToList();
         Assert.Equal(3, a06.Count);
         Assert.True(a06[0] < 0.5 && a06[2] > 1.5, $"A06 sensors at {string.Join(", ", a06)} m");
-        Assert.All(objects.Where(o => o!["itemClass"]!.GetValue<string>() == "crac"), c => Assert.Equal(5, c!["values"]!.AsArray().Count));
+        Assert.All(objects.Where(o => o!["itemClass"]!.GetValue<string>() == "crac"), c =>
+        {
+            Assert.Equal(7, c!["values"]!.AsArray().Count);
+            Assert.Equal(50, c["rating"]!["kw"]!.GetValue<double>());
+        });
 
         var ups = await api.Get($"/api/floorplans/{await SeedAsync("UPS Room")}/scene");
-        Assert.Equal(7, ups["objects"]!.AsArray().Single(o => o!["name"]!.GetValue<string>() == "UPS-1")!["values"]!.AsArray().Count);
+        var ups1 = ups["objects"]!.AsArray().Single(o => o!["name"]!.GetValue<string>() == "UPS-1")!;
+        Assert.Equal(["ups_mode", "ups_alarm", "ups_input_v", "ups_output_v", "ups_battery_pct", "ups_battery_temp", "ups_load_pct", "ups_output_kw", "ups_runtime_min"],
+            ups1["values"]!.AsArray().Select(v => v!["role"]!.GetValue<string>()));
+        Assert.Equal(200, ups1["rating"]!["kw"]!.GetValue<double>());
+        Assert.Equal("UPS A", ups1["rating"]!["redundancyGroup"]!.GetValue<string>());
+
+        var gen = (await api.Get($"/api/floorplans/{await SeedAsync("Generator Yard")}/scene"))["objects"]!.AsArray().Single(o => o!["name"]!.GetValue<string>() == "GEN-1")!;
+        Assert.Contains("gen_ats_position", gen["values"]!.AsArray().Select(v => v!["role"]!.GetValue<string>()));
+        Assert.Equal(1000, gen["rating"]!["fuelTankL"]!.GetValue<double>());
+        Assert.Null(gen["rating"]!["fuelUseLPerKwh"]);
     }
 
     [Fact]
@@ -235,10 +248,8 @@ public class SeedTests(DcimApiFactory factory)
         Assert.Equal("B05", w["itemName"]!.GetValue<string>());
         Assert.Contains("UPS-1", w["message"]!.GetValue<string>());
 
-        var tree = await api.Get($"/api/power/tree?locationId={hall}");
-        var gen = Assert.Single(tree["roots"]!.AsArray())!;
-        Assert.Equal("GEN-1", gen["name"]!.GetValue<string>());
-        Assert.Equal(["UPS-1", "UPS-2"], gen["children"]!.AsArray().Select(u => u!["name"]!.GetValue<string>()));
+        var chain = (await api.Get($"/api/power/chain?locationId={hall}")).AsArray();
+        Assert.Equal(["0 GEN-1", "1 UPS-1", "2 FPDU-1", "1 UPS-2", "2 FPDU-2"], chain.Select(n => $"{n!["depth"]} {n["name"]!.GetValue<string>()}"));
     }
     [Fact]
     public async Task Seeded_overview_leads_with_ups_and_generator_tiles()

@@ -1,192 +1,87 @@
-import { mdiPlus, mdiRefresh } from "@mdi/js";
+import { mdiPlus } from "@mdi/js";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import clsx from "clsx";
-import { useMemo, useState } from "react";
-import { Link, useNavigate, useSearchParams } from "react-router";
+import { useState } from "react";
+import { useNavigate, useSearchParams } from "react-router";
 
 import { Workspace } from "@/app/layout/AppLayout";
-import { useCan } from "@/shared/api/session";
 import { errorMessage } from "@/shared/api/apiFetch";
-import { formatDateTime, humanize } from "@/shared/format";
-import { classLabel } from "@/shared/itemClasses";
-import { Pages } from "@/shared/table/DataTable";
+import { useCan } from "@/shared/api/session";
 import { Box } from "@/shared/ui/Box";
-import { Button, ToolButton } from "@/shared/ui/Button";
-import { Select, TextInput } from "@/shared/ui/Field";
+import { Button } from "@/shared/ui/Button";
 import { PageHeader } from "@/shared/ui/PageHeader";
-import { Led, StatusBadge, statusLevel } from "@/shared/ui/Status";
 
-import { COMM_STATUSES, MONITORING_KEY, PROTOCOLS, getDevices, protocolLabel } from "../api";
-import type { DeviceRow } from "../api";
+import { allDevices } from "../api";
+import { ConnectDialog } from "../components/ConnectDialog";
+import type { ConnectStart } from "../components/ConnectDialog";
+import { DeviceTree } from "../components/DeviceTree";
+import { DeviceView } from "../components/DeviceView";
+import { MonitoringOverview } from "../components/MonitoringOverview";
+import { RackDevices } from "../components/RackDevices";
+import { useDeviceTest } from "../useDeviceActions";
 
-const PAGE_SIZE = 100;
-
-export function commCell(d: Pick<DeviceRow, "enabled" | "commStatus" | "lastError">) {
-  return (
-    <span className="inline-flex items-center gap-2" title={d.lastError ?? undefined}>
-      <Led level={d.enabled ? statusLevel(d.commStatus) : "off"} />
-      {d.enabled ? humanize(d.commStatus) : "Disabled"}
-    </span>
-  );
-}
-
-/** Rows matching the search (item, class, host) and the status filter; "disabled" is its own status here. */
-export function filterDevices(rows: ReadonlyArray<DeviceRow>, search: string, status: string): DeviceRow[] {
-  const q = search.trim().toLowerCase();
-  return rows.filter((d) => {
-    if (status === "disabled" ? d.enabled : status && (!d.enabled || d.commStatus !== status)) return false;
-    if (!q) return true;
-    return d.itemName.toLowerCase().includes(q) || d.host.toLowerCase().includes(q) || classLabel(d.itemClass).toLowerCase().includes(q);
-  });
-}
-
-/** Monitoring: every device connection with its comm status; a row opens the device page. */
+/**
+ * Monitoring: the tree of monitored racks and devices at the left never changes; at the right is what was chosen.
+ * /monitoring problems and counts, ?item=2 a device with its readings, ?rack=61 everything in a rack.
+ * Every change is made in a pop-up, over the page as it is.
+ */
 export function MonitoringPage() {
   const isAdmin = useCan("admin");
   const navigate = useNavigate();
-  const [params, setParams] = useSearchParams();
-  const protocol = params.get("protocol") ?? "";
-  const status = params.get("status") ?? "";
-  const search = params.get("search") ?? "";
-  const [typed, setTyped] = useState(search); // the address follows a moment later, so the box keeps its own text
-  const setParam = (key: string, value: string) => {
-    const next = new URLSearchParams(params);
-    if (value) next.set(key, value);
-    else next.delete(key);
-    if (key !== "page") next.delete("page"); // another filter starts at the first page
-    setParams(next, { replace: true });
-  };
-
-  const devices = useQuery({
-    queryKey: [...MONITORING_KEY, "devices", protocol],
-    queryFn: ({ signal }) => getDevices({ protocol }, signal),
-    refetchInterval: 10_000,
-    placeholderData: keepPreviousData,
-    meta: { silent: true },
-  });
-  const all = useMemo(() => devices.data ?? [], [devices.data]);
-  const rows = useMemo(() => filterDevices(all, search, status), [all, search, status]);
-  const pages = Math.max(1, Math.ceil(rows.length / PAGE_SIZE));
-  const page = Math.min(pages, Math.max(1, Number(params.get("page")) || 1));
-  const count = (s: string) => all.filter((d) => d.enabled && d.commStatus === s).length;
-  const disabled = all.filter((d) => !d.enabled).length;
+  const [params] = useSearchParams();
+  const itemId = Number(params.get("item")) || null;
+  const rackId = Number(params.get("rack")) || null;
+  const { data: devices, error } = useQuery({ ...allDevices, refetchInterval: 10_000, placeholderData: keepPreviousData });
+  const [dialog, setDialog] = useState<ConnectStart | null>(null);
+  const test = useDeviceTest();
+  const open = itemId === null ? [] : (devices ?? []).filter((d) => d.itemId === itemId);
 
   return (
     <>
-      <PageHeader title="Monitoring" breadcrumb={[{ label: "Devices" }]}>
+      <PageHeader title="Monitoring" breadcrumb={[{ label: "Monitoring" }]}>
         {isAdmin ? (
-          <Button variant="primary" icon={mdiPlus} onClick={() => navigate("/monitoring/devices/new")}>
-            Device
+          <Button variant="primary" icon={mdiPlus} onClick={() => setDialog(itemId !== null && devices && open.length === 0 ? { itemId } : { rackId })}>
+            Connect device
           </Button>
         ) : null}
       </PageHeader>
-      <Workspace>
-        <Box
-          primary
-          flush
-          title={
-            <span className="inline-flex items-center gap-2">
-              Devices
-              <StatusBadge level="ok">{count("online")} online</StatusBadge>
-              {count("offline") > 0 ? <StatusBadge level="crit">{count("offline")} offline</StatusBadge> : null}
-              {count("unknown") > 0 ? <StatusBadge level="off">{count("unknown")} unknown</StatusBadge> : null}
-              {disabled > 0 ? <StatusBadge level="off">{disabled} disabled</StatusBadge> : null}
-            </span>
-          }
-          tools={
-            <div className="flex items-center gap-1">
-              <TextInput
-                aria-label="Search devices"
-                placeholder="Item, class, host"
-                className="!w-[200px]"
-                value={typed}
-                onChange={(e) => {
-                  setTyped(e.target.value);
-                  setParam("search", e.target.value);
+      <Workspace className="flex gap-[15px]">
+        <DeviceTree devices={devices} error={error} itemId={itemId} rackId={rackId} />
+        {rackId !== null ? (
+          <RackDevices key={rackId} rackId={rackId} devices={devices} />
+        ) : itemId === null ? (
+          <MonitoringOverview devices={devices} error={error} onEdit={(device) => setDialog({ device })} />
+        ) : open.length === 0 ? (
+          <Box flush className="power-fill">
+            <div className="table-empty">{devices ? "Not connected" : error ? errorMessage(error) : "Loading…"}</div>
+          </Box>
+        ) : (
+          <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-[15px]">
+            {open.map((d) => (
+              <DeviceView
+                key={d.id}
+                device={d}
+                test={test.of(d.id)}
+                testing={test.busy}
+                onTest={() => test.run(d.id)}
+                onEdit={() => setDialog({ device: d })}
+                onRemoved={() => {
+                  if (open.length === 1) void navigate("/monitoring");
                 }}
               />
-              <Select aria-label="Protocol" className="!w-[130px]" value={protocol} onChange={(e) => setParam("protocol", e.target.value)}>
-                <option value="">All protocols</option>
-                {PROTOCOLS.map((p) => (
-                  <option key={p} value={p}>
-                    {protocolLabel(p)}
-                  </option>
-                ))}
-              </Select>
-              <Select aria-label="Comm status" className="!w-[130px]" value={status} onChange={(e) => setParam("status", e.target.value)}>
-                <option value="">All status</option>
-                {COMM_STATUSES.map((s) => (
-                  <option key={s} value={s}>
-                    {humanize(s)}
-                  </option>
-                ))}
-                <option value="disabled">Disabled</option>
-              </Select>
-              <ToolButton icon={mdiRefresh} label="Refresh" onClick={() => void devices.refetch()} />
-            </div>
-          }
-          footer={
-            <div className="flex items-center">
-              <span className="text-muted">{rows.length === all.length ? `${all.length} devices` : `${rows.length} of ${all.length} devices`}</span>
-              {pages > 1 ? <Pages page={page} pages={pages} onPageChange={(p) => setParam("page", p > 1 ? String(p) : "")} /> : null}
-            </div>
-          }
-        >
-          <table className="table table-hover" aria-label="Devices">
-            <thead>
-              <tr>
-                <th>Item</th>
-                <th>Class</th>
-                <th>Protocol</th>
-                <th>Address</th>
-                <th className="num">Poll</th>
-                <th className="num">Points</th>
-                <th>Comm</th>
-                <th>Last good read</th>
-                <th>Last error</th>
-              </tr>
-            </thead>
-            <tbody>
-              {devices.isError && !devices.data ? (
-                <tr>
-                  <td colSpan={9} className="table-empty">
-                    {errorMessage(devices.error)}
-                  </td>
-                </tr>
-              ) : rows.length === 0 ? (
-                <tr>
-                  <td colSpan={9} className="table-empty">
-                    {devices.isPending ? "Loading…" : "No devices"}
-                  </td>
-                </tr>
-              ) : null}
-              {rows.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE).map((d) => (
-                <tr key={d.id} className={clsx("cursor-pointer", !d.enabled && "text-muted")} onClick={() => navigate(`/monitoring/devices/${d.id}`)}>
-                  <td>
-                    <Link className="link" to={`/monitoring/devices/${d.id}`} onClick={(e) => e.stopPropagation()}>
-                      {d.itemName}
-                    </Link>
-                  </td>
-                  <td>{classLabel(d.itemClass)}</td>
-                  <td>{protocolLabel(d.protocol)}</td>
-                  <td>
-                    {d.host}:{d.port}
-                    {d.protocol === "modbus" && d.modbusUnitId !== null ? <span className="text-muted">  unit {d.modbusUnitId}</span> : null}
-                    {d.protocol === "bacnet" && d.bacnetDeviceInstance !== null ? <span className="text-muted">  device {d.bacnetDeviceInstance}</span> : null}
-                  </td>
-                  <td className="num">{d.pollIntervalS} s</td>
-                  <td className="num">{d.pointCount}</td>
-                  <td>{commCell(d)}</td>
-                  <td>{formatDateTime(d.lastSuccessAt)}</td>
-                  <td className="max-w-[280px] truncate" title={d.lastError ?? undefined}>
-                    {d.lastError ?? "—"}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </Box>
+            ))}
+          </div>
+        )}
       </Workspace>
+      {dialog ? (
+        <ConnectDialog
+          start={dialog}
+          onClose={() => setDialog(null)}
+          onSaved={(saved) => {
+            if (!("device" in dialog)) void navigate(`/monitoring?item=${saved.itemId}`);
+            if (saved.enabled && saved.pointCount > 0) test.run(saved.id);
+          }}
+        />
+      ) : null}
     </>
   );
 }

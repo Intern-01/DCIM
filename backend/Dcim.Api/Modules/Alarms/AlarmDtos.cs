@@ -39,11 +39,20 @@ public record AckDto(string? Comment);
 public record CommentDto(string? Comment);
 
 public record AlarmRuleDto(
-    long Id, long PointId, string PointName, string? Unit, string? Role, long ItemId, string ItemName, string? LocationPath,
+    long Id, long PointId, string PointName, string? Unit, string? Role, long ItemId, string ItemName, string ItemClass, string? LocationPath,
     string Condition, double Threshold, string? ThresholdText, int DelayS, string Severity, string? Message, bool Enabled,
     double? LastValue, bool Active);
 
 public record AlarmRuleWriteDto(long PointId, string Condition, double Threshold, int DelayS, string Severity, string? Message, bool Enabled);
+
+/// <summary>The same change on many rules; a field that is null stays as it is, an empty message is removed.</summary>
+public record AlarmRuleBulkDto(List<long> Ids, string? Condition = null, double? Threshold = null, int? DelayS = null, string? Severity = null,
+    string? Message = null, bool? Enabled = null);
+
+public record AlarmRuleIdsDto(List<long> Ids);
+
+/// <summary>Rules that were really changed or deleted.</summary>
+public record AlarmRuleBulkResultDto(int Changed);
 
 public record DefaultRulesResultDto(int Created, int PointsWithRules);
 

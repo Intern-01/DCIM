@@ -53,7 +53,6 @@ const appRoutes: RouteObject[] = [
 
       { path: "power", lazy: page(() => import("@/modules/power/pages/PowerPage"), "PowerPage") },
       { path: "monitoring", lazy: page(() => import("@/modules/monitoring/pages/MonitoringPage"), "MonitoringPage") },
-      { path: "monitoring/devices/:id", lazy: page(() => import("@/modules/monitoring/pages/DevicePage"), "DevicePage") },
 
       { path: "events", element: <Navigate to="/events/active" replace /> },
       { path: "events/:page", lazy: page(() => import("@/modules/events/pages/EventsPage"), "EventsPage") },
@@ -61,7 +60,7 @@ const appRoutes: RouteObject[] = [
       { path: "reports", element: <Navigate to="/reports/assets" replace /> },
       { path: "reports/assets", lazy: page(() => import("@/modules/reports/pages/AssetReportPage"), "AssetReportPage") },
       { path: "reports/trends", lazy: page(() => import("@/modules/reports/pages/TrendReportPage"), "TrendReportPage") },
-      { path: "reports/alarms", lazy: page(() => import("@/modules/reports/pages/AlarmReportPage"), "AlarmReportPage") },
+      { path: "reports/alarms", element: <Navigate to="/events/history" replace /> },
       { path: "reports/elevation", lazy: page(() => import("@/modules/reports/pages/ElevationReportPage"), "ElevationReportPage") },
       { path: "reports/:page", element: <SectionPage title="Reports" tabs={REPORTS_TABS} /> },
 

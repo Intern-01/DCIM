@@ -9,6 +9,8 @@ export const SENSOR_POSITIONS = ["front_top", "front_mid", "front_bottom", "rear
 export const ATTACHMENT_KINDS = ["photo", "datasheet", "manual", "warranty", "other"] as const;
 /** Classes with power details (rating, voltages, phase…). */
 export const POWER_CLASSES = ["ups", "generator", "floor_pdu", "rack_pdu"];
+/** Classes with a rating: the power classes, and cooling units with their cooling capacity. */
+export const RATED_CLASSES = [...POWER_CLASSES, "crac"];
 
 /** In place of a class in a filter: everything that is not a rack. */
 export const DEVICES = "device";
@@ -64,6 +66,7 @@ export interface PowerDetails {
   phase: number | null;
   redundancyGroup: string | null;
   fuelTankL: number | null;
+  fuelUseLPerKwh: number | null;
   ratingA: number | null;
   metered: boolean;
 }
@@ -176,7 +179,7 @@ export function toWrite(i: Item): ItemWrite {
     hostname: i.hostname, mgmtIp: i.mgmtIp, budgetedW: i.budgetedW, status: i.status, poNo: i.poNo, purchaseDate: i.purchaseDate,
     installDate: i.installDate, warrantyExpiry: i.warrantyExpiry, vendor: i.vendor, notes: i.notes, size: i.size ?? null, customFields: i.customFields ?? {},
     cabinet: i.itemClass === "cabinet" ? { rowId: i.cabinet?.rowId ?? null, maxWeightKg: i.cabinet?.maxWeightKg ?? null, powerLimitKw: i.cabinet?.powerLimitKw ?? null } : null,
-    power: POWER_CLASSES.includes(i.itemClass) ? i.power : null,
+    power: RATED_CLASSES.includes(i.itemClass) ? i.power : null,
   };
 }
 
@@ -241,6 +244,12 @@ export const getItems = (q: ItemQuery, signal?: AbortSignal) =>
 /** Every match at once (the server stops at 5,000; `total` is the full number). */
 export const getPlacedItems = (q: Omit<ItemQuery, "page" | "pageSize" | "sort" | "cabinetId">, signal?: AbortSignal) =>
   apiFetch<{ items: ItemRow[]; total: number }>("/api/items/by-location", { query: listQuery(q), signal });
+/** The items of the tree of locations. The answer carries its search: a page may still be showing the one before. */
+export const placedItems = (search = "") => ({
+  queryKey: ["items", "tree", search],
+  queryFn: async ({ signal }: { signal: AbortSignal }) => ({ ...(await getPlacedItems({ search, itemClass: "", status: "", locationId: null }, signal)), search }),
+  meta: { silent: true },
+});
 export const getItem = (id: number, signal?: AbortSignal) => apiFetch<Item>(`/api/items/${id}`, { signal });
 export const createItem = (body: ItemWrite) => apiFetch<Item>("/api/items", { method: "POST", body, toastError: false });
 export const updateItem = (id: number, body: ItemWrite) => apiFetch<Item>(`/api/items/${id}`, { method: "PUT", body, toastError: false });

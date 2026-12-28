@@ -1,152 +1,127 @@
-import { mdiFileDelimitedOutline, mdiMicrosoftExcel } from "@mdi/js";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { useDeferredValue, useState } from "react";
-import type { CSSProperties } from "react";
+import { useState } from "react";
 import { Link } from "react-router";
 
 import { LocationPicker } from "@/app/layout/LocationPicker";
 import { useLocationScope } from "@/app/layout/locations";
-import { STATUSES, getItems } from "@/modules/assets/api";
+import { DEVICES, STATUSES, getItems } from "@/modules/assets/api";
+import type { ItemRow } from "@/modules/assets/api";
 import { errorMessage } from "@/shared/api/apiFetch";
-import { formatNumber, humanize } from "@/shared/format";
+import { humanize } from "@/shared/format";
 import { ITEM_CLASSES, classLabel } from "@/shared/itemClasses";
+import { DataTable } from "@/shared/table/DataTable";
+import type { DataColumn, SortState } from "@/shared/table/DataTable";
+import { usePage } from "@/shared/table/usePage";
 import { Box } from "@/shared/ui/Box";
-import { Field, Select, TextInput } from "@/shared/ui/Field";
-import { InfoRow, InfoTable } from "@/shared/ui/InfoTable";
-import { Icon } from "@/shared/ui/Icon";
+import { Select, TextInput } from "@/shared/ui/Field";
+import { MenuButton } from "@/shared/ui/MenuButton";
 import { StatusBadge } from "@/shared/ui/Status";
+import { useDebounced } from "@/shared/useDebounced";
 
 import { ReportsFrame } from "../ReportsFrame";
 import { assetReportUrl } from "../api";
-import type { AssetReportFilter } from "../api";
 
-const PREVIEW = 25;
-const LABELS = { "--label-width": "90px" } as CSSProperties;
+const COLUMNS: ReadonlyArray<DataColumn<ItemRow>> = [
+  {
+    id: "name", header: "Name", sortable: true, hideable: false,
+    cell: (r) => (
+      <Link className="link" to={`/assets/${r.id}`}>
+        {r.name}
+      </Link>
+    ),
+  },
+  { id: "itemClass", header: "Class", sortable: true, hideable: false, cell: (r) => classLabel(r.itemClass) },
+  { id: "status", header: "Status", sortable: true, hideable: false, cell: (r) => <StatusBadge status={r.status} /> },
+  { id: "makeName", header: "Make", sortable: true, hideable: false, cell: (r) => r.makeName ?? "—" },
+  { id: "modelName", header: "Model", sortable: true, hideable: false, cell: (r) => r.modelName ?? "—" },
+  { id: "location", header: "Location", hideable: false, cell: (r) => <span title={r.locationPath}>{r.locationPath.split(" › ").at(-1)}</span> },
+  { id: "cabinetName", header: "Rack", sortable: true, hideable: false, cell: (r) => r.cabinetName ?? "—" },
+  { id: "uPosition", header: "U", numeric: true, sortable: true, hideable: false, cell: (r) => r.uPosition ?? "—" },
+  { id: "serialNo", header: "Serial", sortable: true, hideable: false, cell: (r) => r.serialNo ?? "—" },
+];
 
-/** Asset report: items list filters → row count, first rows, Excel / CSV download. */
+/** Asset report: filters in one line, the assets a page at a time, and the whole list as Excel or CSV. */
 export function AssetReportPage() {
-  const scope = useLocationScope();
-  const [filter, setFilter] = useState<AssetReportFilter>({ search: "", itemClass: "", status: "", locationId: scope.locationId });
-  const deferred = useDeferredValue(filter);
-  const set = <K extends keyof AssetReportFilter>(k: K, v: AssetReportFilter[K]) => setFilter((f) => ({ ...f, [k]: v }));
+  const { locationId, setLocationId } = useLocationScope();
+  const [itemClass, setItemClass] = useState("");
+  const [status, setStatus] = useState("");
+  const [typed, setTyped] = useState("");
+  const [sort, setSort] = useState<SortState | null>({ id: "name", desc: false });
+  const search = useDebounced(typed.trim());
 
-  const query = { ...deferred, search: deferred.search.trim(), page: 1, pageSize: PREVIEW, sort: "name" };
-  const items = useQuery({ queryKey: ["items", "list", "report", query], queryFn: ({ signal }) => getItems(query, signal), placeholderData: keepPreviousData });
+  const filters = { search, itemClass, status, locationId };
+  const paging = usePage(filters);
+  const query = { ...filters, page: paging.page, pageSize: paging.pageSize, sort: sort ? `${sort.desc ? "-" : ""}${sort.id}` : "name" };
+  const items = useQuery({ queryKey: ["items", "list", query], queryFn: ({ signal }) => getItems(query, signal), placeholderData: keepPreviousData, meta: { silent: true } });
   const total = items.data?.total ?? 0;
-  const rows = items.data?.items ?? [];
+  const wanted = { ...filters, search: typed };
 
   return (
-    <ReportsFrame crumb="Assets">
-      <div className="flex items-start gap-[15px]">
-        <Box primary title="Filter" className="w-[340px] shrink-0">
-          <div className="form-horizontal" style={LABELS}>
-            <Field label="Location">
-              {(id) => <LocationPicker id={id} pick="filter" value={filter.locationId ?? null} onChange={(next) => set("locationId", next)} />}
-            </Field>
-            <Field label="Class">
-              {(id) => (
-                <Select id={id} value={filter.itemClass} onChange={(e) => set("itemClass", e.target.value)}>
-                  <option value="">All classes</option>
-                  {Object.keys(ITEM_CLASSES).map((c) => (
-                    <option key={c} value={c}>
-                      {classLabel(c)}
-                    </option>
-                  ))}
-                </Select>
-              )}
-            </Field>
-            <Field label="Status">
-              {(id) => (
-                <Select id={id} value={filter.status} onChange={(e) => set("status", e.target.value)}>
-                  <option value="">All status</option>
-                  {STATUSES.map((s) => (
-                    <option key={s} value={s}>
-                      {humanize(s)}
-                    </option>
-                  ))}
-                </Select>
-              )}
-            </Field>
-            <Field label="Search">
-              {(id) => <TextInput id={id} placeholder="Name, serial, asset tag, IP" value={filter.search} onChange={(e) => set("search", e.target.value)} />}
-            </Field>
-          </div>
-          <InfoTable head={false} className="mt-[14px]">
-            <InfoRow label="Rows">{items.data ? formatNumber(total, 0) : "—"}</InfoRow>
-          </InfoTable>
-          <div className="mt-[14px] flex gap-2">
-            <a className="btn btn-primary" href={assetReportUrl(filter, "xlsx")} download aria-disabled={total === 0 || undefined}>
-              <Icon path={mdiMicrosoftExcel} size={16} />
-              Excel
-            </a>
-            <a className="btn" href={assetReportUrl(filter, "csv")} download aria-disabled={total === 0 || undefined}>
-              <Icon path={mdiFileDelimitedOutline} size={16} />
-              CSV
-            </a>
-          </div>
-        </Box>
-
-        <Box
-          flush
-          className="min-w-0 flex-1"
-          title={
-            <span className="inline-flex items-center gap-2">
-              Preview
-              <StatusBadge level="info">{total > PREVIEW ? `first ${PREVIEW} of ${formatNumber(total, 0)}` : `${total} rows`}</StatusBadge>
-            </span>
+    <ReportsFrame
+      crumb="Assets"
+      tools={
+        <MenuButton label="Export" variant="primary" size="md">
+          {(close) => (
+            <>
+              <a href={assetReportUrl(wanted, "xlsx")} download onClick={close}>
+                Excel
+              </a>
+              <a href={assetReportUrl(wanted, "csv")} download onClick={close}>
+                CSV
+              </a>
+            </>
+          )}
+        </MenuButton>
+      }
+    >
+      <Box flush primary className="power-fill" bodyClassName="report-table">
+        <DataTable
+          fill
+          label="Asset report"
+          columns={COLUMNS}
+          rows={items.data?.items ?? []}
+          rowKey={(r) => r.id}
+          total={total}
+          {...paging}
+          sort={sort}
+          onSortChange={setSort}
+          loading={items.isFetching}
+          error={items.isError ? errorMessage(items.error) : null}
+          emptyLabel="No assets"
+          toolbar={
+            <>
+              <label className="control-label" htmlFor="report-location">
+                Location
+              </label>
+              <LocationPicker id="report-location" className="w-[210px]" pick="filter" value={locationId} onChange={setLocationId} />
+              <label className="control-label ml-3" htmlFor="report-class">
+                Class
+              </label>
+              <Select id="report-class" className="auto" value={itemClass} onChange={(e) => setItemClass(e.target.value)}>
+                <option value="">All</option>
+                <option value={DEVICES}>All devices</option>
+                {Object.keys(ITEM_CLASSES).map((c) => (
+                  <option key={c} value={c}>
+                    {classLabel(c)}
+                  </option>
+                ))}
+              </Select>
+              <label className="control-label ml-3" htmlFor="report-status">
+                Status
+              </label>
+              <Select id="report-status" className="auto" value={status} onChange={(e) => setStatus(e.target.value)}>
+                <option value="">All</option>
+                {STATUSES.map((s) => (
+                  <option key={s} value={s}>
+                    {humanize(s)}
+                  </option>
+                ))}
+              </Select>
+              <TextInput type="search" className="auto ml-auto !w-[250px]" aria-label="Search" placeholder="Name, serial, asset tag, IP" value={typed} onChange={(e) => setTyped(e.target.value)} />
+            </>
           }
-        >
-          <table className="table table-hover" aria-label="Asset report preview">
-            <thead>
-              <tr>
-                <th>Name</th>
-                <th>Class</th>
-                <th>Status</th>
-                <th>Make</th>
-                <th>Model</th>
-                <th>Location</th>
-                <th>Rack</th>
-                <th className="num">U</th>
-                <th>Serial</th>
-              </tr>
-            </thead>
-            <tbody>
-              {items.isError ? (
-                <tr>
-                  <td colSpan={9} className="table-empty">
-                    {errorMessage(items.error)}
-                  </td>
-                </tr>
-              ) : rows.length === 0 ? (
-                <tr>
-                  <td colSpan={9} className="table-empty">
-                    {items.isPending ? "Loading…" : "No items"}
-                  </td>
-                </tr>
-              ) : null}
-              {rows.map((r) => (
-                <tr key={r.id}>
-                  <td>
-                    <Link className="link" to={`/assets/${r.id}`}>
-                      {r.name}
-                    </Link>
-                  </td>
-                  <td>{classLabel(r.itemClass)}</td>
-                  <td>
-                    <StatusBadge status={r.status} />
-                  </td>
-                  <td>{r.makeName ?? "—"}</td>
-                  <td>{r.modelName ?? "—"}</td>
-                  <td>{r.locationPath.split(" › ").at(-1)}</td>
-                  <td>{r.cabinetName ?? "—"}</td>
-                  <td className="num">{r.uPosition ?? "—"}</td>
-                  <td>{r.serialNo ?? "—"}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </Box>
-      </div>
+        />
+      </Box>
     </ReportsFrame>
   );
 }

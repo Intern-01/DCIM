@@ -45,6 +45,9 @@ public static class PagingExtensions
         var lambda = Expression.Lambda(body, param);
         var method = desc ? nameof(Queryable.OrderByDescending) : nameof(Queryable.OrderBy);
         var call = Expression.Call(typeof(Queryable), method, [typeof(T), prop.PropertyType], query.Expression, Expression.Quote(lambda));
+        // rows with the same value keep one order, so none is on two pages or on none
+        if (prop.Name != "Id" && Find<T>("Id") is { } id)
+            call = Expression.Call(typeof(Queryable), nameof(Queryable.ThenBy), [typeof(T), id.PropertyType], call, Expression.Quote(Expression.Lambda(Expression.Property(param, id), param)));
         return query.Provider.CreateQuery<T>(call);
     }
 

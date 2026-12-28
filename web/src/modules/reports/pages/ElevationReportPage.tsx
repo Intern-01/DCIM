@@ -1,199 +1,151 @@
 import { mdiPrinter } from "@mdi/js";
-import { useQueries, useQuery } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
-import type { CSSProperties } from "react";
+import { Link } from "react-router";
 
 import { LocationPicker } from "@/app/layout/LocationPicker";
-import { flattenLocations, useLocationScope, useLocationTree } from "@/app/layout/locations";
-import { elevationKey, getItems, getRackElevation } from "@/modules/assets/api";
-import type { RackElevation as Elevation } from "@/modules/assets/api";
-import { ELEVATION_WIDTH, RackElevation } from "@/modules/assets/components/RackElevation";
-import { RackSummaryTable } from "@/modules/assets/components/RackSummaryTable";
-import { formatDateTime, humanize } from "@/shared/format";
-import { classLabel } from "@/shared/itemClasses";
+import { useLocationScope, useLocationTree } from "@/app/layout/locations";
+import { getPlacedItems } from "@/modules/assets/api";
+import type { ItemRow } from "@/modules/assets/api";
+import { ASSET_COLUMNS } from "@/modules/assets/components/AssetTable";
+import { useSystemThresholds } from "@/modules/visualization/useSystemThresholds";
+import { errorMessage } from "@/shared/api/apiFetch";
+import { DataTable } from "@/shared/table/DataTable";
+import type { DataColumn, SortState } from "@/shared/table/DataTable";
+import { usePage } from "@/shared/table/usePage";
 import { Box } from "@/shared/ui/Box";
-import { Button, ButtonGroup } from "@/shared/ui/Button";
-import { Checkbox, Field } from "@/shared/ui/Field";
+import { Button } from "@/shared/ui/Button";
+import { Select, TextInput } from "@/shared/ui/Field";
+import { StatusBadge } from "@/shared/ui/Status";
 
 import { ReportsFrame } from "../ReportsFrame";
+import { PrintDialog } from "../components/PrintDialog";
+import { byName, idsUnder, rowNames } from "../racks";
 
-type Faces = "both" | "front" | "back";
-const FACES = [
-  { value: "both", label: "Front + back" },
-  { value: "front", label: "Front" },
-  { value: "back", label: "Back" },
-] as const;
-const LABELS = { "--label-width": "80px" } as CSSProperties;
+const RACKS = { search: "", itemClass: "cabinet", status: "", locationId: null };
+const NONE: ItemRow[] = [];
+const SPACE = ASSET_COLUMNS.find((c) => c.id === "space")!;
+const POWER = ASSET_COLUMNS.find((c) => c.id === "power")!;
+const roomOf = (r: ItemRow) => r.locationPath.split(" › ").at(-1) ?? "";
+const compare = (a: string | number, b: string | number) => (typeof a === "number" && typeof b === "number" ? a - b : byName({ name: String(a) }, { name: String(b) }));
+const SORT_BY: Record<string, (r: ItemRow) => string | number> = {
+  name: (r) => r.name, rowName: (r) => r.rowName ?? "", location: roomOf, space: SPACE.sort!, power: POWER.sort!, status: (r) => r.status,
+};
+const racksText = (n: number) => `${n.toLocaleString("en-GB")} ${n === 1 ? "rack" : "racks"}`;
 
-/** One printed sheet: rack name and place, the elevation face(s), the summary and the zero-U / unmounted list. */
-function Sheet({ data, faces, images, printedAt }: { data: Elevation; faces: Faces; images: boolean; printedAt: string }) {
-  const shown: Array<"front" | "back"> = faces === "both" ? ["front", "back"] : [faces];
-  const side = [...data.zeroU, ...data.unpositioned];
-  return (
-    <section className="print-sheet box" aria-label={`Rack ${data.name}`}>
-      <div className="box-header">
-        <h3 className="box-title">{data.name}</h3>
-        <span className="text-muted">
-          {data.locationPath}
-          {data.rowName ? `  ›  Row ${data.rowName}` : ""}
-        </span>
-      </div>
-      <div className="flex flex-wrap items-start gap-[20px] p-[10px]">
-        {shown.map((f) => (
-          <figure key={f} style={{ width: ELEVATION_WIDTH }} className="m-0">
-            <figcaption className="mb-1 font-semibold">{f === "front" ? "Front" : "Back"}</figcaption>
-            <RackElevation data={data} face={f} images={images} />
-          </figure>
-        ))}
-        <div className="min-w-[280px] flex-1">
-          <RackSummaryTable summary={data.summary} />
-          {side.length > 0 ? (
-            <table className="table mt-2">
-              <thead>
-                <tr>
-                  <th>Zero-U / unmounted</th>
-                  <th>Class</th>
-                  <th>Side</th>
-                </tr>
-              </thead>
-              <tbody>
-                {side.map((i) => (
-                  <tr key={i.id}>
-                    <td>{i.name}</td>
-                    <td>{classLabel(i.itemClass)}</td>
-                    <td>{i.zeroUSide ? humanize(i.zeroUSide) : "—"}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          ) : null}
-          <div className="text-muted mt-2 text-right text-[11px]">Printed {printedAt}</div>
-        </div>
-      </div>
-    </section>
-  );
-}
-
-/** Rack elevation print: a room, its cabinets (all or some), faces, blocks or pictures → print sheets, one rack per sheet. */
+/** Rack elevation: filter the list of racks, tick some, print their drawings. The drawings are only loaded for the print. */
 export function ElevationReportPage() {
-  const scope = useLocationScope();
-  const tree = useLocationTree();
-  const rooms = useMemo(() => flattenLocations(tree.data ?? []).filter((l) => l.level === "room"), [tree.data]);
-  const [roomChoice, setRoomChoice] = useState<number | null>(null);
-  // the location chosen elsewhere if it is a room, else the room with the most items (the white space)
-  const busiest = rooms.reduce<(typeof rooms)[number] | null>((best, r) => (best === null || r.itemCount > best.itemCount ? r : best), null);
-  const roomId = roomChoice ?? (rooms.some((r) => r.id === scope.locationId) ? scope.locationId : (busiest?.id ?? null));
-  const [picked, setPicked] = useState<Set<number> | null>(null);
-  const [faces, setFaces] = useState<Faces>("both");
-  const [images, setImages] = useState(false);
-  const [printedAt] = useState(() => formatDateTime(new Date(), false));
+  const { locationId, setLocationId } = useLocationScope();
+  const limits = useSystemThresholds();
+  const locations = useLocationTree();
+  const [wantedRow, setRow] = useState("");
+  const [search, setSearch] = useState("");
+  const [sort, setSort] = useState<SortState | null>(null);
+  const [ticked, setTicked] = useState<ReadonlySet<number>>(new Set());
+  const [printing, setPrinting] = useState(false);
+  const list = useQuery({ queryKey: ["items", "by-location", RACKS], queryFn: ({ signal }) => getPlacedItems(RACKS, signal), meta: { silent: true } });
+  const racks = list.data?.items ?? NONE;
 
-  const query = { search: "", itemClass: "cabinet", status: "", locationId: roomId, page: 1, pageSize: 200, sort: "name" };
-  const cabinets = useQuery({ queryKey: ["items", "list", query], queryFn: ({ signal }) => getItems(query, signal), enabled: roomId !== null });
-  const list = cabinets.data?.items ?? [];
-  const chosen = picked === null ? list.map((c) => c.id) : list.filter((c) => picked.has(c.id)).map((c) => c.id);
+  const here = useMemo(() => {
+    const ids = idsUnder(locations.data ?? [], locationId);
+    return ids ? racks.filter((r) => ids.has(r.locationId)) : racks;
+  }, [racks, locations.data, locationId]);
+  const rows = useMemo(() => rowNames(here), [here]);
+  const row = rows.includes(wantedRow) ? wantedRow : "";
+  const q = search.trim().toLowerCase();
+  const shown = useMemo(() => {
+    const value = SORT_BY[sort?.id ?? "name"]!;
+    return here
+      .filter((r) => (row === "" || r.rowName === row) && r.name.toLowerCase().includes(q))
+      .sort((a, b) => compare(value(a), value(b)) * (sort?.desc ? -1 : 1) || byName(a, b));
+  }, [here, row, q, sort]);
+  const { page, ...paging } = usePage({ locationId, row, q });
 
-  const elevations = useQueries({
-    queries: chosen.map((id) => ({ queryKey: elevationKey(id), queryFn: ({ signal }: { signal: AbortSignal }) => getRackElevation(id, signal) })),
-  });
-  const loaded = elevations.flatMap((e) => (e.data ? [e.data] : []));
-  const loading = elevations.some((e) => e.isPending);
-
-  const toggle = (id: number) => {
-    const next = new Set(picked ?? list.map((c) => c.id));
-    if (next.has(id)) next.delete(id);
-    else next.add(id);
-    setPicked(next);
+  // only what the filter shows is counted and printed; ticks of hidden racks come back with them
+  const picked = useMemo(() => shown.filter((r) => ticked.has(r.id)).sort(byName), [shown, ticked]);
+  const all = shown.length > 0 && picked.length === shown.length;
+  const tick = (ids: ReadonlyArray<number>, on: boolean) => {
+    const next = new Set(ticked);
+    for (const id of ids) {
+      if (on) next.add(id);
+      else next.delete(id);
+    }
+    setTicked(next);
   };
+
+  const columns: ReadonlyArray<DataColumn<ItemRow>> = [
+    {
+      id: "tick", label: "Tick", width: 40, hideable: false,
+      header: <input type="checkbox" aria-label="Tick all" disabled={shown.length === 0} checked={all} onChange={() => tick(shown.map((r) => r.id), !all)} />,
+      cell: (r) => <input type="checkbox" aria-label={`Tick ${r.name}`} checked={ticked.has(r.id)} onClick={(e) => e.stopPropagation()} onChange={() => tick([r.id], !ticked.has(r.id))} />,
+    },
+    {
+      id: "name", header: "Rack", sortable: true, hideable: false,
+      cell: (r) => (
+        <Link className="link font-bold" to={`/assets/${r.id}`} onClick={(e) => e.stopPropagation()}>
+          {r.name}
+        </Link>
+      ),
+    },
+    { id: "rowName", header: "Row", sortable: true, hideable: false, cell: (r) => r.rowName ?? "—" },
+    { id: "location", header: "Location", sortable: true, hideable: false, cell: (r) => <span title={r.locationPath}>{roomOf(r)}</span> },
+    { id: "space", header: "Space", sortable: true, hideable: false, cell: (r) => SPACE.cell!(r, limits) },
+    { id: "power", header: "Power", sortable: true, hideable: false, cell: (r) => POWER.cell!(r, limits) || "—" },
+    { id: "status", header: "Status", sortable: true, hideable: false, cell: (r) => <StatusBadge status={r.status} /> },
+  ];
 
   return (
     <ReportsFrame
       crumb="Rack elevation"
       tools={
-        <Button variant="primary" icon={mdiPrinter} disabled={loaded.length === 0 || loading} onClick={() => window.print()}>
-          Print
+        <Button variant="primary" icon={mdiPrinter} disabled={picked.length === 0} title={picked.length === 0 ? "Tick the racks to print" : undefined} onClick={() => setPrinting(true)}>
+          {picked.length === 0 ? "Print" : `Print ${racksText(picked.length)}`}
         </Button>
       }
     >
-      <div className="flex items-start gap-[15px]">
-        <Box primary title="Racks" className="no-print w-[300px] shrink-0" flush>
-          <div className="form-horizontal p-[10px]" style={LABELS}>
-            <Field label="Location">
-              {(id) => (
-                <LocationPicker
-                  id={id}
-                  pick="room"
-                  value={roomId}
-                  disabled={rooms.length === 0}
-                  onChange={(next) => {
-                    setRoomChoice(next);
-                    setPicked(null);
-                  }}
-                />
-              )}
-            </Field>
-            <label>Faces</label>
-            <div>
-              <ButtonGroup size="sm" label="Faces" value={faces} onChange={setFaces} options={FACES} />
-            </div>
-            <span />
-            <div>
-              <Checkbox label="Model pictures" checked={images} onChange={(e) => setImages(e.target.checked)} />
-            </div>
-          </div>
-          <table className="table table-hover" aria-label="Racks">
-            <thead>
-              <tr>
-                <th className="w-[28px]">
-                  <input
-                    type="checkbox"
-                    aria-label="All racks"
-                    checked={list.length > 0 && chosen.length === list.length}
-                    onChange={(e) => setPicked(e.target.checked ? null : new Set())}
-                  />
-                </th>
-                <th>Rack</th>
-                <th>Status</th>
-              </tr>
-            </thead>
-            <tbody>
-              {list.length === 0 ? (
-                <tr>
-                  <td colSpan={3} className="table-empty">
-                    {cabinets.isPending && roomId !== null ? "Loading…" : "No racks"}
-                  </td>
-                </tr>
-              ) : null}
-              {list.map((c) => (
-                <tr key={c.id} className="cursor-pointer" onClick={() => toggle(c.id)}>
-                  <td>
-                    <input type="checkbox" aria-label={c.name} checked={chosen.includes(c.id)} onChange={() => toggle(c.id)} onClick={(e) => e.stopPropagation()} />
-                  </td>
-                  <td>{c.name}</td>
-                  <td className="text-muted">{c.status === "installed" ? "" : humanize(c.status)}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-          <div className="box-footer">
-            <span className="text-muted">
-              {chosen.length} of {list.length} sheets
-            </span>
-          </div>
-        </Box>
-
-        <div className="print-area flex min-w-0 flex-1 flex-col gap-[15px]">
-          {chosen.length === 0 ? (
-            <Box title="Sheets">
-              <div className="table-empty">No racks chosen</div>
-            </Box>
-          ) : null}
-          {loaded.map((d) => (
-            <Sheet key={d.cabinetId} data={d} faces={faces} images={images} printedAt={printedAt} />
-          ))}
-          {loading ? <div className="table-empty">Loading…</div> : null}
-        </div>
-      </div>
+      <Box flush primary className="power-fill" bodyClassName="report-table">
+        <DataTable
+          fill
+          label="Racks"
+          columns={columns}
+          rows={shown.slice((page - 1) * paging.pageSize, page * paging.pageSize)}
+          rowKey={(r) => r.id}
+          total={shown.length}
+          page={page}
+          {...paging}
+          sort={sort}
+          onSortChange={setSort}
+          loading={list.isPending}
+          error={list.isError ? errorMessage(list.error) : null}
+          emptyLabel="No racks"
+          onRowClick={(r) => tick([r.id], !ticked.has(r.id))}
+          toolbar={
+            <>
+              <label className="control-label" htmlFor="report-location">
+                Location
+              </label>
+              <LocationPicker id="report-location" className="w-[210px]" pick="filter" value={locationId} onChange={setLocationId} />
+              <label className="control-label ml-3" htmlFor="report-row">
+                Row
+              </label>
+              <Select id="report-row" className="auto" value={row} onChange={(e) => setRow(e.target.value)}>
+                <option value="">All</option>
+                {rows.map((name) => (
+                  <option key={name} value={name}>
+                    {name}
+                  </option>
+                ))}
+              </Select>
+              <span className="ml-auto">{racksText(picked.length)} ticked</span>
+              <Button disabled={picked.length === 0} onClick={() => tick(picked.map((r) => r.id), false)}>
+                Clear
+              </Button>
+              <TextInput type="search" className="auto ml-3 !w-[200px]" aria-label="Find rack" placeholder="Find rack" value={search} onChange={(e) => setSearch(e.target.value)} />
+            </>
+          }
+        />
+      </Box>
+      {printing && picked.length > 0 ? <PrintDialog racks={picked} onClose={() => setPrinting(false)} /> : null}
     </ReportsFrame>
   );
 }

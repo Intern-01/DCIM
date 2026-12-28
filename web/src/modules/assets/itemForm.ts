@@ -2,7 +2,7 @@ import { numberOrNull, textOrNull } from "@/modules/settings/api";
 
 import type { Size } from "@/shared/ui/SizeInputs";
 
-import { POWER_CLASSES } from "./api";
+import { RATED_CLASSES } from "./api";
 import type { CustomValues, Item, ItemWrite } from "./api";
 
 /** Every input of the item page as text (numbers and dates are parsed on save). */
@@ -23,6 +23,7 @@ export interface ItemForm {
   phase: string;
   redundancyGroup: string;
   fuelTankL: string;
+  fuelUseLPerKwh: string;
   ratingA: string;
   metered: boolean;
   name: string;
@@ -82,6 +83,7 @@ export function formFrom(item: Item | null, d: NewItemDefaults = {}): ItemForm {
     phase: t(p?.phase),
     redundancyGroup: t(p?.redundancyGroup),
     fuelTankL: t(p?.fuelTankL),
+    fuelUseLPerKwh: t(p?.fuelUseLPerKwh),
     ratingA: t(p?.ratingA),
     metered: p?.metered ?? false,
     name: t(item?.name),
@@ -182,11 +184,12 @@ export function bodyFrom(f: ItemForm, mounting: string | null | undefined): Item
       Object.entries(f.customFields).filter(([, v]) => v !== null && v !== "" && !(Array.isArray(v) && v.length === 0) && v !== false),
     ),
     cabinet: f.itemClass === "cabinet" ? { rowId: numberOrNull(f.rowId), maxWeightKg: numberOrNull(f.maxWeightKg), powerLimitKw: numberOrNull(f.powerLimitKw) } : null,
-    power: POWER_CLASSES.includes(f.itemClass)
+    power: RATED_CLASSES.includes(f.itemClass)
       ? {
           ratingKva: numberOrNull(f.ratingKva), ratingKw: numberOrNull(f.ratingKw), inputVoltage: numberOrNull(f.inputVoltage),
           outputVoltage: numberOrNull(f.outputVoltage), phase: numberOrNull(f.phase), redundancyGroup: textOrNull(f.redundancyGroup),
-          fuelTankL: f.itemClass === "generator" ? numberOrNull(f.fuelTankL) : null, ratingA: numberOrNull(f.ratingA), metered: f.metered,
+          fuelTankL: f.itemClass === "generator" ? numberOrNull(f.fuelTankL) : null,
+          fuelUseLPerKwh: f.itemClass === "generator" ? numberOrNull(f.fuelUseLPerKwh) : null, ratingA: numberOrNull(f.ratingA), metered: f.metered,
         }
       : null,
   };
@@ -197,5 +200,5 @@ export const SHOWN_FIELDS = [
   "name", "alias", "itemClass", "modelId", "locationId", "cabinetId", "uPosition", "face", "rails", "zeroUSide", "sensorPosition",
   "serialNo", "assetTag", "function", "owner", "department", "customer", "hostname", "mgmtIp", "budgetedW", "status", "poNo",
   "purchaseDate", "installDate", "warrantyExpiry", "vendor", "notes", "cabinet.rowId", "cabinet.maxWeightKg", "cabinet.powerLimitKw",
-  "power.ratingKva", "power.ratingKw", "power.inputVoltage", "power.outputVoltage", "power.phase", "power.fuelTankL", "power.ratingA",
+  "power.ratingKva", "power.ratingKw", "power.inputVoltage", "power.outputVoltage", "power.phase", "power.fuelTankL", "power.fuelUseLPerKwh", "power.ratingA",
 ];

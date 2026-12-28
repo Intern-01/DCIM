@@ -8,7 +8,7 @@ namespace Dcim.Api.Modules.Power;
 [Route("api/power")]
 [Tags("Power")]
 [Authorize(Policy = Policies.Viewer)]
-public class PowerController(PowerService service) : ControllerBase
+public class PowerController(PowerService service, RackFeedService racks) : ControllerBase
 {
     /// <summary>Links where the item is the source or the load; without itemId every link (optionally in a location).</summary>
     [HttpGet("links")]
@@ -53,11 +53,25 @@ public class PowerController(PowerService service) : ControllerBase
     [HttpGet("downstream/{itemId:long}")]
     public Task<DownstreamDto> Downstream(long itemId, CancellationToken ct) => service.DownstreamAsync(itemId, ct);
 
-    /// <summary>A and B on the same UPS, racks with one feed or none, rack PDUs with no upstream link.</summary>
+    /// <summary>A and B on the same UPS, racks with one feed or none, rack PDUs with no upstream link, devices that are not plugged in.</summary>
     [HttpGet("warnings")]
     public Task<List<PowerWarningDto>> Warnings([FromQuery] long? locationId, CancellationToken ct) => service.WarningsAsync(locationId, ct);
 
-    /// <summary>Power tree from every source with no upstream link.</summary>
-    [HttpGet("tree")]
-    public Task<PowerTreeDto> Tree([FromQuery] long? locationId, CancellationToken ct) => service.TreeAsync(locationId, ct);
+    /// <summary>Generators, UPSs and floor PDUs in tree order, with their load now and when the other feed is off.</summary>
+    [HttpGet("chain")]
+    public Task<List<PowerChainNodeDto>> Chain([FromQuery] long? locationId, CancellationToken ct) => racks.ChainAsync(locationId, ct);
+
+    /// <summary>Every rack with what feeds it on A and B.</summary>
+    [HttpGet("racks")]
+    public Task<List<RackFeedsDto>> Racks([FromQuery] long? locationId, CancellationToken ct) => racks.RacksAsync(locationId, ct);
+
+    /// <summary>Both feeds of a rack and where each of its devices is plugged in.</summary>
+    [HttpGet("racks/{rackId:long}")]
+    public Task<RackPowerDto> Rack(long rackId, CancellationToken ct) => racks.RackAsync(rackId, ct);
+
+    /// <summary>Changes the feeds and the outlets of one rack in one go.</summary>
+    [HttpPut("racks/{rackId:long}")]
+    [Authorize(Policy = Policies.Editor)]
+    public Task<RackPowerDto> SaveRack(long rackId, SaveRackDto dto, CancellationToken ct) => racks.SaveRackAsync(rackId, dto, ct);
+
 }

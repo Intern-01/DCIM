@@ -62,7 +62,7 @@ export function PowerTab({ item }: { item: Item }) {
     );
   const ports = (
     <SectionCard title="Ports">
-      <PortsTable itemId={item.id} itemName={item.name} canFeed={source} />
+      <PortsTable item={item} canFeed={source} />
     </SectionCard>
   );
   if (!source) {

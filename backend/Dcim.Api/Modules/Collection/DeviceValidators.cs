@@ -1,3 +1,4 @@
+using System.Net;
 using Dcim.Api.Modules.Collection.Drivers;
 using FluentValidation;
 
@@ -14,6 +15,7 @@ public sealed class DeviceWriteValidator : AbstractValidator<DeviceWriteDto>
         RuleFor(x => x.ItemId).GreaterThan(0);
         RuleFor(x => x.Protocol).Must(p => Protocols.All.Contains(p)).WithMessage("Protocol must be snmp, modbus or bacnet.");
         RuleFor(x => x.Host).NotEmpty().MaximumLength(253);
+        RuleFor(x => x.Host).Must(IsAddress).When(x => !string.IsNullOrWhiteSpace(x.Host)).WithMessage("Not a valid IP address or name.");
         RuleFor(x => x.Port).InclusiveBetween(1, 65535);
         RuleFor(x => x.PollIntervalS).InclusiveBetween(1, 86400);
         RuleFor(x => x.TimeoutMs).InclusiveBetween(100, 60000);
@@ -32,6 +34,17 @@ public sealed class DeviceWriteValidator : AbstractValidator<DeviceWriteDto>
             .WithMessage("Modbus needs a unit id of 0–255.");
         RuleFor(x => x.BacnetDeviceInstance).NotNull().InclusiveBetween(0, 4194302).When(x => x.Protocol == Protocols.Bacnet)
             .WithMessage("BACnet needs a device instance of 0–4194302.");
+    }
+
+    /// <summary>
+    /// An IP address or a host name that can exist. Digits and dots only is always meant as IPv4, so 10.0.0.300 and 10.0.5 are typing mistakes;
+    /// 010.0.0.5 too, which would be read as octal.
+    /// </summary>
+    public static bool IsAddress(string host)
+    {
+        host = host.Trim();
+        if (host.All(c => char.IsAsciiDigit(c) || c == '.')) return IPAddress.TryParse(host, out var ip) && ip.ToString() == host;
+        return host.Contains(':') ? IPAddress.TryParse(host, out _) : Uri.CheckHostName(host) == UriHostNameType.Dns;
     }
 }
 

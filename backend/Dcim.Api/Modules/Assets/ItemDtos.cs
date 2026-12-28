@@ -50,7 +50,7 @@ public record CabinetDetailsDto(int TotalU, long? RowId, string? RowName, double
 
 public record PowerDetailsDto(
     double? RatingKva = null, double? RatingKw = null, double? InputVoltage = null, double? OutputVoltage = null,
-    int? Phase = null, string? RedundancyGroup = null, double? FuelTankL = null, double? RatingA = null, bool Metered = false);
+    int? Phase = null, string? RedundancyGroup = null, double? FuelTankL = null, double? RatingA = null, bool Metered = false, double? FuelUseLPerKwh = null);
 
 public record PowerPortDto(long Id, string Name, int PortIndex, string Kind, string? Connector, double? BudgetedW);
 

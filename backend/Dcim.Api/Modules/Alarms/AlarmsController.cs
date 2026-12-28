@@ -62,6 +62,14 @@ public class AlarmsController(AlarmService service) : ControllerBase
         return NoContent();
     }
 
+    [HttpPatch("alarm-rules/bulk")]
+    [Authorize(Policy = Policies.Admin)]
+    public Task<AlarmRuleBulkResultDto> BulkChangeRules(AlarmRuleBulkDto dto, CancellationToken ct) => service.BulkChangeRulesAsync(dto, ct);
+
+    [HttpPost("alarm-rules/bulk-delete")]
+    [Authorize(Policy = Policies.Admin)]
+    public Task<AlarmRuleBulkResultDto> BulkDeleteRules(AlarmRuleIdsDto dto, CancellationToken ct) => service.BulkDeleteRulesAsync(dto, ct);
+
     /// <summary>Default rules from the model templates for every point that has no rule yet (optionally one device's points).</summary>
     [HttpPost("alarm-rules/defaults")]
     [Authorize(Policy = Policies.Admin)]

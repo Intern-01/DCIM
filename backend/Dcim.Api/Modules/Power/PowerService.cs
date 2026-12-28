@@ -19,7 +19,7 @@ public sealed class PowerLinkWriteValidator : AbstractValidator<PowerLinkWriteDt
     }
 }
 
-/// <summary>Power chain (M05): links, trace, downstream, tree and wiring warnings.</summary>
+/// <summary>Power chain (M05): links, trace, downstream and wiring warnings.</summary>
 public sealed class PowerService(DcimDbContext db, IValidator<PowerLinkWriteDto> validator, LatestValueCache cache)
 {
     private static readonly string[] MeasuredKwRoles = ["pdu_kw", "ups_output_kw", "gen_output_kw"];
@@ -78,6 +78,7 @@ public sealed class PowerService(DcimDbContext db, IValidator<PowerLinkWriteDto>
     {
         var graph = await PowerGraph.LoadAsync(db, ct);
         if (!graph.Nodes.ContainsKey(itemId)) throw ApiException.NotFound("Item", itemId);
+        var measured = await MeasuredKwAsync(ct);
         var ports = await db.PowerPorts.AsNoTracking().Where(p => p.ItemId == itemId).OrderBy(p => p.Kind).ThenBy(p => p.PortIndex).ToListAsync(ct);
         return ports.Select(p =>
         {
@@ -86,8 +87,10 @@ public sealed class PowerService(DcimDbContext db, IValidator<PowerLinkWriteDto>
                 : graph.Downstream(itemId).FirstOrDefault(l => l.SourcePortId == p.Id);
             var otherId = link is null ? (long?)null : p.Kind == "inlet" ? link.SourceItemId : link.LoadItemId;
             var otherPort = link is null ? null : graph.PortName(p.Kind == "inlet" ? link.SourcePortId : link.LoadPortId);
+            var other = otherId is { } o ? graph.Nodes[o] : null;
             return new PowerPortUseDto(p.Id, p.Name, p.PortIndex, p.Kind, p.Connector, p.BudgetedW, link?.Id, otherId,
-                otherId is { } o ? graph.Nodes[o].Name : null, otherPort, link?.Feed, link?.Status);
+                other?.Name, otherPort, link?.Feed, link?.Status, other?.CabinetId, CabinetName(graph, other?.CabinetId),
+                otherId is { } id && measured.TryGetValue(id, out var kw) ? kw : null);
         }).ToList();
     }
 
@@ -109,7 +112,7 @@ public sealed class PowerService(DcimDbContext db, IValidator<PowerLinkWriteDto>
             .ToList();
     }
 
-    // =========================================================== trace / downstream / tree
+    // =========================================================== trace / downstream
     /// <summary>Every path from the item up to the top of the chain (generator, or the highest source with no upstream link).</summary>
     public async Task<TraceDto> TraceAsync(long itemId, CancellationToken ct)
     {
@@ -136,12 +139,14 @@ public sealed class PowerService(DcimDbContext db, IValidator<PowerLinkWriteDto>
         var rooms = await db.Locations.AsNoTracking().ToDictionaryAsync(l => l.Id, l => l.Name, ct);
         var below = graph.Below(itemId);
         var losing = graph.LosingPower(itemId, below.Keys);
+        var measured = await MeasuredKwAsync(ct);
 
         var items = below
             .Select(kv => (Node: graph.Nodes[kv.Key], kv.Value.Depth, kv.Value.Feed))
             .OrderBy(x => x.Depth).ThenBy(x => x.Node.Name, StringComparer.OrdinalIgnoreCase)
             .Select(x => new DownstreamItemDto(x.Node.Id, x.Node.Name, x.Node.ItemClass, x.Node.Status, x.Node.CabinetId,
-                CabinetName(graph, x.Node.CabinetId), x.Depth, x.Feed, losing.Contains(x.Node.Id), PowerGraph.IsSource(x.Node.ItemClass) ? null : x.Node.BudgetW))
+                CabinetName(graph, x.Node.CabinetId), x.Depth, x.Feed, losing.Contains(x.Node.Id), PowerGraph.IsSource(x.Node.ItemClass) ? null : x.Node.BudgetW,
+                measured.TryGetValue(x.Node.Id, out var kw) ? kw : null))
             .ToList();
 
         var racks = items.Where(i => i.CabinetId is not null).GroupBy(i => i.CabinetId!.Value)
@@ -161,81 +166,20 @@ public sealed class PowerService(DcimDbContext db, IValidator<PowerLinkWriteDto>
             loads.Sum(i => i.BudgetW ?? 0), loads.Where(i => i.LosesPower).Sum(i => i.BudgetW ?? 0));
     }
 
-    /// <summary>Generator → UPS → floor PDU → rack PDU → loads, from every source with no upstream link.</summary>
-    public async Task<PowerTreeDto> TreeAsync(long? locationId, CancellationToken ct)
-    {
-        var graph = await PowerGraph.LoadAsync(db, ct);
-        var scope = await ScopeAsync(locationId, ct);
-        var capacity = await CapacityAsync(ct);
-        var measured = await MeasuredKwAsync(ct);
-
-        var loadsMemo = new Dictionary<long, HashSet<long>>();
-        var locationsMemo = new Dictionary<long, HashSet<long>>();
-
-        var roots = graph.Nodes.Values
-            .Where(n => PowerGraph.IsSource(n.ItemClass) && !graph.Upstream(n.Id).Any() && n.Status != ItemStatuses.Archived)
-            .Where(n => scope is null || Locations(n.Id, []).Overlaps(scope))
-            .OrderBy(n => Array.IndexOf(SourceOrder, n.ItemClass)).ThenBy(n => n.Name, StringComparer.OrdinalIgnoreCase)
-            .Select(n => Build(n, null, [n.Id]))
-            .ToList();
-        return new PowerTreeDto(roots, graph.Links.Count);
-
-        PowerTreeNodeDto Build(PowerGraph.Node n, PowerGraph.Link? via, HashSet<long> onPath)
-        {
-            var children = new List<PowerTreeNodeDto>();
-            foreach (var l in graph.Downstream(n.Id).OrderBy(l => PortIndex(graph, l.SourcePortId)).ThenBy(l => graph.Nodes[l.LoadItemId].Name))
-            {
-                if (!onPath.Add(l.LoadItemId)) continue;
-                children.Add(Build(graph.Nodes[l.LoadItemId], l, onPath));
-                onPath.Remove(l.LoadItemId);
-            }
-            var loads = Loads(n.Id, []);
-            var budget = loads.Sum(id => graph.Nodes[id].BudgetW ?? 0);
-            return new PowerTreeNodeDto(n.Id, n.Name, n.ItemClass, n.Status, n.CabinetId, CabinetName(graph, n.CabinetId),
-                via?.Id, via?.Feed, via?.Status, graph.PortName(via?.SourcePortId), graph.PortName(via?.LoadPortId),
-                loads.Count == 0 && PowerGraph.IsSource(n.ItemClass) ? null : budget,
-                capacity.TryGetValue(n.Id, out var cap) ? cap : null, measured.TryGetValue(n.Id, out var kw) ? kw : null,
-                PowerGraph.IsSource(n.ItemClass) ? loads.Count : 0, children);
-        }
-
-        // loads (non-source items) at or below a node, each once
-        HashSet<long> Loads(long id, HashSet<long> visiting)
-        {
-            if (loadsMemo.TryGetValue(id, out var m)) return m;
-            var r = new HashSet<long>();
-            if (!visiting.Add(id)) return r;
-            if (!PowerGraph.IsSource(graph.Nodes[id].ItemClass)) r.Add(id);
-            foreach (var l in graph.Downstream(id)) r.UnionWith(Loads(l.LoadItemId, visiting));
-            visiting.Remove(id);
-            return loadsMemo[id] = r;
-        }
-
-        // locations of a node and everything below it
-        HashSet<long> Locations(long id, HashSet<long> visiting)
-        {
-            if (locationsMemo.TryGetValue(id, out var m)) return m;
-            var r = new HashSet<long> { graph.Nodes[id].LocationId };
-            if (!visiting.Add(id)) return r;
-            foreach (var l in graph.Downstream(id)) r.UnionWith(Locations(l.LoadItemId, visiting));
-            visiting.Remove(id);
-            return locationsMemo[id] = r;
-        }
-    }
-
     // =========================================================== warnings
     /// <summary>
     /// Wiring problems: a rack or load whose A and B feeds reach the same UPS; a rack with one feed or none;
-    /// a rack PDU with no upstream link. Items in storage or archived are not checked.
+    /// a rack PDU with no upstream link; a device that is not plugged in. Items in storage or archived are not checked.
     /// </summary>
     public async Task<List<PowerWarningDto>> WarningsAsync(long? locationId, CancellationToken ct)
     {
         var graph = await PowerGraph.LoadAsync(db, ct);
         var index = await LocationIndex.LoadAsync(db, ct);
         var scope = locationId is { } loc ? index.SelfAndDescendants(loc) : null;
-        var inlets = graph.Ports.Values.Where(p => p.Kind == "inlet").Select(p => p.ItemId).ToHashSet();
         var contents = graph.Nodes.Values.Where(n => n.CabinetId is not null).ToLookup(n => n.CabinetId!.Value);
         var warnings = new List<PowerWarningDto>();
         var racksOnOneUps = new HashSet<long>();
+        var racksWithFeed = new HashSet<long>();
 
         PowerWarningDto Warn(string kind, PowerGraph.Node n, string message, IEnumerable<long> related) =>
             new(kind, kind == PowerWarningKinds.SameUps ? "critical" : "warning", n.Id, n.Name, n.ItemClass, n.CabinetId,
@@ -247,9 +191,10 @@ public sealed class PowerService(DcimDbContext db, IValidator<PowerLinkWriteDto>
         {
             var feeds = graph.FeedsInto(rack.Id);
             var letters = feeds.Select(f => f.Feed).Distinct().Order().ToList();
+            if (letters.Count > 0) racksWithFeed.Add(rack.Id);
             if (letters.Count == 0)
             {
-                var powered = contents[rack.Id].Any(c => CheckedStatuses.Contains(c.Status) && (inlets.Contains(c.Id) || graph.Upstream(c.Id).Any()));
+                var powered = contents[rack.Id].Any(c => CheckedStatuses.Contains(c.Status) && (graph.HasInlet(c.Id) || graph.Upstream(c.Id).Any()));
                 if (powered) warnings.Add(Warn(PowerWarningKinds.NoFeed, rack, "No feed", []));
             }
             else if (letters.Count == 1)
@@ -270,6 +215,11 @@ public sealed class PowerService(DcimDbContext db, IValidator<PowerLinkWriteDto>
 
         foreach (var pdu in graph.Nodes.Values.Where(n => n.ItemClass == ItemClasses.RackPdu && Checked(n) && !graph.Upstream(n.Id).Any()))
             warnings.Add(Warn(PowerWarningKinds.NoUpstream, pdu, "No upstream link", []));
+
+        // a rack with no feed at all is one warning, not one for each device
+        foreach (var load in graph.Nodes.Values.Where(n => !PowerGraph.IsSource(n.ItemClass) && n.CabinetId is { } c && racksWithFeed.Contains(c)
+                     && Checked(n) && graph.HasInlet(n.Id) && !graph.Upstream(n.Id).Any()))
+            warnings.Add(Warn(PowerWarningKinds.NotConnected, load, "Not connected", []));
 
         // loads fed A and B whose rack is not already reported
         foreach (var load in graph.Nodes.Values.Where(n => !PowerGraph.IsSource(n.ItemClass) && n.ItemClass != ItemClasses.Cabinet && Checked(n)))
@@ -350,26 +300,8 @@ public sealed class PowerService(DcimDbContext db, IValidator<PowerLinkWriteDto>
             d.Id, d.Name, d.ItemClass, l.LoadPortId, graph.PortName(l.LoadPortId), l.Feed, l.Status);
     }
 
-    /// <summary>kW a source can deliver: rating kW, else kVA, else amps × volts (× √3 for 3-phase line voltage).</summary>
-    private async Task<Dictionary<long, double>> CapacityAsync(CancellationToken ct)
-    {
-        var rows = await db.PowerEquipmentDetails.AsNoTracking().ToListAsync(ct);
-        var result = new Dictionary<long, double>();
-        foreach (var r in rows)
-        {
-            double? kw = r.RatingKw ?? r.RatingKva;
-            if (kw is null && r.RatingA is { } a)
-            {
-                var v = r.Phase == 3 ? r.InputVoltage ?? r.OutputVoltage * Math.Sqrt(3) : r.OutputVoltage ?? r.InputVoltage;
-                if (v is { } volts) kw = a * volts * (r.Phase == 3 ? Math.Sqrt(3) : 1) / 1000;
-            }
-            if (kw is { } k) result[r.ItemId] = Math.Round(k, 2);
-        }
-        return result;
-    }
-
     /// <summary>Live kW of each source from its pdu_kw / ups_output_kw / gen_output_kw point.</summary>
-    private async Task<Dictionary<long, double>> MeasuredKwAsync(CancellationToken ct)
+    internal async Task<Dictionary<long, double>> MeasuredKwAsync(CancellationToken ct)
     {
         var points = await db.Points.AsNoTracking().Where(p => p.Enabled && MeasuredKwRoles.Contains(p.Role))
             .Select(p => new { p.Id, p.ItemId, p.LastValue, p.Quality }).ToListAsync(ct);

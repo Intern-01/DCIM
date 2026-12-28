@@ -18,20 +18,29 @@ public class SimulatorWorldTests
         var world = new World(clock);
         Assert.Equal(1, world.UpsMode(1));
         Assert.Equal(0, world.GenStatus);
-        Assert.Equal(0, world.GenOutputKw);
+        Assert.Equal(0, world.GenOutputKw(1));
+        Assert.Equal(1, world.GenAts);
 
         clock.Now = Hour.AddMinutes(10).AddSeconds(30);          // 30 s into the outage
         Assert.Equal(2, world.UpsMode(1));
         Assert.Equal(1, world.UpsAlarm(1));
         Assert.Equal(0, world.UpsInputVolts(1));
         Assert.Equal(1, world.GenStatus);
-        Assert.True(world.GenOutputKw > 30);
+        Assert.Equal(0, world.GenOutputKw(1));                    // running, the load is not moved yet
         Assert.InRange(world.UpsBatteryPct(1), 97, 98.5);
 
-        clock.Now = Hour.AddMinutes(12).AddSeconds(30);          // utility back 30 s ago, generator cooling down
+        clock.Now = Hour.AddMinutes(12).AddSeconds(30);          // the generator has taken over: the UPS has its input back
+        Assert.Equal(2, world.GenAts);
+        Assert.Equal(1, world.UpsMode(1));
+        Assert.InRange(world.UpsInputVolts(1), 390, 410);
+        Assert.InRange(world.GenOutputKw(1), world.UpsOutputKw(1) + world.UpsOutputKw(2), 400);
+        Assert.InRange(world.UpsBatteryPct(1), 92, 93);
+
+        clock.Now = Hour.AddMinutes(14).AddSeconds(30);          // utility back 30 s ago, generator cooling down
         Assert.Equal(1, world.UpsMode(1));
         Assert.Equal(1, world.GenStatus);
-        clock.Now = Hour.AddMinutes(13).AddSeconds(30);
+        Assert.Equal(1, world.GenAts);
+        clock.Now = Hour.AddMinutes(15).AddSeconds(30);
         Assert.Equal(0, world.GenStatus);
 
         clock.Now = Hour.AddMinutes(41);                          // second outage of the hour
@@ -130,6 +139,13 @@ public class SimulatorWorldTests
         foreach (var unit in new byte[] { 5, 6, 7, 13, 22 }) Assert.NotNull(modbus.Registers(unit));
         Assert.Equal((ushort)Math.Round(world.UpsBatteryC(3) * 10), modbus.Registers(5)![10]);
         Assert.Null(modbus.Registers(23));
+        for (var c = 1; c <= World.Cracs; c++)
+        {
+            Assert.InRange(world.CracFanPct(c), 50, 85);
+            Assert.InRange(world.CracCoolingPct(c), 30, 75);
+        }
+        Assert.Equal((ushort)Math.Round(world.CracFanPct(3)), modbus.Registers(13)![5]);
+        Assert.Equal((ushort)Math.Round(world.CracCoolingPct(3)), modbus.Registers(13)![6]);
     }
 
     [Fact]

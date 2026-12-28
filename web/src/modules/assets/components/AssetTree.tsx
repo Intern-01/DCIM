@@ -1,13 +1,15 @@
 import {
-  mdiBatteryChargingHigh, mdiChevronDown, mdiChevronRight, mdiDatabaseOutline, mdiEngineOutline, mdiFileCabinet, mdiMapMarkerMultipleOutline, mdiPowerSocketUk, mdiServer,
+  mdiBatteryChargingHigh, mdiChevronDown, mdiChevronRight, mdiChevronUp, mdiDatabaseOutline, mdiEngineOutline, mdiFileCabinet, mdiMapMarkerMultipleOutline, mdiPowerSocketUk, mdiServer,
   mdiSnowflake, mdiSwitch, mdiThermometer, mdiViewStreamOutline,
 } from "@mdi/js";
 import clsx from "clsx";
 import { useEffect, useRef } from "react";
+import type { ReactNode } from "react";
 import { Link } from "react-router";
 
 import { LEVEL_NAMES, levelIcon } from "@/shared/locationLevels";
 import { Icon } from "@/shared/ui/Icon";
+import { useStoredState } from "@/shared/useStoredState";
 
 import type { AssetNode, VisibleNode } from "../assetTree";
 import { useAssetPath } from "../useAssetPath";
@@ -35,17 +37,26 @@ const LEGEND: ReadonlyArray<readonly [label: string, icon: string]> = [
   ["Sensor", CLASS_ICONS.sensor!],
 ];
 
-/** What the icons in the tree stand for. */
+/** What the icons in the tree stand for: the same under the trees of Assets, Power and Monitoring. Hidden on one, it stays hidden on all, also after a refresh. */
 export function AssetTreeLegend() {
+  const [open, setOpen] = useStoredState("tree-legend", true);
   return (
-    <ul className="tree-legend asset-legend" aria-label="Legend">
-      {LEGEND.map(([label, icon]) => (
-        <li key={label}>
-          <Icon path={icon} size={16} className="tree-icon" />
-          {label}
-        </li>
-      ))}
-    </ul>
+    <>
+      <button type="button" className="legend-toggle" aria-expanded={open} onClick={() => setOpen(!open)}>
+        {open ? "Hide legend" : "Show legend"}
+        <Icon path={open ? mdiChevronDown : mdiChevronUp} size={16} />
+      </button>
+      {open ? (
+        <ul className="tree-legend asset-legend" aria-label="Legend">
+          {LEGEND.map(([label, icon]) => (
+            <li key={label}>
+              <Icon path={icon} size={16} className="tree-icon" />
+              {label}
+            </li>
+          ))}
+        </ul>
+      ) : null}
+    </>
   );
 }
 
@@ -73,10 +84,14 @@ interface AssetTreeProps {
   lines: ReadonlyArray<VisibleNode>;
   selectedKey: string | null;
   onToggle: (node: AssetNode, open: boolean) => void;
+  /** Where a rack or a device leads; its asset page without it. */
+  pathOf?: (node: AssetNode) => string;
+  /** What stands at the end of a line; the count or the U without it. */
+  tail?: (node: AssetNode) => ReactNode;
 }
 
 /** Locations, rows, racks and devices in one tree. Locations and rows only open and close; a rack or a device is shown at the right. */
-export function AssetTree({ lines, selectedKey, onToggle }: AssetTreeProps) {
+export function AssetTree({ lines, selectedKey, onToggle, pathOf, tail }: AssetTreeProps) {
   const assetPath = useAssetPath();
   // a device chosen in the rack's picture may be out of sight in the tree
   const selectedLine = useRef<HTMLLIElement>(null);
@@ -95,7 +110,7 @@ export function AssetTree({ lines, selectedKey, onToggle }: AssetTreeProps) {
           <>
             {icon ? <Icon path={icon} size={16} className="tree-icon" /> : null}
             <span className="truncate">{node.label}</span>
-            <span className="loc-count">{node.kind === "item" ? uRange(node.item!) : node.count > 0 ? node.count.toLocaleString("en-GB") : ""}</span>
+            <span className="loc-count">{tail ? tail(node) : node.kind === "item" ? uRange(node.item!) : node.count > 0 ? node.count.toLocaleString("en-GB") : ""}</span>
           </>
         );
         const arrow = branch ? <Icon path={open ? mdiChevronDown : mdiChevronRight} size={16} /> : null;
@@ -121,7 +136,7 @@ export function AssetTree({ lines, selectedKey, onToggle }: AssetTreeProps) {
             )}
             <Link
               className="loc-name"
-              to={assetPath(node.item?.id ?? node.cabinetId!)}
+              to={pathOf ? pathOf(node) : assetPath(node.item?.id ?? node.cabinetId!)}
               aria-current={selected ? "true" : undefined}
               title={node.label}
               onClick={(e) => {

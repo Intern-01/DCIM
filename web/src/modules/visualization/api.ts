@@ -74,6 +74,15 @@ export interface SceneSensor {
   ts: string | null;
 }
 
+/** What a unit can deliver, or a cooling unit can take away (kW), and the group that covers for it. */
+export interface SceneRating {
+  kva: number | null;
+  kw: number | null;
+  redundancyGroup: string | null;
+  fuelTankL: number | null;
+  fuelUseLPerKwh: number | null;
+}
+
 export interface SceneObject {
   id: number;
   name: string;
@@ -100,6 +109,7 @@ export interface SceneObject {
   rack?: SceneRack;
   sensor?: SceneSensor;
   values?: LiveValue[];
+  rating?: SceneRating;
 }
 
 export interface SceneEnvironment {
@@ -316,6 +326,7 @@ export interface Elevation {
 
 export interface TrendSeries {
   pointId: number;
+  itemId: number;
   itemName: string;
   name: string;
   unit: string | null;

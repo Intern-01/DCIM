@@ -359,6 +359,20 @@ const chooseRoom = (id: string) => {
 const theTree = () => screen.findByRole("list", { name: "Assets by location" });
 const heading = (name: string) => screen.findByRole("heading", { level: 2, name });
 
+test("assets: the legend under the tree hides, and stays hidden when the page is opened again", async () => {
+  const first = renderAt("/assets");
+  await theTree();
+  fireEvent.click(screen.getByRole("button", { name: "Hide legend" }));
+  expect(screen.queryByRole("list", { name: "Legend" })).toBeNull();
+  first.unmount();
+
+  renderAt("/assets");
+  await theTree();
+  expect(screen.queryByRole("list", { name: "Legend" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Show legend" }));
+  expect(within(screen.getByRole("list", { name: "Legend" })).getByText("Rack")).toBeTruthy();
+});
+
 test("assets: locations and rows only open and close; a rack or a device opens at the right, and the tree stays", { timeout: 15_000 }, async () => {
   renderAt("/assets");
   const tree = within(await theTree());
@@ -716,11 +730,10 @@ test("monitoring tab: an asset is connected on its own page and reads at once; a
   fireEvent.click(screen.getByRole("tab", { name: "Monitoring" }));
   expect(await screen.findByText("Not connected")).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Connect" }));
-  expect((screen.getByLabelText("Item") as HTMLInputElement).value).toBe("UPS-1"); // no search for the asset: this is its page
-  fireEvent.change(screen.getByLabelText("Host"), { target: { value: "10.0.0.21" } });
-  await waitFor(() => expect((screen.getByLabelText("Number {n}") as HTMLInputElement).disabled).toBe(false));
-  fireEvent.change(screen.getByLabelText("Number {n}"), { target: { value: "3" } });
-  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  await waitFor(() => expect((screen.getByLabelText("Device") as HTMLInputElement).value).toBe("UPS-1")); // no list of assets: this is its page
+  fireEvent.change(screen.getByLabelText("IP address"), { target: { value: "10.0.0.21" } });
+  fireEvent.change(await screen.findByLabelText("Device number"), { target: { value: "3" } });
+  fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Connect" }));
   const readings = within(await screen.findByRole("table", { name: "Readings" }));
   expect(await readings.findByText("25.10 °C")).toBeTruthy();
   expect(calls[0]).toMatchObject({ method: "POST", body: { itemId: 30, host: "10.0.0.21", protocol: "snmp" } });

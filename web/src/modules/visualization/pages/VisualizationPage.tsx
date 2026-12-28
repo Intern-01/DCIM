@@ -1097,7 +1097,7 @@ export function VisualizationPage() {
           {popup.rack ? (
             <RackPopup rack={popup} thresholds={thresholds} onClose={() => setPopupId(null)} />
           ) : (
-            <EquipmentPopup unit={popup} roomId={roomId} onRoom={(r) => goRoom(r, popup.id)} onClose={() => setPopupId(null)} />
+            <EquipmentPopup unit={popup} objects={objects} thresholds={thresholds} onClose={() => setPopupId(null)} />
           )}
         </Suspense>
       ) : null}

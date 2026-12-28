@@ -196,12 +196,15 @@ BEGIN
   PERFORM pg_temp.tpl(m_gen, 'Engine temperature', 'gen_engine_temp', '40011', 'uint16', 0.1, '°C', NULL, 95, 'warning');
   PERFORM pg_temp.tpl(m_gen, 'Oil pressure', 'gen_oil_pressure', '40012', 'uint16', 1, 'kPa');
   PERFORM pg_temp.tpl(m_gen, 'Alarm', 'gen_alarm', '40013', 'enum', 1, NULL, NULL, 0.5, 'critical');
+  PERFORM pg_temp.tpl(m_gen, 'Power from', 'gen_ats_position', '40014', 'enum', 1, NULL);
 
   PERFORM pg_temp.tpl(m_crac, 'Status', 'crac_status', '40001', 'enum', 1, NULL);
   PERFORM pg_temp.tpl(m_crac, 'Supply air', 'crac_supply_temp', '40002', 'int16', 0.1, '°C', NULL, 24, 'warning');
   PERFORM pg_temp.tpl(m_crac, 'Return air', 'crac_return_temp', '40003', 'int16', 0.1, '°C', NULL, 35, 'warning');
   PERFORM pg_temp.tpl(m_crac, 'Humidity', 'humidity', '40004', 'uint16', 0.1, '%', 20, 70, 'warning');
   PERFORM pg_temp.tpl(m_crac, 'Alarm', 'crac_alarm', '40005', 'enum', 1, NULL, NULL, 0.5, 'critical');
+  PERFORM pg_temp.tpl(m_crac, 'Fan speed', 'crac_fan_pct', '40006', 'uint16', 1, '%');
+  PERFORM pg_temp.tpl(m_crac, 'Cooling output', 'crac_cooling_pct', '40007', 'uint16', 1, '%');
 
   PERFORM pg_temp.tpl(m_th, 'Temperature', 'temperature', '1.3.6.1.4.1.55555.1.{n}.1', 'int32', 0.1, '°C', NULL, 27, 'warning');
   PERFORM pg_temp.tpl(m_th, 'Humidity', 'humidity', '1.3.6.1.4.1.55555.1.{n}.2', 'int32', 0.1, '%', 20, 60, 'warning');
@@ -256,6 +259,7 @@ BEGIN
   -- CRACs on the left wall, turned 90° (2 × 3 tiles)
   v_crac1 := pg_temp.item('CRAC-1', 'crac', m_crac, v_dh, p_col => 1, p_row => 2, p_rot => 90, p_serial => 'STZ-3PRO-0001');
   v_crac2 := pg_temp.item('CRAC-2', 'crac', m_crac, v_dh, p_col => 1, p_row => 7, p_rot => 90, p_serial => 'STZ-3PRO-0002');
+  INSERT INTO power_equipment_details (item_id, rating_kw) VALUES (v_crac1, 50), (v_crac2, 50);   -- cooling capacity
   PERFORM pg_temp.device(v_crac1, 'modbus', 1502, 4, p_unit => 4);
   -- CRAC-2 talks BACnet/IP: its points are not the Modbus template
   INSERT INTO device_connections (item_id, protocol, host, port, bacnet_device_instance, poll_interval_s)
@@ -265,7 +269,9 @@ BEGIN
     (v_dev, v_crac2, 'Supply air', 'crac_supply_temp', 'analog-value:1', 'real', 1, '°C'),
     (v_dev, v_crac2, 'Return air', 'crac_return_temp', 'analog-value:2', 'real', 1, '°C'),
     (v_dev, v_crac2, 'Humidity', 'humidity', 'analog-value:3', 'real', 1, '%'),
-    (v_dev, v_crac2, 'Alarm', 'crac_alarm', 'binary-value:2', 'enum', 1, NULL);
+    (v_dev, v_crac2, 'Alarm', 'crac_alarm', 'binary-value:2', 'enum', 1, NULL),
+    (v_dev, v_crac2, 'Fan speed', 'crac_fan_pct', 'analog-value:4', 'real', 1, '%'),
+    (v_dev, v_crac2, 'Cooling output', 'crac_cooling_pct', 'analog-value:5', 'real', 1, '%');
 
   -- room sensors in the corners
   FOR k IN 1..4 LOOP

@@ -42,6 +42,10 @@ export interface PortUse {
   otherPortName: string | null;
   feed: "A" | "B" | null;
   linkStatus: string | null;
+  /** The rack of what is plugged in, and what it draws now. */
+  otherCabinetId: number | null;
+  otherCabinetName: string | null;
+  otherMeasuredKw: number | null;
 }
 
 export interface PowerSource {
@@ -93,6 +97,8 @@ export interface DownstreamItem {
   feed: "A" | "B";
   losesPower: boolean;
   budgetW: number | null;
+  /** What a UPS or PDU delivers now. */
+  measuredKw: number | null;
 }
 
 export interface DownstreamRack {
@@ -115,32 +121,93 @@ export interface Downstream {
   budgetLostW: number;
 }
 
-export interface TreeNode {
+/** A generator, UPS or floor PDU. The list is in tree order. */
+export interface ChainNode {
   itemId: number;
   name: string;
   itemClass: string;
   status: string;
-  cabinetId: number | null;
-  cabinetName: string | null;
-  linkId: number | null;
-  feed: "A" | "B" | null;
-  linkStatus: string | null;
-  sourcePortName: string | null;
-  loadPortName: string | null;
-  budgetW: number | null;
-  capacityKw: number | null;
+  depth: number;
+  parentId: number | null;
+  parentName: string | null;
   measuredKw: number | null;
-  loads: number;
-  children: TreeNode[];
+  /** What it carries when the other feed of its racks is off. */
+  otherFailsKw: number | null;
+  limit: number | null;
+  limitUnit: "kW" | "kVA";
+  outlets: number;
+  freeOutlets: number;
 }
 
-export interface PowerTree {
-  roots: TreeNode[];
-  links: number;
+/** A rack and what feeds it (null = nothing). */
+export interface RackFeeds {
+  id: number;
+  name: string;
+  status: string;
+  room: string;
+  /** Rack PDUs in the rack. */
+  pdus: number;
+  feedA: string | null;
+  feedB: string | null;
+  /** Devices that are not plugged in. */
+  notPlugged: number;
+}
+
+export interface RackFeed {
+  feed: "A" | "B";
+  pduId: number;
+  pduName: string;
+  status: string;
+  measuredKw: number | null;
+  /** The floor PDU and the breaker it is plugged into (null = nothing). */
+  sourceId: number | null;
+  sourceName: string | null;
+  breakerId: number | null;
+  breaker: string | null;
+  /** Every way the power comes to this rack PDU, from the top down; `port` feeds the next one. */
+  paths: Array<Array<{ itemId: number; name: string; itemClass: string; port: string | null }>>;
+  freeOutlets: Array<{ id: number; name: string }>;
+}
+
+export interface RackSupply {
+  inletId: number | null;
+  inlet: string | null;
+  feed: "A" | "B";
+  linkId: number | null;
+  sourceId: number | null;
+  sourceName: string | null;
+  outletId: number | null;
+  outlet: string | null;
+  linkStatus: string | null;
+}
+
+export interface RackDevice {
+  id: number;
+  name: string;
+  itemClass: string;
+  status: string;
+  supplies: RackSupply[];
+}
+
+export interface RackPower {
+  id: number;
+  name: string;
+  status: string;
+  locationPath: string;
+  feeds: RackFeed[];
+  devices: RackDevice[];
+  /** UPSs that both feeds hang on. */
+  sharedUps: string[];
+}
+
+/** Changes to one rack: only what changes, saved together. */
+export interface SaveRackBody {
+  feeds: Array<{ pduId: number; sourceId: number | null; breakerId: number | null }>;
+  supplies: Array<{ deviceId: number; inletId: number | null; linkId: number | null; outletId: number | null }>;
 }
 
 export interface PowerWarning {
-  kind: "same_ups" | "single_feed" | "no_feed" | "no_upstream";
+  kind: "same_ups" | "single_feed" | "no_feed" | "no_upstream" | "not_connected";
   severity: "critical" | "warning";
   itemId: number;
   itemName: string;
@@ -152,16 +219,12 @@ export interface PowerWarning {
   relatedItemIds: number[];
 }
 
-export const WARNING_LABEL: Record<PowerWarning["kind"], string> = {
-  same_ups: "A and B on one UPS",
-  single_feed: "Single feed",
-  no_feed: "No feed",
-  no_upstream: "No upstream",
-};
-
 const loc = (locationId: number | null) => (locationId === null ? {} : { locationId });
 
-export const getTree = (locationId: number | null, signal?: AbortSignal) => apiFetch<PowerTree>("/api/power/tree", { query: loc(locationId), signal });
+export const getChain = (locationId: number | null, signal?: AbortSignal) => apiFetch<ChainNode[]>("/api/power/chain", { query: loc(locationId), signal });
+export const getRackFeeds = (locationId: number | null, signal?: AbortSignal) => apiFetch<RackFeeds[]>("/api/power/racks", { query: loc(locationId), signal });
+export const getRackPower = (rackId: number, signal?: AbortSignal) => apiFetch<RackPower>(`/api/power/racks/${rackId}`, { signal });
+export const saveRack = (rackId: number, body: SaveRackBody) => apiFetch<RackPower>(`/api/power/racks/${rackId}`, { method: "PUT", body, toastError: false });
 export const getWarnings = (locationId: number | null, signal?: AbortSignal) => apiFetch<PowerWarning[]>("/api/power/warnings", { query: loc(locationId), signal });
 export const getTrace = (itemId: number, signal?: AbortSignal) => apiFetch<Trace>(`/api/power/trace/${itemId}`, { signal });
 export const getDownstream = (itemId: number, signal?: AbortSignal) => apiFetch<Downstream>(`/api/power/downstream/${itemId}`, { signal });

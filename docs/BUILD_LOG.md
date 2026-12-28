@@ -594,3 +594,97 @@ Items 4, 14, 12 and 7 of docs/NETBOX_COMPARISON.md.
 - Rotation is the same choice of 0°, 90°, 180°, 270° everywhere (`RotationPick.tsx`): while placing, on a placed asset and on an area; R goes to the next one. An area turns with its doors, not with the assets in it. The whole drawn door can be clicked and dragged, also its open leaf outside the area. The map shows what is typed in the two panels before Save; choosing something else without Save drops it.
 - Checks: 173 server tests, 137 web tests, seen in the browser at 1366 × 768 on a throwaway copy of the demo floor.
 - Pop-ups stand in the middle of the screen (`dialog.modal`, they were pinned 30 px from the top). So a pop-up must keep its height while it loads: keep the space for what is still to come.
+
+## After phase 15 – what the UPS, CRAC and generator pop-ups show (28-Dec-2026)
+
+- Compared with the three brochures. dcTrack gives capacity, voltage and group of a UPS and the cooling capacity of a CRAC, ONION only names the machines, FNT does not mention them; the live readings were checked against Power IQ, RFC 1628 and equipment manuals.
+- Added: input voltage and "output / rating" of a UPS, run hours and "output / rating" of a generator, fan speed and cooling output of a CRAC (new roles `crac_fan_pct`, `crac_cooling_pct`), rating and redundancy group in the Asset table.
+- Removed as repeats: Status Installed (any other status still shows), the Class column under Feeds (the class heads the column), Loads and Budget, and the Room list when the only room is the one on screen. The Power page and the Power tab keep all of them.
+- Wording of Feeds, agreed with the developer: Devices affected, and a column named after the source (If UPS fails) with Power on / Power off; a rack with both feeds shows A, B. The same words in the pop-up, the Fed from box, the Power page and the Power tab.
+- A CRAC now has a cooling capacity in kW, stored in `power_equipment_details.rating_kw`; the power chain does not count it as a source.
+- The simulated UPS has 200 kW, as its rating says (it was 180), so Load and Output power agree.
+- An existing database needs the two readings on the CRAC model and its assets, and a `power_equipment_details` row per CRAC. The local one was changed on 28-Dec-2026; backup before it: `backups/before-crac-readings-20261228.dump`.
+- The generator pop-up was planned again around what a person looks for (will it start, can it carry the load, for how long). Left: status, mode, power from, alarm, fuel level, starter battery, engine temperature, run hours, then Load to carry against the rating and Fuel lasts. Right: the Asset table and what it backs up with the load of each; while it carries the load, the heading is Running now and the figure is its measured output. The rack list of a generator is on the Power page and the Power tab only, with rack, room and items.
+- The UPS and CRAC pop-ups follow the same plan. UPS: load, output and runtime stand under If the mains fails (Running on battery while the mode says so); at the side the asset, the floor PDUs with their load, and only the racks with devices that have no other feed (Off if this UPS fails). If the other UPS fails = all that its racks draw now on both feeds, with the losses between the UPS and its floor PDUs; "—" when a rack is not measured or stands in another room. The full rack list is on its Power tab. CRAC: Cooling now against its capacity, and Other CRACs = what the other units of the room would deliver without this one against what they can (`cooling.ts`; units that are off or not read do not count, the heat is taken as shared equally). Floor PDU: Load now against its rating (kW beside kVA when it has no kW), and If the other feed fails = all that its racks draw now on both feeds (`feeds.ts`); at the side the asset with Fed from, and Off if this floor PDU fails. Its rack list is on the Power tab.
+- Load to carry of a generator is the measured output of what hangs right below the generator, or the budget of a plain load; "—" as soon as one of them is not known. Fuel lasts = fuel level × tank ÷ (load × fuel use); fuel use is an estimate of 0.27 L/kWh unless the asset has its own (Fuel use (L/kWh), `power_equipment_details.fuel_use_l_per_kwh`).
+- New reading Power from (role `gen_ats_position`, 1 Mains, 2 Generator). A generator that does not send it keeps the box with "—".
+- The simulated mains failure is now 4 minutes: 100 seconds on battery, then the generator carries its own two UPS (it was a fixed 42 kW and the UPS stayed on battery).
+- An existing database needs `ALTER TABLE power_equipment_details ADD COLUMN fuel_use_l_per_kwh double precision CHECK (fuel_use_l_per_kwh IS NULL OR fuel_use_l_per_kwh > 0);` and the reading on the generator model and its assets. The local one was changed on 28-Dec-2026; backup before it: `backups/before-generator-panel-20261228.dump`.
+- Checks: 173 server tests, 146 web tests, seen in the browser at 1366 × 768.
+
+## After phase 15 – Power page rebuilt (28-Dec-2026)
+
+The old page listed every rack PDU and device in one tree (about 2,800 rows opened out), connected one plug at a time, and showed UPS-1 at 111 % because it added up the planned power of every device on both feeds.
+
+| Now | What it shows |
+| --- | --- |
+| Left, always there | Generators, UPSs and floor PDUs with their load. The search also finds racks and devices |
+| Overview | Warnings with Fix / Connect; load now and "If the other fails" for each UPS and floor PDU |
+| Generator, UPS, floor PDU | Every outlet, what hangs on it, the free ones; Change, Remove, Connect |
+| Rack | The way of feed A and feed B, and the outlet of every device. Edit opens a pop-up |
+| Connect rack (pop-up) | Rack, feed A, feed B, "Plug in all servers". The next free breaker is filled in; supply 1 to A, supply 2 to B |
+
+- Server: `RackFeedService` with `GET /api/power/chain`, `/racks`, `/racks/{id}` and `PUT /api/power/racks/{id}`. `GET /api/power/tree` is gone. `/ports` also names the rack and the load of what is plugged in.
+- New warning `not_connected`: a device with a power inlet and no feed, in a rack that has power. It also counts in the dashboard's power warnings.
+- Gone from the page: Class, Outlet → inlet and Budget columns and the "Link" button. The single-plug form is still on the asset's Power tab and on UPS and generator outlets.
+- A rack without rack PDUs (K18, K19, K20) cannot be connected; the pop-up says so and leads to Add item.
+- Later the same day: a floor PDU opens in the left list to its breakers, with the rack on each; a click on one shows the rack, on a free one connects a rack.
+- The rack first had a pencil on every outlet and a "Change feeds" button; the developer found that confusing. Now one Edit button: breakers and outlets together, saved in one go (`PUT /api/power/racks/{id}`), so two plugs can change places. Edit on a breaker and Fix / Connect on a warning open it too.
+- Every change is now a pop-up over the page, at the developer's request ("Connect racks" as a full screen was hard to use, and generators used a pop-up while racks did not). Rule for the whole site: a short form is a pop-up, a long one (asset, model, location) is a page.
+  - `RackDialog`: Connect rack (button at the top right on every view, and free breakers) and Edit rack. The asset's Power tab opens the same one for everything in a rack.
+  - `LinkDialog`: generators and UPSs, two choices only (outlet, what it feeds). Inlet, feed and status are worked out: the first free inlet; the side the load gives on; planned when either end is planned.
+  - Gone: ticking many racks at once, `POST /api/power/connect-racks` and its preview.
+- No database change.
+- Checks: 176 server tests, 154 web tests, type check, lint, build. Connecting D01, moving B05 to FPDU-2 and moving UPS-3 to another generator output were done on a throwaway copy, since removed; the live site was only read.
+- Open: the older power endpoints (links, ports, trace, downstream, warnings) do not look at a user's location limits; the new ones do.
+
+## After phase 15 – Monitoring page in the layout of the Power page (28-Dec-2026)
+
+The old page was one table of 1,689 devices; a device opened a second page with its whole form, and Test and Edit stood there twice.
+
+| Now | What it shows |
+| --- | --- |
+| Left, always there | The tree of the Assets page with only monitored racks and devices, a light on each. A location or row has a light only when something in it is wrong. The search finds name, rack, class and IP address |
+| Overview | Problems (Offline first, then Reading failed) with Edit; devices online per class |
+| Rack (`?rack=`) | Every connected device in it with its readings |
+| Device (`?item=`) | Protocol, address, how often it is read, and its readings. Test, Edit, More |
+| Connect device / Edit (pop-up) | Device, protocol, IP address, port and the one setting of the protocol; reading interval, timeout, retries and Enabled under More settings |
+
+- `ConnectDialog` is the only form of a connection: the asset's Monitoring tab opens the same one. `ConnectionForm`, `useConnection` and `DevicePage` are gone, with the address `/monitoring/devices/{id}`.
+- `ReadingsTable`, `DeviceStatus`, `deviceState.ts` and `useDeviceActions.ts` are shared by the page and the tab. The open and closed lines of the asset tree moved to `useTreeFolds.ts`, used by both trees.
+- "Points" are called readings on these screens. A device has one Edit button: its pop-up has the tabs Connection and Readings. On Readings one is chosen from a dropdown, changed, added or removed; one Save sends everything (`useReadingEdits`). The first version had Edit and Remove on every reading, which the developer found confusing next to the Edit of the device.
+- Connect device lists only assets without a connection. The API still takes a second connection for one asset; the page shows both.
+- Gone: the filters on protocol and status, and the paged table.
+- `index.css` had a second, older copy of the tree, assets and power styles after the new ones (a slip while editing the Power page); it overrode the new ones, so the two dropdowns of a feed were narrow. The copy is removed.
+- The server refuses an address that cannot exist (`DeviceWriteValidator.IsAddress`): 10.0.0.300, 10.0.5, an address with a port or a slash, a name with spaces. Host names are still allowed.
+- No database change.
+- Checks: 158 web tests, 189 server tests, type check, lint, build. Connecting, editing, testing and disconnecting were done on a throwaway copy, since removed.
+
+## After phase 15 – Reports in the layout of the other pages, and fast (28-Dec-2026)
+
+- The lag came from Rack elevation: it opened with all 200 racks ticked, which was 204 requests, 165,880 elements on the page and 2.4 s in which the browser did not answer; the page opened after it was slow too. Now only the list is loaded.
+- Every report fills the screen under the tabs, its main button at the top right, and only the rows scroll (`DataTable fill`).
+- Assets and Alarms: filters in one line, 50 rows a page, sorting on the Assets headings, Export at the top right. The Filter box at the left and the preview of 25 rows are gone. A search is sent once, 0.3 s after the last letter (`useDebounced`).
+- Trends: chart over the full width, the figures below; + Add reading is a pop-up with Device and Reading drop-downs. What is in the chart is in the address (`?points=4,69&range=24h`). The bucket count is gone.
+- Rack elevation: a list of racks (location, row, name; space, power, status) with tick boxes, and Print for the ticked ones; the pop-up asks for the faces and for blocks or pictures. Only ticked racks that the filter shows are counted and printed; the ticks of hidden racks come back when they are shown again. The first version had the tree and one drawing, which repeated the Assets page and could not print hand-picked racks. Two or more racks of a row come in one request (`/racks/{id}/row`), and the sheets are only made for the print.
+- Server: a list sorted by a value that repeats is sorted by id after it (`ApplySort`), so no line is on two pages or on none. No database change.
+- Checks: 165 web tests, 190 server tests, type check, lint, build; looked at with the demo data.
+
+## After phase 15 – Events in the layout of the reports (28-Dec-2026)
+
+- Active alarms: filters in one line (location, severity, search), tick boxes on what is not acknowledged, and one button at the top right, Acknowledge, with one comment for all ticked alarms. The Ack button and the pencil on every line are gone, and so are Refresh (the list asks again every 15 s) and the counts in the title.
+- As in Rack elevation, only the ticked lines that the filter shows count. An alarm that somebody else acknowledged meanwhile is not an error.
+- The text of an alarm opens a pop-up with everything about it and its comment. Point, type and the full location are there.
+- Alarm history: 50 rows a page, search sent once, Export CSV at the top right, Clear for the filters. The column chooser is gone.
+- Reports › Alarms was the same list, so it is gone; `/reports/alarms` opens Alarm history. No change on the server: the CSV address is the same.
+
+## After phase 15 – Alarm rules: a page at a time, and many at once (28-Dec-2026)
+
+- The page was slow because it drew all 4,616 rules, some 46,000 cells; the server answers in 0.07 s. Now 50 rows are drawn.
+- Those rules are only 27 different ones, repeated for every asset. So: filters for class, reading, rule ("> 60 %"; humidity has a low and a high one, both warnings), severity and state, tick boxes, and Edit and Delete for all ticked rules that the filter shows. The text of a rule opens that one rule. The pencil and the bin on every line are gone, and so are the columns Location and Message (both are in the pop-ups).
+- Edit changes only what is typed; a field in which the rules differ says No change. Condition and threshold are closed when the rules are for different readings.
+- Server: `PATCH /api/alarm-rules/bulk` (all or nothing, only rules that really change lose their active alarm) and `POST /api/alarm-rules/bulk-delete`. A rule has the class of its asset (`itemClass`). Saving one rule no longer reads all rules to answer. No database change.
+
+## After phase 15 – One legend under the three trees (28-Dec-2026)
+
+- The legend under the asset tree can be hidden (Hide legend / Show legend). The same legend is now under the trees of Power and Monitoring. The choice is kept in the browser (`dcim.tree-legend`) and holds for all three pages.

@@ -60,6 +60,11 @@ public class ItemTests(DcimApiFactory factory)
             { new { name = "Input", portIndex = 1, kind = "inlet" }, new { name = "Out 1", portIndex = 1, kind = "outlet" }, new { name = "Out 2", portIndex = 2, kind = "outlet" } });
         var ups = await api.Post("/api/items", new { name = TestApi.U("UPS"), itemClass = "ups", modelId = upsModel, locationId = room, power = new { ratingKva = 200, phase = 3 } });
         Assert.Equal(200, ups["power"]!["ratingKva"]!.GetValue<double>());
+        var genModel = await api.ModelAsync(make, "generator", "free_standing");
+        var gen = await api.Post("/api/items", new { name = TestApi.U("GEN"), itemClass = "generator", modelId = genModel, locationId = room, power = new { fuelTankL = 1000, fuelUseLPerKwh = 0.3 } });
+        Assert.Equal(0.3, gen["power"]!["fuelUseLPerKwh"]!.GetValue<double>());
+        var bad = await api.Problem(await api.PostRaw("/api/items", new { name = TestApi.U("GEN"), itemClass = "generator", modelId = genModel, locationId = room, power = new { fuelUseLPerKwh = 0 } }), HttpStatusCode.BadRequest);
+        Assert.NotNull(bad["errors"]!["power.fuelUseLPerKwh"]);
         Assert.Equal(3, ups["powerPorts"]!.AsArray().Count);
     }
 

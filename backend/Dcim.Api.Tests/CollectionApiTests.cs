@@ -27,6 +27,27 @@ public class CollectionApiTests(DcimApiFactory factory, SimulatorFixture sim) : 
     private Task<DeviceRead?> PollAsync(long deviceId) =>
         factory.Services.GetRequiredService<PollingService>().PollDeviceAsync(deviceId, Ct);
 
+    [Theory]
+    [InlineData("10.0.0.21", true)]
+    [InlineData(" 10.0.0.21 ", true)]
+    [InlineData("ups-1.dc.local", true)]
+    [InlineData("ups_1", true)]
+    [InlineData("fe80::1", true)]
+    [InlineData("10.0.0.300", false)]
+    [InlineData("10.0.5", false)]
+    [InlineData("10.0.0.5.1", false)]
+    [InlineData("010.0.0.5", false)]
+    [InlineData("10.0.0.5:502", false)]
+    [InlineData("http://10.0.0.5", false)]
+    [InlineData("10.0.0.5/24", false)]
+    [InlineData("bad host!!", false)]
+    public void Address_of_a_device_must_be_able_to_exist(string host, bool valid)
+    {
+        var result = new DeviceWriteValidator().Validate(new DeviceWriteDto(1, "modbus", host, 502, ModbusUnitId: 1));
+        Assert.Equal(valid, result.IsValid);
+        if (!valid) Assert.Equal("Host", Assert.Single(result.Errors).PropertyName);
+    }
+
     [Fact]
     public async Task Modbus_device_template_test_and_poll()
     {

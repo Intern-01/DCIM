@@ -26,6 +26,7 @@ import { Modal } from "@/shared/ui/Modal";
 import { SizeLine } from "@/shared/ui/SizeInputs";
 import { StatusBadge, statusLevel } from "@/shared/ui/Status";
 
+import { FUEL_USE_L_PER_KWH } from "@/modules/visualization/generator";
 import { POWER_CLASSES, SENSOR_POSITIONS, STATUSES, cloneItem, createItem, deleteItem, elevationKey, getItem, getItems, getRackElevation, itemKey, toWrite, updateItem } from "../api";
 import type { CustomValues, Item, RackElevation, RackItem } from "../api";
 import { SHOWN_FIELDS, bodyFrom, fitFor, formFrom, nextForm, sizeOf } from "../itemForm";
@@ -496,9 +497,9 @@ function ItemEditor({ item, defaults, tab: wantedTab, onTab: setTab }: EditorPro
       }
     </Field>
   );
-  const number = (key: TextKey, label: string, errKey: string = key) => (
+  const number = (key: TextKey, label: string, errKey: string = key, usual?: number) => (
     <Field label={label} error={err(errKey)}>
-      {(id) => <TextInput id={id} type="number" step="any" min="0" className="!w-[120px]" placeholder={editing ? undefined : "—"} invalid={Boolean(err(errKey))} {...bind(key)} />}
+      {(id) => <TextInput id={id} type="number" step="any" min="0" className="!w-[120px]" placeholder={usual !== undefined ? String(usual) : editing ? undefined : "—"} invalid={Boolean(err(errKey))} {...bind(key)} />}
     </Field>
   );
 
@@ -568,6 +569,7 @@ function ItemEditor({ item, defaults, tab: wantedTab, onTab: setTab }: EditorPro
           {number("maxWeightKg", "Max weight (kg)", "cabinet.maxWeightKg")}
         </>
       ) : null}
+      {f.itemClass === "crac" ? number("ratingKw", "Cooling (kW)", "power.ratingKw") : null}
       {POWER_CLASSES.includes(f.itemClass) ? (
         <>
           {/* what all power classes have comes first, so it stays in place */}
@@ -587,6 +589,7 @@ function ItemEditor({ item, defaults, tab: wantedTab, onTab: setTab }: EditorPro
           {f.itemClass === "rack_pdu" || f.itemClass === "floor_pdu" ? number("ratingA", "Rating (A)", "power.ratingA") : null}
           {f.itemClass === "ups" || f.itemClass === "generator" ? text("redundancyGroup", "Redundancy group") : null}
           {f.itemClass === "generator" ? number("fuelTankL", "Fuel tank (L)", "power.fuelTankL") : null}
+          {f.itemClass === "generator" ? number("fuelUseLPerKwh", "Fuel use (L/kWh)", "power.fuelUseLPerKwh", FUEL_USE_L_PER_KWH) : null}
           {f.itemClass === "rack_pdu" || f.itemClass === "floor_pdu" ? (
             <Field label="Metered">{(id) => <div><Checkbox id={id} label="Yes" checked={f.metered} onChange={(e) => set("metered", e.target.checked)} /></div>}</Field>
           ) : null}
@@ -817,7 +820,7 @@ function ItemEditor({ item, defaults, tab: wantedTab, onTab: setTab }: EditorPro
   const notes = (
     <Section title="Notes">
       <div className="col-span-2">
-        <TextArea aria-label="Notes" className="asset-notes" placeholder={editing ? undefined : "—"} invalid={Boolean(err("notes"))} {...bind("notes")} />
+        <TextArea aria-label="Notes" className={f.itemClass === "generator" ? "asset-notes asset-notes-low" : "asset-notes"} placeholder={editing ? undefined : "—"} invalid={Boolean(err("notes"))} {...bind("notes")} />
         {err("notes") ? <span className="help-error">{err("notes")}</span> : null}
       </div>
     </Section>

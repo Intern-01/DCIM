@@ -79,6 +79,8 @@ A user with location scopes (`PUT /api/users/{id}/scopes`) sees only those locat
 | POST | `/api/alarm-rules` | admin |
 | PUT | `/api/alarm-rules/{id}` | admin |
 | DELETE | `/api/alarm-rules/{id}` | admin |
+| PATCH | `/api/alarm-rules/bulk` | admin |
+| POST | `/api/alarm-rules/bulk-delete` | admin |
 | POST | `/api/alarm-rules/defaults` | admin |
 | GET | `/api/notification-recipients` | viewer |
 | POST | `/api/notification-recipients` | admin |
@@ -226,7 +228,10 @@ A user with location scopes (`PUT /api/users/{id}/scopes`) sees only those locat
 | GET | `/api/power/trace/{itemId}` | viewer |
 | GET | `/api/power/downstream/{itemId}` | viewer |
 | GET | `/api/power/warnings` | viewer |
-| GET | `/api/power/tree` | viewer |
+| GET | `/api/power/chain` | viewer |
+| GET | `/api/power/racks` | viewer |
+| GET | `/api/power/racks/{rackId}` | viewer |
+| PUT | `/api/power/racks/{rackId}` | editor |
 
 ### Racks
 

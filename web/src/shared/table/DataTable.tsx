@@ -50,9 +50,14 @@ interface DataTableProps<T extends RowData> {
   /** Saves the column chooser's choices in localStorage under this key. */
   storageKey?: string;
   onRowClick?: (row: T) => void;
+  rowClassName?: (row: T) => string | undefined;
   selectedKey?: string | number | null;
   /** Filters and actions at the left of the bar above the table. */
   toolbar?: ReactNode;
+  /** Takes the height of its box: only the rows scroll, the bar above and the pages below stay. */
+  fill?: boolean;
+  /** Name of the table for screen readers. */
+  label?: string;
 }
 
 const PAGE_SIZES = [25, 50, 100, 200];
@@ -106,7 +111,7 @@ export function Pages({ page, pages, onPageChange }: { page: number; pages: numb
 /** Grid table with server paging and sorting, and a column chooser that remembers its choices. */
 export function DataTable<T extends RowData>({
   columns, rows, rowKey, total, page, pageSize, onPageChange, onPageSizeChange, sort, onSortChange,
-  loading, error, emptyLabel = "No records", storageKey, onRowClick, selectedKey, toolbar,
+  loading, error, emptyLabel = "No records", storageKey, onRowClick, rowClassName, selectedKey, toolbar, fill, label,
 }: DataTableProps<T>) {
   const defaults = useMemo(() => Object.fromEntries(columns.filter((c) => c.defaultHidden).map((c) => [c.id, false])), [columns]);
   const [visibility, setVisibility] = useState<ColumnVisibilityState>(() => loadVisibility(storageKey, defaults));
@@ -152,20 +157,26 @@ export function DataTable<T extends RowData>({
   const headers = table.getHeaderGroups()[0]?.headers ?? [];
   const bodyRows = table.getRowModel().rows;
 
+  const choosable = table.getAllLeafColumns().filter((c) => c.getCanHide());
+
   return (
-    <div>
-      <div className="flex flex-wrap items-center gap-2 px-[16px] py-[12px]">
+    <div className={clsx(fill && "flex min-h-0 flex-1 flex-col")}>
+      <div className="flex flex-none flex-wrap items-center gap-2 px-[16px] py-[12px]">
         {toolbar}
-        <span className="toolbar-sep ml-auto" aria-hidden="true" />
-        <ColumnChooser
-          columns={table.getAllLeafColumns().filter((c) => c.getCanHide()).map((c) => ({
-            id: c.id, label: byId.get(c.id)?.label ?? byId.get(c.id)?.header ?? c.id, visible: c.getIsVisible(), onToggle: () => c.toggleVisibility(),
-          }))}
-        />
+        {choosable.length > 0 ? (
+          <>
+            <span className="toolbar-sep ml-auto" aria-hidden="true" />
+            <ColumnChooser
+              columns={choosable.map((c) => ({
+                id: c.id, label: byId.get(c.id)?.label ?? byId.get(c.id)?.header ?? c.id, visible: c.getIsVisible(), onToggle: () => c.toggleVisibility(),
+              }))}
+            />
+          </>
+        ) : null}
       </div>
 
-      <div className="overflow-x-auto" aria-busy={loading || undefined}>
-        <table className="table table-hover">
+      <div className={fill ? "table-scroll" : "overflow-x-auto"} aria-busy={loading || undefined}>
+        <table className={clsx("table table-hover", fill && "table-sticky")} aria-label={label}>
           <thead>
             <tr>
               {headers.map((h) => {
@@ -209,7 +220,7 @@ export function DataTable<T extends RowData>({
               bodyRows.map((row) => (
                 <tr
                   key={row.id}
-                  className={clsx(selectedKey !== null && selectedKey !== undefined && String(selectedKey) === row.id && "selected", onRowClick && "cursor-pointer")}
+                  className={clsx(selectedKey !== null && selectedKey !== undefined && String(selectedKey) === row.id && "selected", onRowClick && "cursor-pointer", rowClassName?.(row.original))}
                   onClick={onRowClick ? () => onRowClick(row.original) : undefined}
                 >
                   {row.getVisibleCells().map((cell) => (
@@ -224,7 +235,7 @@ export function DataTable<T extends RowData>({
         </table>
       </div>
 
-      <div className="flex flex-wrap items-center gap-3 px-[10px] py-2">
+      <div className={clsx("flex flex-wrap items-center gap-3 px-[10px] py-2", fill && "table-pages")}>
         <span>
           {from}–{to} of {total.toLocaleString("en-GB")}
         </span>

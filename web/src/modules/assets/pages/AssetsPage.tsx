@@ -1,6 +1,6 @@
 import { mdiPlus } from "@mdi/js";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router";
 
 import { Workspace } from "@/app/layout/AppLayout";
@@ -12,17 +12,14 @@ import { TextInput } from "@/shared/ui/Field";
 import { Icon } from "@/shared/ui/Icon";
 import { PageHeader } from "@/shared/ui/PageHeader";
 
-import { getItem, getPlacedItems, itemKey } from "../api";
-import { assetTree, keysAbove, toggled, visibleNodes } from "../assetTree";
+import { getItem, itemKey, placedItems } from "../api";
+import { assetTree } from "../assetTree";
 import { AssetList } from "../components/AssetList";
 import { AssetPanel } from "../components/AssetPanel";
 import { AllLocations, AssetTree, AssetTreeLegend } from "../components/AssetTree";
 import type { TabKey } from "../components/ItemTabs";
 import { useAssetPath } from "../useAssetPath";
-
-/** A search opens the racks by itself when it finds no more items than this. */
-const OPEN_RACKS_UP_TO = 300;
-const NOTHING = {};
+import { useTreeFolds } from "../useTreeFolds";
 
 /**
  * Assets: the tree of locations, rows, racks and devices at the left never changes; at the right is the chosen asset.
@@ -68,48 +65,19 @@ export function AssetsPage() {
   }, [searchText]);
 
   // ---- the tree
-  const filters = { search, itemClass: "", status: "", locationId: null };
-  const placed = useQuery({
-    queryKey: ["items", "tree", search],
-    // the answer carries its search: the tree keeps the old one until the new one is there
-    queryFn: async ({ signal }) => ({ ...(await getPlacedItems(filters, signal)), search }),
-    placeholderData: keepPreviousData,
-    meta: { silent: true },
-  });
+  const placed = useQuery({ ...placedItems(search), placeholderData: keepPreviousData });
   const items = useMemo(() => placed.data?.items ?? [], [placed.data]);
   const total = placed.data?.total ?? 0;
   const found = placed.data?.search ?? "";
   const searching = found !== "";
   const tree = useMemo(() => assetTree(items, roots, searching), [items, roots, searching]);
 
-  // The page starts with the rooms; a search starts afresh, and clearing it brings back what was open before.
-  const [opened, setOpened] = useState<Record<string, boolean>>(NOTHING);
-  const [whileSearching, setWhileSearching] = useState<{ search: string; open: Record<string, boolean> }>({ search: "", open: NOTHING });
-  const chosen = !searching ? opened : whileSearching.search === found ? whileSearching.open : NOTHING;
-  const setChosen = (open: Record<string, boolean>) => (searching ? setWhileSearching({ search: found, open }) : setOpened(open));
-  const lines = useMemo(
-    () => visibleNodes(tree, chosen, !searching ? "rooms" : items.length <= OPEN_RACKS_UP_TO ? "all" : "rows"),
-    [tree, chosen, searching, items.length],
-  );
-
   const newInRack = isNew ? Number(params.get("cabinetId")) || null : null;
   const isRack = (rackId: number) => items.some((i) => i.cabinetId === rackId || (i.id === rackId && i.itemClass === "cabinet"));
   const selectedKey = newInRack ? `rack-${newInRack}` : openId === null ? null : isRack(openId) ? `rack-${openId}` : `item-${openId}`;
 
-  // The asset shown at the right has its line in sight in the tree: the lines above it, and its own, are opened once.
-  const revealed = useRef<string | null>(null);
   const ready = Boolean(placed.data && locations.data) && !placed.isPlaceholderData;
-  useEffect(() => {
-    if (selectedKey === null || !ready) return;
-    const wanted = `${found}|${selectedKey}`;
-    if (revealed.current === wanted) return;
-    const above = keysAbove(tree, selectedKey);
-    if (!above) return;
-    revealed.current = wanted;
-    // oxlint-disable-next-line react/set-state-in-effect -- once per chosen asset, when the tree that holds it has arrived
-    setChosen({ ...chosen, ...Object.fromEntries([...above, selectedKey].map((k) => [k, true])) });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedKey, tree, ready, found]);
+  const { lines, toggle } = useTreeFolds({ tree, found, count: items.length, selectedKey, ready });
 
   // a new item goes into the rack that is open
   const openAsset = useQuery({ queryKey: itemKey(openId ?? 0), queryFn: ({ signal }) => getItem(openId!, signal), enabled: openId !== null, meta: { silent: true } });
@@ -156,7 +124,7 @@ export function AssetsPage() {
               {empty ? (
                 <div className="table-empty">{empty}</div>
               ) : (
-                <AssetTree lines={lines} selectedKey={selectedKey} onToggle={(node, open) => setChosen(toggled(chosen, node, open))} />
+                <AssetTree lines={lines} selectedKey={selectedKey} onToggle={toggle} />
               )}
             </div>
           </Box>

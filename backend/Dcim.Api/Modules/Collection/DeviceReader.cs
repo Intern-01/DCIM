@@ -94,6 +94,7 @@ public static class EnumLabels
         ["ups_mode"] = new() { [1] = "Online", [2] = "On battery", [3] = "Bypass" },
         ["gen_status"] = new() { [0] = "Stopped", [1] = "Running" },
         ["gen_mode"] = new() { [0] = "Off", [1] = "Manual", [2] = "Auto" },
+        ["gen_ats_position"] = new() { [1] = "Mains", [2] = "Generator" },
         ["crac_status"] = new() { [0] = "Off", [1] = "On" },
     };
 

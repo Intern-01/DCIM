@@ -794,11 +794,13 @@
     gap: 10px 14px;
   }
   .form-horizontal > label,
+  .form-horizontal > fieldset > label,
   .control-label {
     color: var(--color-ink);
     font-weight: 700;
   }
-  .form-horizontal > label {
+  .form-horizontal > label,
+  .form-horizontal > fieldset > label {
     padding-top: 6px;
     text-align: right;
     line-height: 1.3;
@@ -1557,21 +1559,80 @@
   .table-card .info > thead {
     display: none;
   }
-  /* a device connection: device and polling, protocol, and below them what the model reads */
-  .connect-form {
+  /* pop-up of a device connection: two boxes in one row, and the settings that are seldom changed */
+  .connect-pair,
+  .connect-secret {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-    align-items: start;
-    gap: 14px 18px;
-    padding: 14px;
+    grid-template-columns: minmax(0, 1fr) 130px;
+    gap: 10px;
   }
-  .connect-column {
-    display: grid;
-    gap: 14px;
-    min-width: 0;
+  .connect-secret {
+    grid-template-columns: 110px minmax(0, 1fr);
+  }
+  .connect-port {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-weight: 700;
+  }
+  .connect-label {
+    padding-top: 6px;
+    text-align: right;
   }
   .connect-readings {
+    padding-top: 6px;
+  }
+  .connect-more {
+    display: inline-flex;
     grid-column: 1 / -1;
+    justify-self: start;
+    align-items: center;
+    gap: 4px;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: var(--color-primary);
+    font: inherit;
+    cursor: pointer;
+  }
+  /* a connected device has two tabs; the pop-up keeps its height when the other one is chosen */
+  .connect-tabs {
+    margin: -15px -15px 15px;
+  }
+  .connect-form {
+    min-height: 356px;
+  }
+  .reading-pick {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto 84px;
+    gap: 6px;
+  }
+  .reading-pair {
+    display: grid;
+    grid-template-columns: 110px minmax(0, 1fr);
+    gap: 10px;
+  }
+  .reading-pair > label {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 8px;
+    font-weight: 700;
+  }
+  .reading-pair > label > input {
+    width: 110px;
+  }
+  .connect-form label > input {
+    font-weight: 400;
+  }
+  /* what every device in a rack reads, name and value next to each other */
+  .rack-readings {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0 18px;
+  }
+  .rack-readings > span {
+    white-space: nowrap;
   }
   .tree-cell {
     display: flex;
@@ -1617,8 +1678,24 @@
     display: inline-flex;
     align-items: center;
   }
+  .legend-toggle {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    width: 100%;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--color-primary);
+    font-size: 13px;
+    cursor: pointer;
+  }
+  .legend-toggle:hover {
+    text-decoration: underline;
+  }
   .asset-legend {
     display: grid;
+    margin-top: 6px;
     grid-template-columns: repeat(3, auto);
     justify-content: space-between;
     gap: 3px 8px;
@@ -2145,6 +2222,11 @@
     margin: 2px 0;
     resize: vertical;
   }
+  /* a generator has one hardware line more than the others */
+  .asset-form .asset-notes-low {
+    height: clamp(34px, 100vh - 734px, 64px);
+    min-height: 34px;
+  }
   .asset-form .view .asset-notes {
     height: auto;
     min-height: 0;
@@ -2442,13 +2524,89 @@
   .view input[type="date"]::-webkit-calendar-picker-indicator {
     display: none;
   }
-  /* ---------- power ---------- */
-  .tree-table td {
+  /* ---------- power, and monitoring in the same layout ---------- */
+  .power-side .asset-tree {
+    padding-bottom: 0;
+  }
+  .power-side .loc-name {
     padding-top: 4px;
     padding-bottom: 4px;
   }
-  .tree-table tbody tr {
-    cursor: pointer;
+  .power-all {
+    flex: none;
+    border-top: 1px solid var(--color-line-soft);
+    border-bottom: 1px solid var(--color-line-soft);
+  }
+  /* the box at the right fills the height of the screen, its table scrolls inside it */
+  .power-fill {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    min-width: 0;
+    min-height: 0;
+  }
+  .power-warnings {
+    display: flex;
+    flex: none;
+    flex-direction: column;
+    max-height: 40%;
+  }
+  .power-table td {
+    height: 32px;
+    padding-top: 2px;
+    padding-bottom: 2px;
+  }
+  .power-load td {
+    height: 28px;
+  }
+  .power-table .actions .btn-sm {
+    height: 26px;
+  }
+  .power-table .actions .btn + .btn {
+    margin-left: 6px;
+  }
+  .power-title {
+    display: inline-flex;
+    align-items: center;
+    gap: 12px;
+  }
+  .power-from {
+    margin-left: 8px;
+    color: var(--color-muted);
+    font-size: 15px;
+    font-weight: 400;
+  }
+  .power-title > .power-from {
+    margin-left: 0;
+  }
+  .power-path {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0 6px;
+  }
+  .power-devices {
+    margin-top: 14px;
+  }
+  .power-pair {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+  .power-pick {
+    height: 27px;
+    padding-top: 0;
+    padding-bottom: 0;
+  }
+  .power-pick + .power-pick {
+    margin-top: 4px;
+  }
+  .power-none,
+  .power-note {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    min-height: 30px;
   }
   .tree-toggle {
     display: inline-flex;
@@ -2719,46 +2877,88 @@
   }
 }
 
-/* Reports › Rack elevation: only the sheets are printed, one rack per page, no app frame. */
+/* ---------------------------------------------------------------- reports and events: each fills the screen and scrolls inside its box */
+@layer components {
+  .report-body {
+    display: flex;
+    flex: 1;
+    gap: 15px;
+    min-height: 0;
+  }
+  .report-table {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    min-height: 0;
+  }
+  .table-scroll {
+    flex: 1;
+    min-height: 0;
+    overflow: auto;
+  }
+  .table-pages {
+    flex: none;
+    border-top: 1px solid var(--color-line);
+  }
+  .report-chart {
+    flex: 1 1 240px;
+    min-height: 200px;
+  }
+  .report-figures {
+    flex: 0 1 auto;
+    max-height: 45%;
+    overflow: auto;
+    border-top: 1px solid var(--color-line);
+  }
+  .report-key {
+    display: inline-block;
+    width: 10px;
+    height: 10px;
+    margin-right: 8px;
+  }
+  /* the sheets of a print, one rack on each page: made when they are asked for, and only on paper */
+  .print-sheets {
+    display: none;
+  }
+}
 @media print {
   @page {
     size: A4 landscape;
     margin: 10mm;
   }
-  html,
-  body,
-  #root {
+  body:has(> .print-sheets) {
     height: auto !important;
     overflow: visible !important;
     background: #fff !important;
   }
-  .topbar,
-  .statusbar,
-  .content-header,
-  .no-print {
-    display: none !important;
-  }
-  #root > div,
-  main,
-  main > div {
-    display: block !important;
-    min-width: 0 !important;
+  html:has(.print-sheets) {
     height: auto !important;
     overflow: visible !important;
-    padding: 0 !important;
   }
-  .print-area {
-    display: block !important;
+  body:has(> .print-sheets) > :not(.print-sheets) {
+    display: none !important;
+  }
+  body > .print-sheets {
+    display: block;
+    print-color-adjust: exact;
   }
   .print-sheet {
     break-inside: avoid;
     break-after: page;
-    border: 0 !important;
-    box-shadow: none !important;
-    margin: 0 !important;
   }
   .print-sheet:last-child {
     break-after: auto;
+  }
+  .print-sheet > header {
+    display: flex;
+    align-items: baseline;
+    gap: 14px;
+    margin-bottom: 8px;
+  }
+  .print-sheet h3 {
+    margin: 0;
+    font-size: 18px;
+    font-weight: 700;
   }
 }
 

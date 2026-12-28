@@ -19,56 +19,6 @@ export function ItemLink({ id, name }: { id: number; name: string }) {
   );
 }
 
-/** Every path from the item up to the top of the chain, one block per feed. */
-export function TraceTable({ itemId }: { itemId: number }) {
-  const trace = useQuery({ queryKey: [...POWER_KEY, "trace", itemId], queryFn: ({ signal }) => getTrace(itemId, signal) });
-  const paths = trace.data?.paths ?? [];
-  return (
-    <table className="table table-bordered">
-      <thead>
-        <tr>
-          <th className="w-[52px]">Feed</th>
-          <th>Item</th>
-          <th>Class</th>
-          <th>Outlet → inlet</th>
-        </tr>
-      </thead>
-      <tbody>
-        {paths.length === 0 ? (
-          <tr>
-            <td colSpan={4} className="table-empty">
-              {trace.isPending ? "Loading…" : "No upstream link"}
-            </td>
-          </tr>
-        ) : null}
-        {paths.map((p, pi) => (
-          <Fragment key={pi}>
-            {p.hops.slice(1).map((h, hi) => (
-              <tr key={`${pi}-${hi}`}>
-                {hi === 0 ? (
-                  <td rowSpan={p.hops.length - 1} className="align-top font-semibold">
-                    {p.feed}
-                    {p.planned ? (
-                      <div className="mt-1">
-                        <StatusBadge status="planned" />
-                      </div>
-                    ) : null}
-                  </td>
-                ) : null}
-                <td>
-                  <ItemLink id={h.itemId} name={h.name} />
-                </td>
-                <td>{classLabel(h.itemClass)}</td>
-                <td>{h.sourcePortName || h.loadPortName ? `${h.sourcePortName ?? "—"} → ${h.loadPortName ?? "—"}` : "—"}</td>
-              </tr>
-            ))}
-          </Fragment>
-        ))}
-      </tbody>
-    </table>
-  );
-}
-
 /** The way the power comes, one line per feed: the nearest source first, the top of the chain last. */
 export function TraceLines({ itemId }: { itemId: number }) {
   const trace = useQuery({ queryKey: [...POWER_KEY, "trace", itemId], queryFn: ({ signal }) => getTrace(itemId, signal) });
@@ -104,11 +54,17 @@ export function TraceLines({ itemId }: { itemId: number }) {
   );
 }
 
-/** What a source feeds: totals and the racks, with the racks that lose every feed if it fails. */
+/** What the last column asks, by the class of the source. */
+const IF_IT_FAILS: Record<string, string> = { ups: "If UPS fails", floor_pdu: "If floor PDU fails", rack_pdu: "If rack PDU fails" };
+
+/**
+ * What a source feeds: totals and the racks, with the racks that lose every feed if it fails.
+ * A generator stands by for the mains and feeds both sides, so every rack would say the same: only the racks are listed.
+ */
 export function DownstreamTables({ itemId, onRoom, compact, currentRoomId }: {
   itemId: number;
   onRoom?: (locationId: number) => void;
-  /** Narrow panel: rooms as a short list above the racks, no Room and Items columns. */
+  /** Narrow panel: only how many devices are affected and the racks; the rooms as a short list when there is another one than the room on screen. */
   compact?: boolean;
   /** The room on screen (compact): its row is not a link. */
   currentRoomId?: number;
@@ -121,15 +77,18 @@ export function DownstreamTables({ itemId, onRoom, compact, currentRoomId }: {
     racks: d!.racks.filter((r) => r.locationId === id).length,
   }));
   const lost = d?.items.filter((i) => i.losesPower && i.budgetW !== null).length ?? 0;
-  const loads = d?.items.filter((i) => i.budgetW !== null).length ?? 0;
+  const standby = d?.itemClass === "generator";
+  const devices = d?.items.filter((i) => i.budgetW !== null).length ?? 0;
   return (
     <>
-      <InfoTable>
-        <InfoRow label="Loads">{d ? loads : "—"}</InfoRow>
-        <InfoRow label="Budget">{d ? kw(d.budgetW) : "—"}</InfoRow>
-        <InfoRow label="Lost if it fails">{d ? `${lost} loads, ${kw(d.budgetLostW)}` : "—"}</InfoRow>
-      </InfoTable>
-      {compact && rooms.length > 0 ? (
+      {compact && standby ? null : (
+        <InfoTable head={!compact}>
+          {compact ? null : <InfoRow label="Devices">{d ? devices : "—"}</InfoRow>}
+          {compact ? null : <InfoRow label="Budget">{d ? kw(d.budgetW) : "—"}</InfoRow>}
+          {standby ? null : <InfoRow label="Devices affected">{d ? (compact || lost === 0 ? lost : `${lost} (${kw(d.budgetLostW)})`) : "—"}</InfoRow>}
+        </InfoTable>
+      )}
+      {compact && rooms.some((r) => r.id !== currentRoomId) ? (
         <table className="table">
           <thead>
             <tr>
@@ -160,9 +119,9 @@ export function DownstreamTables({ itemId, onRoom, compact, currentRoomId }: {
           <tr>
             <th>Rack</th>
             {compact ? null : <th>Room</th>}
-            <th>Feed</th>
-            {compact ? null : <th className="num">Items</th>}
-            <th>If it fails</th>
+            {standby ? null : <th>Feed</th>}
+            {compact && !standby ? null : <th className="num">Items</th>}
+            {standby ? null : <th>{IF_IT_FAILS[d?.itemClass ?? ""] ?? "If it fails"}</th>}
           </tr>
         </thead>
         <tbody>
@@ -189,9 +148,9 @@ export function DownstreamTables({ itemId, onRoom, compact, currentRoomId }: {
                   )}
                 </td>
               )}
-              <td>{r.feeds.join(" + ")}</td>
-              {compact ? null : <td className="num">{r.items}</td>}
-              <td>{r.losesPower ? <StatusBadge level="crit">Down</StatusBadge> : <StatusBadge level="ok">Other feed</StatusBadge>}</td>
+              {standby ? null : <td>{r.feeds.join(", ")}</td>}
+              {compact && !standby ? null : <td className="num">{r.items}</td>}
+              {standby ? null : <td>{r.losesPower ? <StatusBadge level="crit">Power off</StatusBadge> : <StatusBadge level="ok">Power on</StatusBadge>}</td>}
             </tr>
           ))}
         </tbody>

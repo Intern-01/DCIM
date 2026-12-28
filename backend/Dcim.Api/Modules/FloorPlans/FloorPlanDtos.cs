@@ -93,6 +93,9 @@ public record SceneEnvironmentDto(double? AvgTempC, double? MaxTempC, double? Av
 public record SceneSensorDto(long? CabinetId, string? CabinetName, string? SensorPosition, double X, double Y, double HeightM,
     double? TemperatureC, double? HumidityPct, DateTime? Ts);
 
+/// <summary>What a UPS, generator or floor PDU can deliver, or a cooling unit can take away (kW), and the group that covers for it.</summary>
+public record SceneRatingDto(double? Kva, double? Kw, string? RedundancyGroup, double? FuelTankL, double? FuelUseLPerKwh);
+
 public record SceneObjectDto
 {
     public long Id { get; init; }
@@ -120,6 +123,7 @@ public record SceneObjectDto
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public SceneRackDto? Rack { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public SceneSensorDto? Sensor { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public List<LiveValueDto>? Values { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public SceneRatingDto? Rating { get; init; }
 }
 
 /// <summary>A door in a wall or a gate in a fence: <c>side</c> top, bottom, left or right; <c>atM</c> is its middle, along that side from the left or top; <c>opens</c> in or out.</summary>
