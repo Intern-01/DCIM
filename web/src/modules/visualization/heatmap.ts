@@ -13,6 +13,9 @@ export interface HeatPoint {
 
 export type HeatmapKind = "off" | "temperature" | "humidity";
 
+/** Where the heat map is drawn in the 3D view: on the floor, or as a slice through the air, lying flat or standing upright. */
+export type HeatOn = "floor" | "flat" | "upright";
+
 /** Colour scale of a heat map, low to high. */
 export type HeatStops = ReadonlyArray<{ at: number; color: string }>;
 
@@ -56,9 +59,19 @@ export function heatAt(points: ReadonlyArray<HeatPoint>, zones: ReadonlyArray<He
 
 type HeatObject = Pick<SceneObject, "sensor"> & Partial<Pick<SceneObject, "id" | "rack" | "gridCol" | "gridRow" | "footprintCols" | "footprintRows">>;
 
+/** A reading with the height of its sensor above the floor, in metres. */
+export interface AirReading extends HeatPoint {
+  heightM: number;
+}
+
 /** The readings of one kind in a room, each at its sensor. Pass the racks too: they tell which way the sensors on them face. */
 export function heatPoints(objects: ReadonlyArray<HeatObject>, kind: HeatmapKind): HeatPoint[] {
-  const points: HeatPoint[] = [];
+  return airReadings(objects, kind).map((p): HeatPoint => (p.faces ? { x: p.x, y: p.y, value: p.value, faces: p.faces } : { x: p.x, y: p.y, value: p.value }));
+}
+
+/** The same readings with the height of each sensor; one with no mounting height counts as 1.5 m up, where the 3D view draws it. */
+export function airReadings(objects: ReadonlyArray<HeatObject>, kind: HeatmapKind): AirReading[] {
+  const points: AirReading[] = [];
   if (kind === "off") return points;
   const middles = new Map<number, { x: number; y: number }>();
   for (const o of objects) {
@@ -72,9 +85,140 @@ export function heatPoints(objects: ReadonlyArray<HeatObject>, kind: HeatmapKind
     const { x, y } = o.sensor;
     const middle = o.sensor.cabinetId == null ? undefined : middles.get(o.sensor.cabinetId);
     const out = middle ? Math.hypot(x - middle.x, y - middle.y) : 0;
-    points.push(middle && out > 0.01 ? { x, y, value, faces: { x: (x - middle.x) / out, y: (y - middle.y) / out } } : { x, y, value });
+    const heightM = o.sensor.heightM > 0 ? o.sensor.heightM : 1.5;
+    points.push(middle && out > 0.01 ? { x, y, value, faces: { x: (x - middle.x) / out, y: (y - middle.y) / out }, heightM } : { x, y, value, heightM });
   }
   return points;
+}
+
+/** A step up counts this many times the same step along the floor: air lies in layers, and changes far less along an aisle. */
+const UP_WEIGHT = 3;
+
+/**
+ * The value in the air at a spot (tile coordinates) and a height (metres): the sensors weighted by distance like `idwAt`, with
+ * the difference in height counted too. An estimate between sensors, not a flow calculation. `points` is not empty.
+ */
+export function airAt(points: ReadonlyArray<AirReading>, x: number, y: number, heightM: number, tileM: number, soften = 0.7): number {
+  let sum = 0;
+  let weights = 0;
+  for (const p of points) {
+    const up = ((p.heightM - heightM) * UP_WEIGHT) / tileM;
+    const d2 = (p.x - x) ** 2 + (p.y - y) ** 2 + up * up + soften * soften;
+    let w = 1 / (d2 * d2);
+    if (p.faces) {
+      const away = Math.hypot(x - p.x, y - p.y);
+      const ahead = away < 1e-3 ? 1 : (1 + ((x - p.x) * p.faces.x + (y - p.y) * p.faces.y) / away) / 2;
+      w *= 0.02 + 0.98 * ahead * ahead;
+    }
+    sum += w * p.value;
+    weights += w;
+  }
+  return sum / weights;
+}
+
+/** A cut through the air of a room: lying flat at a height, or standing upright across the room at a distance from its left edge. */
+export type SliceCut = { on: "flat"; heightM: number } | { on: "upright"; acrossM: number };
+
+/** How high an upright slice stands. */
+export const SLICE_TOP_M = 2.6;
+
+/**
+ * The values on a slice, as numbers row by row (null where the zone has no sensor). A flat slice has a row per line of tiles,
+ * top of the plan first; an upright one runs along the room's rows and has its highest line first. `scale` cells per tile.
+ */
+export function sliceValues(points: ReadonlyArray<AirReading>, grid: { cols: number; rows: number; tileSizeM: number }, cut: SliceCut, zones: ReadonlyArray<HeatZone> = [], scale = 2): { width: number; height: number; values: Array<number | null> } | null {
+  if (points.length === 0) return null;
+  const near = sensorsNear(points, zones) as (x: number, y: number) => ReadonlyArray<AirReading>;
+  const tile = grid.tileSizeM;
+  const values: Array<number | null> = [];
+  const at = (x: number, y: number, heightM: number) => {
+    const sensors = near(x, y);
+    values.push(sensors.length === 0 ? null : airAt(sensors, x, y, heightM, tile));
+  };
+  if (cut.on === "flat") {
+    const [width, height] = [grid.cols * scale, grid.rows * scale];
+    for (let r = 0; r < height; r++) for (let c = 0; c < width; c++) at((c + 0.5) / scale, (r + 0.5) / scale, cut.heightM);
+    return { width, height, values };
+  }
+  const [width, height] = [grid.rows * scale, Math.max(2, Math.round((SLICE_TOP_M / tile) * scale))];
+  for (let r = 0; r < height; r++) for (let c = 0; c < width; c++) at(cut.acrossM / tile, (c + 0.5) / scale, (1 - (r + 0.5) / height) * SLICE_TOP_M);
+  return { width, height, values };
+}
+
+/** A slice painted in the colours of the heat map's scale; clear where nothing is known. Null without a 2D canvas (tests) or without sensors. */
+export function sliceCanvas(points: ReadonlyArray<AirReading>, grid: { cols: number; rows: number; tileSizeM: number }, cut: SliceCut, stops: HeatStops, zones: ReadonlyArray<HeatZone> = []): HTMLCanvasElement | null {
+  const slice = sliceValues(points, grid, cut, zones, cut.on === "flat" ? Math.min(2, heatScale(grid.cols, grid.rows)) : heatScale(grid.cols, grid.rows));
+  if (!slice) return null;
+  const canvas = document.createElement("canvas");
+  canvas.width = slice.width;
+  canvas.height = slice.height;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return null;
+  const image = ctx.createImageData(slice.width, slice.height);
+  slice.values.forEach((v, i) => {
+    if (v === null) return;
+    const hex = stopColor(stops, v);
+    image.data.set([parseInt(hex.slice(1, 3), 16), parseInt(hex.slice(3, 5), 16), parseInt(hex.slice(5, 7), 16), 255], i * 4);
+  });
+  ctx.putImageData(image, 0, 0);
+  // The sheet is drawn finer than the values, so the lines of equal value on it are thin and smooth.
+  const fine = document.createElement("canvas");
+  fine.width = slice.width * SLICE_FINE;
+  fine.height = slice.height * SLICE_FINE;
+  const pen = fine.getContext("2d");
+  if (!pen) return canvas;
+  pen.imageSmoothingEnabled = true;
+  pen.drawImage(canvas, 0, 0, fine.width, fine.height);
+  const low = stops[0]!.at;
+  const lines = contourMask(slice.values, slice.width, slice.height, SLICE_FINE, low, (stops[stops.length - 1]!.at - low) / CONTOURS || 1);
+  const picture = pen.getImageData(0, 0, fine.width, fine.height);
+  lines.forEach((on, i) => {
+    if (!on || picture.data[i * 4 + 3] === 0) return;
+    for (let k = 0; k < 3; k++) picture.data[i * 4 + k] = Math.round(picture.data[i * 4 + k]! * 0.45 + 255 * 0.55);
+  });
+  pen.putImageData(picture, 0, 0);
+  return fine;
+}
+
+/** A slice's picture has this many pixels along each value, and this many lines of equal value across the scale. */
+const SLICE_FINE = 4;
+const CONTOURS = 10;
+
+/**
+ * Lines of equal value over a slice, for a picture `fine` times as fine as its values: 1 where a line runs. A line runs
+ * wherever the value, read smoothly between its neighbours, passes `low` plus a whole number of `step`. No line where
+ * nothing is known.
+ */
+export function contourMask(values: ReadonlyArray<number | null>, width: number, height: number, fine: number, low: number, step: number): Uint8Array {
+  const [w, h] = [width * fine, height * fine];
+  const UNKNOWN = -32768;
+  const band = new Int16Array(w * h);
+  for (let y = 0; y < h; y++) {
+    const fy = Math.min(height - 1, Math.max(0, (y + 0.5) / fine - 0.5));
+    const [y0, y1] = [Math.floor(fy), Math.min(height - 1, Math.floor(fy) + 1)];
+    for (let x = 0; x < w; x++) {
+      const fx = Math.min(width - 1, Math.max(0, (x + 0.5) / fine - 0.5));
+      const [x0, x1] = [Math.floor(fx), Math.min(width - 1, Math.floor(fx) + 1)];
+      const [a, b, c, d] = [values[y0 * width + x0], values[y0 * width + x1], values[y1 * width + x0], values[y1 * width + x1]];
+      if (a == null || b == null || c == null || d == null) {
+        band[y * w + x] = UNKNOWN;
+        continue;
+      }
+      const [tx, ty] = [fx - x0, fy - y0];
+      band[y * w + x] = Math.floor(((a * (1 - tx) + b * tx) * (1 - ty) + (c * (1 - tx) + d * tx) * ty - low) / step);
+    }
+  }
+  const mask = new Uint8Array(w * h);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const here = band[y * w + x]!;
+      if (here === UNKNOWN) continue;
+      const right = x + 1 < w ? band[y * w + x + 1]! : here;
+      const down = y + 1 < h ? band[(y + 1) * w + x]! : here;
+      if ((right !== UNKNOWN && right !== here) || (down !== UNKNOWN && down !== here)) mask[y * w + x] = 1;
+    }
+  }
+  return mask;
 }
 
 /**

@@ -165,6 +165,7 @@ A user with location scopes (`PUT /api/users/{id}/scopes`) sees only those locat
 | PUT | `/api/floorplans/{roomId}` | admin |
 | GET | `/api/floorplans/{roomId}/scene` | viewer |
 | GET | `/api/floorplans/{roomId}/rack-fronts` | viewer |
+| GET | `/api/floorplans/{roomId}/find?search=` (racks on the plan that hold what was searched for, from 2 letters: asset name, make, model, serial number, asset tag, IP address, host name, customer. `cabinetId`, `count`, `models`: list of `{ name, count }`: a model or a customer with its count, or the name of one asset) | viewer |
 | GET | `/api/floorplans/{roomId}/unplaced` | viewer |
 | POST | `/api/floorplans/{roomId}/placements` | editor |
 | PATCH | `/api/floorplans/{roomId}/placements/{itemId}` | editor |
@@ -172,7 +173,7 @@ A user with location scopes (`PUT /api/users/{id}/scopes`) sees only those locat
 | DELETE | `/api/floorplans/{roomId}/placements/{itemId}` | editor |
 | PUT | `/api/items/{id}/placement` | editor |
 | PATCH | `/api/floorplans/{roomId}/vents` (`add`, `remove`: lists of `{ col, row }`) | editor |
-| POST | `/api/floorplans/{roomId}/areas` (`name`, `leftM`, `topM`, `lengthM`, `widthM`, `boundary`: wall / fence / none, `rotationDeg`: 0 / 90 / 180 / 270, `doors`: list of `{ side, atM, widthM, opens }`) | editor |
+| POST | `/api/floorplans/{roomId}/areas` (`name`, `leftM`, `topM`, `lengthM`, `widthM`, `boundary`: wall / fence / none, `rotationDeg`: 0 / 90 / 180 / 270, `doors`: list of `{ side, atM, widthM, opens }`, `fittings`: list of `{ kind, acrossM, downM, rotationDeg }`, kept as they are when left out) | editor |
 | PUT | `/api/floorplans/{roomId}/areas/{areaId}` (the whole area with its doors) | editor |
 | DELETE | `/api/floorplans/{roomId}/areas/{areaId}` | editor |
 | POST | `/api/floorplans/{roomId}/background` | admin |
@@ -228,6 +229,7 @@ A user with location scopes (`PUT /api/users/{id}/scopes`) sees only those locat
 | GET | `/api/power/sources` | viewer |
 | GET | `/api/power/trace/{itemId}` | viewer |
 | GET | `/api/power/downstream/{itemId}` | viewer |
+| GET | `/api/power/path/{itemId}` (what feeds a rack or unit and what it feeds, as far as the racks: `nodes` with `side` up / down and `feeds`, `lines` with `fromId`, `toId`, `feed`) | viewer |
 | GET | `/api/power/warnings` | viewer |
 | GET | `/api/power/chain` | viewer |
 | GET | `/api/power/racks` | viewer |

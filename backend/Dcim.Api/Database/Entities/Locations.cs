@@ -57,7 +57,6 @@ public class Row : Entity
 {
     public long RoomId { get; set; }
     public string Name { get; set; } = "";
-    public string AisleType { get; set; } = "none";        // hot | cold | none
 }
 
 /// <summary>A part of a room on its floor plan (a hall, a UPS room, a yard), in metres from the top-left corner.</summary>
@@ -75,6 +74,8 @@ public class FloorArea : Entity
     public int RotationDeg { get; set; }
     /// <summary>JSON array of its doors: side, atM (middle of the door along that side, from the left or top), widthM, opens (jsonb).</summary>
     public string Doors { get; set; } = "[]";
+    /// <summary>JSON array of what stands in the area and is no asset: kind, acrossM and downM (its middle, from the left and top of the area), rotationDeg (jsonb).</summary>
+    public string Fittings { get; set; } = "[]";
 }
 
 [Table("floor_plans")]

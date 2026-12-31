@@ -39,12 +39,13 @@ const VIEWS: ReadonlyArray<{ value: View; label: string }> = [
 
 const unit = (value: number | null | undefined, suffix: string) => (value === null || value === undefined ? null : `${formatNumber(value, value % 1 ? 1 : 0)} ${suffix}`);
 
-/** The readings worth a line in the summary, by the role of the point. */
-const READINGS: Record<string, string> = {
-  pdu_kw: "Power now", ups_output_kw: "Power now", gen_output_kw: "Power now", ups_load_pct: "Load", ups_battery_pct: "Battery", ups_battery_temp: "Battery temp", gen_fuel_pct: "Fuel", gen_engine_temp: "Engine temp", gen_run_hours: "Run hours", ups_input_v: "Input voltage",
-  server_power_w: "Power now", server_inlet_temp: "Inlet temp", server_cpu_temp: "CPU temp",
-  temperature: "Temperature", humidity: "Humidity", crac_supply_temp: "Supply air", crac_return_temp: "Return air", crac_fan_pct: "Fan speed", crac_cooling_pct: "Cooling output",
-};
+/** The readings worth a line in the summary, by the role of the point. A line is called what the reading itself is called, as on Monitoring. */
+const POWER_NOW = ["pdu_kw", "ups_output_kw", "gen_output_kw", "server_power_w"];
+const READINGS: ReadonlyArray<string> = [
+  ...POWER_NOW, "ups_load_pct", "ups_battery_pct", "ups_battery_temp", "gen_fuel_pct", "gen_engine_temp", "gen_run_hours", "ups_input_v",
+  "server_inlet_temp", "server_cpu_temp",
+  "temperature", "humidity", "crac_supply_temp", "crac_return_temp", "crac_fan_pct", "crac_cooling_pct",
+];
 /** Figures of a rack in its summary, and what they are called there; the others are under Power. */
 const RACK_FIGURES: Record<string, string> = { "U used": "U used", Free: "Free", "Power actual": "Power", "Inlet max": "Temperature", Weight: "Weight" };
 
@@ -52,7 +53,7 @@ function Summary({ item, rack }: { item: Item; rack: RackSummary | undefined }) 
   const thresholds = useSystemThresholds();
   const isRack = item.itemClass === "cabinet";
   const points = useQuery({ queryKey: ["points", "item", item.id], queryFn: ({ signal }) => getItemPoints(item.id, signal), enabled: !isRack, refetchInterval: 15_000, meta: { silent: true } });
-  const readings = (points.data ?? []).filter((p) => p.enabled && READINGS[p.role] && p.lastValue !== null);
+  const readings = (points.data ?? []).filter((p) => p.enabled && READINGS.includes(p.role) && p.lastValue !== null);
   const p = item.power;
   const spot = uRange(item) || (item.zeroUSide ? `${humanize(item.zeroUSide)} side` : item.sensorPosition && item.cabinetId ? humanize(item.sensorPosition) : "");
   const rows: Fact[] = [
@@ -61,8 +62,8 @@ function Summary({ item, rack }: { item: Item; rack: RackSummary | undefined }) 
     { label: "Model", value: [item.makeName, item.modelName].filter(Boolean).join(" ") },
     { label: "Position", value: item.cabinetId ? [item.cabinetName, spot].filter(Boolean).join(", ") : null },
     { label: item.itemClass === "crac" ? "Cooling capacity" : "Rating", value: [unit(p?.ratingKva, "kVA"), unit(p?.ratingKw, "kW"), unit(p?.ratingA, "A")].filter(Boolean).join(" / ") },
-    ...readings.map((r) => ({ label: READINGS[r.role]!, value: formatValue(r.lastValue, r.unit, r.unit === "%" || r.unit === "W" || r.unit === "h" ? 0 : 1) })),
-    { label: "Budgeted power", value: isRack || readings.some((r) => READINGS[r.role] === "Power now") ? null : unit(item.budgetedW, "W") },
+    ...readings.map((r) => ({ label: r.name, value: formatValue(r.lastValue, r.unit, r.unit === "%" || r.unit === "W" || r.unit === "h" ? 0 : 1) })),
+    { label: "Budgeted power", value: isRack || readings.some((r) => POWER_NOW.includes(r.role)) ? null : unit(item.budgetedW, "W") },
     { label: "Serial number", value: item.serialNo },
   ];
   return <FactsTable label="Summary" rows={rows} />;

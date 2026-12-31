@@ -31,6 +31,7 @@ export const DEFAULT_THRESHOLDS = {
   inletTempC: { warn: 25, crit: 27 },
   powerPct: { warn: 80, crit: 95 },
   uUsedPct: { warn: 70, crit: 90 },
+  weightPct: { warn: 80, crit: 95 },
 } satisfies Record<string, Thresholds>;
 
 /** Air leaving the back of a rack and open air are meant to be warm: their own limits, the same as the default alarm rules (DefaultRules.cs). */

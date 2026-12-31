@@ -95,7 +95,7 @@ public static class EnumLabels
         ["gen_status"] = new() { [0] = "Stopped", [1] = "Running" },
         ["gen_mode"] = new() { [0] = "Off", [1] = "Manual", [2] = "Auto" },
         ["gen_ats_position"] = new() { [1] = "Mains", [2] = "Generator" },
-        ["crac_status"] = new() { [0] = "Off", [1] = "On" },
+        ["crac_status"] = new() { [0] = "Stopped", [1] = "Running" },
     };
 
     public static string? For(string role, double value)

@@ -18,7 +18,7 @@ const A01 = {
   id: 13, name: "A01", itemClass: "cabinet", status: "installed", makeName: "APC", modelName: "NetShelter", customer: null,
   gridCol: 2, gridRow: 1, rotationDeg: 0, footprintCols: 1, footprintRows: 2, widthMm: 600, depthMm: 1200, heightMm: 1991, tiles: "C2–C3",
   commStatus: "none", alarm: { state: "none", count: 0 },
-  rack: { totalU: 42, usedU: 10, usedPct: 23.8, budgetedKw: 1.5, measuredKw: 4.2, powerLimitKw: 6, budgetPct: 25, measuredPct: 70, maxInletTempC: 23.9, rowName: "A", aisleType: null, itemCount: 11, sensorCount: 1 },
+  rack: { totalU: 42, usedU: 10, usedPct: 23.8, budgetedKw: 1.5, measuredKw: 4.2, powerLimitKw: 6, budgetPct: 25, measuredPct: 70, maxInletTempC: 23.9, rowName: "A", itemCount: 11, sensorCount: 1 },
 };
 const C01 = { id: 276, name: "C01", itemClass: "cabinet", status: "planned", makeName: "APC", modelName: "NetShelter", modelId: 1, rowName: "C", customer: null, footprint: { cols: 1, rows: 2, widthMm: 600, depthMm: 1200 } };
 
@@ -32,15 +32,15 @@ let placed: Array<Record<string, unknown>> = [];
 const point = (pointId: number, role: string, name: string, value: number, unit: string | null, text: string | null = null) => ({ pointId, role, name, value, unit, text, ts: "2026-12-23T08:00:00Z", quality: "good" });
 const UPS1 = {
   ...A01, id: 2, name: "UPS-1", itemClass: "ups", makeName: "Vertiv", modelName: "Liebert EXL S1", gridCol: 7, gridRow: 0, tiles: "H1–H2", commStatus: "online", rack: undefined,
-  values: [point(1, "ups_mode", "Mode", 1, null, "Online"), point(2, "ups_load_pct", "Load", 48, "%"), point(3, "ups_battery_temp", "Battery temperature", 24.7, "°C"), point(8, "ups_output_kw", "Output power", 89.8, "kW"), point(10, "ups_runtime_min", "Battery runtime", 29, "min")],
+  values: [point(1, "ups_mode", "State", 1, null, "Online"), point(2, "ups_load_pct", "Load", 48, "%"), point(3, "ups_battery_temp", "Battery temperature", 24.7, "°C"), point(8, "ups_output_kw", "Output power", 89.8, "kW"), point(10, "ups_runtime_min", "Battery runtime", 29, "min")],
   rating: { kva: 200, kw: 180, redundancyGroup: "UPS A", fuelTankL: null, fuelUseLPerKwh: null },
 };
 const CRAC1 = {
   ...A01, id: 7, name: "CRAC-1", itemClass: "crac", gridCol: 8, gridRow: 0, tiles: "I1–I2", commStatus: "online", rack: undefined,
-  values: [point(4, "crac_status", "Status", 0, null, "Off"), point(5, "crac_supply_temp", "Supply air", 18.3, "°C"), point(6, "crac_return_temp", "Return air", 27.2, "°C"), point(9, "crac_fan_pct", "Fan speed", 64, "%"), point(11, "crac_cooling_pct", "Cooling output", 54, "%")],
+  values: [point(4, "crac_status", "State", 0, null, "Stopped"), point(5, "crac_supply_temp", "Supply air", 18.3, "°C"), point(6, "crac_return_temp", "Return air", 27.2, "°C"), point(9, "crac_fan_pct", "Fan speed", 64, "%"), point(11, "crac_cooling_pct", "Cooling output", 54, "%")],
   rating: { kva: null, kw: 50, redundancyGroup: null, fuelTankL: null, fuelUseLPerKwh: null },
 };
-const CRAC2 = { ...CRAC1, id: 8, name: "CRAC-2", gridCol: 9, values: [point(12, "crac_status", "Status", 1, null, "On"), point(13, "crac_cooling_pct", "Cooling output", 40, "%")] };
+const CRAC2 = { ...CRAC1, id: 8, name: "CRAC-2", gridCol: 9, values: [point(12, "crac_status", "State", 1, null, "Running"), point(13, "crac_cooling_pct", "Cooling output", 40, "%")] };
 const FPDU3 = {
   ...A01, id: 4, name: "FPDU-3", itemClass: "floor_pdu", gridCol: 7, gridRow: 0, tiles: "H1–H2", commStatus: "online", rack: undefined,
   values: [point(30, "pdu_kw", "Power", 29.2, "kW"), point(31, "pdu_inlet_a", "Input current", 42.2, "A"), point(32, "pdu_voltage", "Voltage", 399.1, "V"), point(33, "pdu_kwh", "Energy", 71015, "kWh")],
@@ -85,6 +85,10 @@ beforeEach(() => {
       if (url.includes("/api/health")) return json({ status: "Healthy", checks: [] });
       if (url.includes("/api/devices")) return json([]);
       if (url.includes("/api/power/downstream/2")) return json(DOWN);
+      if (url.includes("/api/power/path/2")) return json({ itemId: 2, name: "UPS-1", itemClass: "ups", nodes: [{ itemId: 9, name: "GEN-1", itemClass: "generator", side: "up", feeds: ["A"] }, { itemId: 4, name: "FPDU-1", itemClass: "floor_pdu", side: "down", feeds: ["A"] }, { itemId: 13, name: "A01", itemClass: "cabinet", side: "down", feeds: ["A"] }], lines: [{ fromId: 9, toId: 2, feed: "A" }, { fromId: 2, toId: 4, feed: "A" }, { fromId: 4, toId: 13, feed: "A" }] });
+      if (url.includes("/api/power/path/13")) return json({ itemId: 13, name: "A01", itemClass: "cabinet", nodes: [{ itemId: 9, name: "GEN-1", itemClass: "generator", side: "up", feeds: ["A", "B"] }, { itemId: 2, name: "UPS-1", itemClass: "ups", side: "up", feeds: ["A"] }, { itemId: 3, name: "UPS-2", itemClass: "ups", side: "up", feeds: ["B"] }, { itemId: 4, name: "FPDU-1", itemClass: "floor_pdu", side: "up", feeds: ["A"] }], lines: [] });
+      if (url.includes("/api/floorplans/4/find")) return json(url.includes("search=netapp") ? [{ cabinetId: 13, count: 3, models: [{ name: "NetApp FAS8300", count: 3 }] }] : []);
+      if (url.includes("/api/racks/13/")) return json({ title: "Not Found", status: 404 }, 404);
       if (url.includes("/api/power/downstream/9")) return json({ ...DOWN, itemId: 9, itemClass: "generator", items: ["UPS-1", "UPS-2"].map((name, i) => ({ ...DOWN.items.at(-1), itemId: 50 + i, name, itemClass: "ups", measuredKw: 90 - 4 * i })) });
       if (url.includes("/api/power/downstream/4")) return json({ ...DOWN, itemId: 4, itemClass: "floor_pdu", items: [] });
       if (url.includes("/api/power/trace/4")) return json({ itemId: 4, name: "FPDU-3", itemClass: "floor_pdu", paths: [{ feed: "A", hops: [{ itemId: 4, name: "FPDU-3" }, { itemId: 3, name: "UPS-3" }], upsId: 3, upsName: "UPS-3", planned: false }] });
@@ -131,8 +135,8 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-/** Centre of a tile in the test layout: no measured size, so tiles are 36 px after a 24 px label margin. */
-const at = (col: number, row: number) => ({ clientX: 24 + col * 36 + 18, clientY: 24 + row * 36 + 18 });
+/** Centre of a tile in the test layout: no measured size, so tiles are 36 px after an 18 px label margin. */
+const at = (col: number, row: number) => ({ clientX: 18 + col * 36 + 18, clientY: 18 + row * 36 + 18 });
 
 test("edit layout: place an unplaced cabinet, then undo it", async () => {
   render(<App router={createMemoryRouter(routes, { initialEntries: ["/visualization"] })} />);
@@ -341,13 +345,13 @@ test("edit layout: an area is dragged out and named, gets a door that slides alo
   fireEvent.click(screen.getByRole("button", { name: "Door" }));
   fireEvent.click(map, at(6, 3));
   expect((await within(bar).findByRole("alert")).textContent).toBe("Click on a wall.");
-  fireEvent.click(map, { clientX: 24 + 4 * 36 + 3, clientY: 24 + 3.5 * 36 });
+  fireEvent.click(map, { clientX: 18 + 4 * 36 + 3, clientY: 18 + 3.5 * 36 });
   await changes(3);
   const door = { side: "left", atM: 1.5, widthM: 1, opens: "in" };
   expect(calls.at(-1)!.body).toEqual({ name: "UPS room", ...box, doors: [door] });
 
   // slid up its wall, then set to open outwards
-  drag(await within(map).findByRole("button", { name: "UPS room door 1" }), { clientX: 24 + 4 * 36, clientY: 24 + 3.5 * 36 }, { clientX: 24 + 4 * 36, clientY: 24 + 2.5 * 36 })();
+  drag(await within(map).findByRole("button", { name: "UPS room door 1" }), { clientX: 18 + 4 * 36, clientY: 18 + 3.5 * 36 }, { clientX: 18 + 4 * 36, clientY: 18 + 2.5 * 36 })();
   await changes(4);
   expect(calls.at(-1)!.body).toMatchObject({ doors: [{ ...door, atM: 0.9 }] });
   fireEvent.change(await screen.findByLabelText("Opens"), { target: { value: "out" } });
@@ -444,19 +448,32 @@ test("a click on a UPS or a cooling unit opens its pop-up, as for a rack; in Edi
   expect(within(ups).queryByRole("link", { name: "A01" })).toBeNull();
   fireEvent.click(within(ups).getByRole("button", { name: "Close" }));
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-  // the racks it feeds stay marked until this is cleared
-  expect(screen.getByText("Fed from UPS-1")).toBeTruthy();
-  fireEvent.click(screen.getByRole("button", { name: "Clear" }));
+  // nothing stays marked on the map because a pop-up was open
   expect(screen.queryByText("Fed from UPS-1")).toBeNull();
+  expect(screen.queryByText("Power path of UPS-1")).toBeNull();
+
+  // Power path closes the pop-up and says what feeds the unit and how many racks it feeds, until it is cleared
+  fireEvent.click(within(map).getByRole("button", { name: /^UPS-1/ }));
+  fireEvent.click(within(await screen.findByRole("dialog", { name: "UPS UPS-1" })).getByRole("button", { name: "Power path" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  const path = within(await screen.findByRole("table", { name: "Power path" }));
+  expect(screen.getByRole("heading", { name: "Power path of UPS-1" })).toBeTruthy();
+  expect(path.getAllByRole("row").map((r) => r.textContent)).toEqual(["GeneratorGEN-1", "Racks fed1"]);
+  // Exit mode at the top left of the map ends it, and goes with it; the box at the left has no button of its own
+  expect(screen.queryByRole("button", { name: "Clear" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Exit mode" }));
+  expect(screen.queryByText("Power path of UPS-1")).toBeNull();
+  expect(screen.queryByRole("button", { name: "Exit mode" })).toBeNull();
 
   fireEvent.click(within(map).getByRole("button", { name: /^CRAC-1/ }));
   const crac = await screen.findByRole("dialog", { name: "CRAC CRAC-1" });
-  expect(within(crac).getByText("Off")).toBeTruthy();
+  expect(within(crac).getByText("Stopped")).toBeTruthy();
   expect(within(crac).getByText("64 %")).toBeTruthy();
   expect(within(crac).getByText("50 kW")).toBeTruthy();
   expect(within(crac).getByText("27 / 50 kW")).toBeTruthy();
   expect(within(crac).getByText("47 / 50 kW")).toBeTruthy(); // the other one takes over
   expect(within(crac).getByText("94 %")).toBeTruthy();
+  expect(within(crac).queryByRole("button", { name: "Power path" })).toBeNull(); // a cooling unit is not in the power chain
   expect(await within(crac).findByRole("img", { name: "CRAC-1 supply and return air, last 24 h" })).toBeTruthy();
   expect((await within(crac).findByText("18.6")).closest("tr")!.textContent).toBe("Supply air18.118.318.6");
   fireEvent.click(within(crac).getByRole("button", { name: "Close" }));
@@ -508,4 +525,103 @@ test("a floor PDU says what it carries now and when the other feed fails", async
   expect((await within(pdu).findByRole("link", { name: "UPS-3" })).closest("tr")!.textContent).toBe("Fed fromUPS-3");
   expect(within(within(pdu).getByRole("table", { name: "Off if this floor PDU fails" })).getByText("None")).toBeTruthy();
   expect(within(pdu).queryByRole("link", { name: "A01" })).toBeNull();
+});
+
+test("a legend line counts its racks and picks them out; the search finds makes and models; a rack's power path lists both feeds", async () => {
+  placed = [{ ...A01, id: 14, name: "A02", gridCol: 3, tiles: "D2–D3", rack: { ...A01.rack, measuredKw: 1, maxInletTempC: 26.1, weightKg: 300, maxWeightKg: 1000, weightPct: 30 } }];
+  render(<App router={createMemoryRouter(routes, { initialEntries: ["/visualization"] })} />);
+  await screen.findByRole("group", { name: "Data Hall 1 floor map" });
+
+  // inlet temperature is the first colour: A01 at 23.9 °C is normal, A02 at 26.1 °C is a warning
+  const legend = within(screen.getByRole("group", { name: "Inlet temperature" }));
+  // the legend is a box at the top right of the map: its Limits button, then a line for each level
+  expect(legend.getAllByRole("button").map((b) => b.textContent)).toEqual(["Limits", "Normal< 25 °C1", "Warning≥ 25 °C1", "Critical≥ 27 °C0", "No data0"]);
+  expect(screen.queryByRole("heading", { name: "Legend" })).toBeNull();
+  expect((legend.getByRole("button", { name: /Critical/ }) as HTMLButtonElement).disabled).toBe(true);
+  fireEvent.click(legend.getByRole("button", { name: /Warning/ }));
+  expect(screen.getByRole("heading", { name: "Racks (1 of 2)" })).toBeTruthy();
+  expect(screen.getByRole("table", { name: "Racks" }).textContent).toContain("A02");
+  expect(legend.getByRole("button", { name: /Warning/ }).getAttribute("aria-pressed")).toBe("true");
+  // the line over the map says what it shows; another view starts with all racks again
+  const show = within(screen.getByRole("group", { name: "Mode" }));
+  expect(show.getAllByRole("button").map((b) => b.textContent)).toEqual(["Default", "Temperature", "Humidity", "Power", "Space", "Weight", "Airflow"]);
+  expect(show.getByRole("button", { name: "Temperature" }).getAttribute("aria-pressed")).toBe("true");
+  expect(screen.queryByRole("button", { name: "Top" })).toBeNull();
+  expect(screen.queryByText("Display settings")).toBeNull();
+
+  // Temperature has its heat map beside it, off at first; the slices are drawn in the 3D view only (this test has no WebGL, so the map is 2D)
+  const heat = () => within(screen.getByRole("group", { name: "Heat map" }));
+  expect(heat().getAllByRole("button").map((b) => b.textContent)).toEqual(["Off", "Floor", "Flat slice", "Upright slice"]);
+  expect(heat().getByRole("button", { name: "Off" }).getAttribute("aria-pressed")).toBe("true");
+  expect((heat().getByRole("button", { name: "Flat slice" }) as HTMLButtonElement).disabled).toBe(true);
+  expect(screen.queryByRole("group", { name: "Racks" })).toBeNull();
+  fireEvent.click(heat().getByRole("button", { name: "Floor" }));
+  expect(heat().getByRole("button", { name: "Floor" }).getAttribute("aria-pressed")).toBe("true");
+  // Humidity is a heat map and nothing else, so it has no Off
+  fireEvent.click(show.getByRole("button", { name: "Humidity" }));
+  expect(heat().getAllByRole("button").map((b) => b.textContent)).toEqual(["Floor", "Flat slice", "Upright slice"]);
+  expect(screen.getByRole("group", { name: "Status" })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Limits" })).toBeNull();
+  // Status has no choices beside it
+  fireEvent.click(show.getByRole("button", { name: "Default" }));
+  expect(screen.queryByRole("group", { name: "Heat map" })).toBeNull();
+  expect(screen.queryByRole("group", { name: "Racks" })).toBeNull();
+  // Temperature comes back with the heat map it had
+  fireEvent.click(show.getByRole("button", { name: "Temperature" }));
+  expect(heat().getByRole("button", { name: "Floor" }).getAttribute("aria-pressed")).toBe("true");
+
+  // the limits of a colour are behind a button on the legend
+  fireEvent.click(screen.getByRole("button", { name: "Limits" }));
+  const limits = within(await screen.findByRole("dialog", { name: "Limits" }));
+  expect((limits.getByLabelText("Warning") as HTMLInputElement).value).toBe("25");
+  fireEvent.change(limits.getByLabelText("Warning"), { target: { value: "28" } });
+  expect((limits.getByRole("button", { name: "Save" }) as HTMLButtonElement).disabled).toBe(true); // not under the critical limit of 27
+  fireEvent.change(limits.getByLabelText("Warning"), { target: { value: "23" } });
+  fireEvent.click(limits.getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(within(screen.getByRole("group", { name: "Inlet temperature" })).getAllByRole("button").map((b) => b.textContent)).toEqual(["Limits", "Normal< 23 °C0", "Warning≥ 23 °C2", "Critical≥ 27 °C0", "No data0"]);
+  fireEvent.click(screen.getByRole("button", { name: "Limits" }));
+  fireEvent.click(within(await screen.findByRole("dialog", { name: "Limits" })).getByRole("button", { name: "System limits" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(screen.getByRole("group", { name: "Inlet temperature" }).textContent).toContain("< 25 °C");
+
+  fireEvent.click(show.getByRole("button", { name: "Weight" }));
+  expect(screen.getByRole("heading", { name: "Racks (2)" })).toBeTruthy();
+  expect(within(screen.getByRole("group", { name: "Weight used" })).getAllByRole("button").map((b) => b.textContent)).toEqual(["Limits", "Normal< 80 %1", "Warning≥ 80 %0", "Critical≥ 95 %0", "No data1"]);
+  expect(screen.getByRole("columnheader", { name: "Weight %" })).toBeTruthy();
+
+  // Weight has Solid and Bars beside it; bars and the airflow are drawn in the 3D view only
+  expect(within(screen.getByRole("group", { name: "Racks" })).getAllByRole("button").map((b) => b.textContent)).toEqual(["Solid", "Bars"]);
+  expect((screen.getByRole("button", { name: "Bars" }) as HTMLButtonElement).disabled).toBe(true);
+  expect((show.getByRole("button", { name: "Airflow" }) as HTMLButtonElement).disabled).toBe(true);
+  expect(screen.queryByRole("group", { name: "Heat map" })).toBeNull();
+  fireEvent.click(screen.getByRole("checkbox", { name: "Sensors" }));
+  expect((screen.getByRole("checkbox", { name: "Sensors" }) as HTMLInputElement).checked).toBe(false);
+
+  // a make is searched for on the server; the list then counts what was found
+  fireEvent.change(screen.getByLabelText("Search racks"), { target: { value: "netapp" } });
+  expect(await screen.findByRole("columnheader", { name: "Found" }, { timeout: 2000 })).toBeTruthy();
+  expect(screen.getByRole("heading", { name: "Racks (1 of 2)" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "A01" }).closest("tr")!.textContent).toBe("A01C2–C33");
+  fireEvent.change(screen.getByLabelText("Search racks"), { target: { value: "" } });
+
+  fireEvent.click(screen.getByRole("button", { name: "A01" }));
+  fireEvent.click(within(await screen.findByRole("dialog", { name: "Rack A01" }, { timeout: 2000 })).getByRole("button", { name: "Power path" }));
+  const path = within(await screen.findByRole("table", { name: "Power path" }));
+  expect(path.getAllByRole("row").map((r) => r.textContent)).toEqual(["Feed AFeed B", "GeneratorGEN-1GEN-1", "UPSUPS-1UPS-2", "Floor PDUFPDU-1—"]);
+  // one thing on the map at a time: the power path starts from Status, and another view takes it off again
+  expect(show.getByRole("button", { name: "Default" }).getAttribute("aria-pressed")).toBe("true");
+  expect(show.getByRole("button", { name: "Weight" }).getAttribute("aria-pressed")).toBe("false");
+  fireEvent.click(show.getByRole("button", { name: "Power" }));
+  expect(screen.queryByRole("table", { name: "Power path" })).toBeNull();
+  expect(show.getByRole("button", { name: "Power" }).getAttribute("aria-pressed")).toBe("true");
+});
+
+test("a view the browser kept that is none of the views is not used", async () => {
+  localStorage.setItem("dcim.viz.show", JSON.stringify("3d"));
+  localStorage.setItem("dcim.viz.view", JSON.stringify("3d")); // an older version kept 2D / 3D here
+  render(<App router={createMemoryRouter(routes, { initialEntries: ["/visualization"] })} />);
+  await screen.findByRole("group", { name: "Data Hall 1 floor map" });
+  expect(within(screen.getByRole("group", { name: "Mode" })).getByRole("button", { name: "Temperature" }).getAttribute("aria-pressed")).toBe("true");
+  expect(screen.getByRole("group", { name: "Inlet temperature" })).toBeTruthy();
 });

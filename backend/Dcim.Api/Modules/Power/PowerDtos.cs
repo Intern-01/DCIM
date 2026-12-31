@@ -41,6 +41,16 @@ public sealed record DownstreamRackDto(long CabinetId, string Name, long Locatio
 public sealed record DownstreamDto(long ItemId, string Name, string ItemClass, List<DownstreamItemDto> Items, List<DownstreamRackDto> Racks,
     double BudgetW, double BudgetLostW);
 
+// ---------------------------------------------------------------- path
+/// <summary>A generator, UPS, floor PDU or rack on the way of the power. Side: up = it feeds the item, down = the item feeds it. Feeds: A, B or both.</summary>
+public sealed record PowerPathNodeDto(long ItemId, string Name, string ItemClass, string Side, List<string> Feeds);
+
+/// <summary>One run between two of them, from the source to what it feeds. What is inside a rack counts as the rack.</summary>
+public sealed record PowerPathLineDto(long FromId, long ToId, string Feed);
+
+/// <summary>The way of the power to an item and on from it, for the lines on the floor map.</summary>
+public sealed record PowerPathDto(long ItemId, string Name, string ItemClass, List<PowerPathNodeDto> Nodes, List<PowerPathLineDto> Lines);
+
 // ---------------------------------------------------------------- chain
 /// <summary>
 /// A generator, UPS or floor PDU, in tree order (Depth, Parent). OtherFailsKw: what it carries when the other feed of its racks is off

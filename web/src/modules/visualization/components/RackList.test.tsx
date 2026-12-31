@@ -1,9 +1,17 @@
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { useState } from "react";
+import type { ComponentProps } from "react";
 import { afterEach, expect, test, vi } from "vitest";
 
 import type { SceneObject } from "../api";
 
-import { RackList } from "./RackList";
+import { RackList as Controlled } from "./RackList";
+
+/** The list with its search text kept here, as the page keeps it. */
+function RackList(props: Omit<ComponentProps<typeof Controlled>, "search" | "onSearch">) {
+  const [search, setSearch] = useState("");
+  return <Controlled {...props} search={search} onSearch={setSearch} />;
+}
 
 const rack = (id: number, name: string, tiles: string, measuredKw: number | null, usedPct: number) =>
   ({ id, name, tiles, itemClass: "cabinet", rack: { measuredKw, usedPct } }) as unknown as SceneObject;
@@ -34,4 +42,24 @@ test("the rack list has a count, a search box and headings that sort; a new colo
   expect(onSelect).toHaveBeenCalledExactlyOnceWith(RACKS[2]);
   fireEvent.change(screen.getByLabelText("Search racks"), { target: { value: "zz" } });
   expect(screen.getByText("No match")).toBeTruthy();
+  expect(screen.getByRole("heading", { name: "Racks (0 of 3)" })).toBeTruthy();
+});
+
+test("while a make or model is found the list shows only those racks, most first, with Found in place of the value", () => {
+  const found = new Map([
+    [1, { cabinetId: 1, count: 2, models: [{ name: "NetApp FAS8300", count: 2 }] }],
+    [3, { cabinetId: 3, count: 5, models: [{ name: "NetApp DS224C", count: 5 }] }],
+  ]);
+  render(<Controlled racks={RACKS} mode="space" selectedId={null} onSelect={vi.fn()} search="netapp" onSearch={vi.fn()} found={found} />);
+  expect(screen.getByRole("heading", { name: "Racks (2 of 3)" })).toBeTruthy();
+  expect(screen.getByRole("columnheader", { name: "Found" })).toBeTruthy();
+  expect(screen.queryByRole("columnheader", { name: "U used %" })).toBeNull();
+  expect(names()).toEqual(["B01", "A02"]);
+  expect(screen.getByRole("button", { name: "B01" }).closest("tr")!.textContent).toBe("B01E9–E105");
+});
+
+test("a legend line that was clicked leaves only its racks in the list", () => {
+  render(<RackList racks={RACKS} mode="status" selectedId={null} onSelect={vi.fn()} only={new Set([2])} />);
+  expect(screen.getByRole("heading", { name: "Racks (1 of 3)" })).toBeTruthy();
+  expect(names()).toEqual(["A01"]);
 });

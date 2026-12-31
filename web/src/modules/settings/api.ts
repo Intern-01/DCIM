@@ -41,7 +41,6 @@ export interface RoomRow {
   id: number;
   roomId: number;
   name: string;
-  aisleType: string;
   cabinetCount: number;
 }
 
@@ -54,8 +53,8 @@ export const updateLocation = (id: number, body: LocationWrite) => apiFetch<Loca
 export const deleteLocation = (id: number) => apiFetch<void>(`/api/locations/${id}`, { method: "DELETE" });
 
 export const getRows = (roomId: number, signal?: AbortSignal) => apiFetch<RoomRow[]>(`/api/locations/${roomId}/rows`, { signal });
-export const createRow = (roomId: number, body: { name: string; aisleType: string }) => apiFetch<RoomRow>(`/api/locations/${roomId}/rows`, { method: "POST", body });
-export const updateRow = (id: number, body: { name: string; aisleType: string }) => apiFetch<RoomRow>(`/api/rows/${id}`, { method: "PUT", body });
+export const createRow = (roomId: number, body: { name: string }) => apiFetch<RoomRow>(`/api/locations/${roomId}/rows`, { method: "POST", body });
+export const updateRow = (id: number, body: { name: string }) => apiFetch<RoomRow>(`/api/rows/${id}`, { method: "PUT", body });
 export const deleteRow = (id: number) => apiFetch<void>(`/api/rows/${id}`, { method: "DELETE" });
 
 // ---------------------------------------------------------------- models

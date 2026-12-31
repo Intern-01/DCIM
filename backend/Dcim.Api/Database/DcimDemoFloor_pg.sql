@@ -6,9 +6,13 @@
 --     Data hall        16.8 × 26.4 m: rows A–H, J, K of 20 racks, front to front over a 1.2 m cold aisle and back to back over a 1.2 m
 --                      hot aisle; 12 CRACs at the ends of the hot aisles; 10 floor PDUs at the ends of the cold aisles
 --     Corridor         1.8 m
---     UPS room         6.6 × 13.2 m: UPS-1 … UPS-4
---     Battery room     6.6 × 13.2 m (no asset class for batteries: one room sensor)
---     Generator yard   7.8 × 26.4 m: GEN-1, GEN-2
+--     UPS room         6.6 × 13.2 m: UPS-1 … UPS-4, their battery cabinets, the switchboard
+--     Generator yard   7.8 × 13.2 m: GEN-1, GEN-2, two fuel tanks
+--     Entrance         14.4 × 1.8 m, between the outside and the corridor
+--     Network room     6.6 × 4.8 m: fibre frames of the lines from outside
+--     Operations room  7.8 × 4.8 m: four desks and a video wall
+--     Staging, store   6.6 × 6.6 m; Loading bay 7.8 × 6.6 m: the way of new equipment to the hall
+--   Battery cabinets, desks, shelves and the like are no assets: they are the `fittings` of an area, drawn only.
 --
 --   "Data Hall 1" becomes this floor (so everything that points at it keeps working). The contents of Data Hall 2, UPS Room and
 --   Generator Yard move in and those three empty rooms are removed. Other rooms are not touched.
@@ -58,6 +62,13 @@ BEGIN
   FROM model_point_templates t JOIN items i ON i.model_id = t.model_id WHERE i.id = p_item ORDER BY t.id;
 END $$;
 
+-- What stands in an area and is no asset: `p_n` of a kind side by side, `p_step` metres apart from the first one.
+CREATE FUNCTION pg_temp.ffit(p_kind text, p_n integer, p_across numeric, p_down numeric, p_step numeric DEFAULT 0, p_rot integer DEFAULT 0) RETURNS jsonb
+LANGUAGE sql AS $$
+  SELECT jsonb_agg(jsonb_build_object('kind', p_kind, 'acrossM', round(p_across + k * p_step, 3), 'downM', p_down, 'rotationDeg', p_rot) ORDER BY k)
+  FROM generate_series(0, p_n - 1) AS k
+$$;
+
 DO $$
 DECLARE
   c_rack  constant text := 'NetShelter SX 42U AR3300';
@@ -85,12 +96,20 @@ BEGIN
                        power_capacity_kw = 400, cooling_capacity_kw = 600, updated_at = now() WHERE id = v_hall;
   UPDATE locations SET cooling_capacity_kw = 600, updated_at = now() WHERE level = 'site' AND name = 'HQ Data Centre' AND cooling_capacity_kw = 300;
   UPDATE floor_plans SET length_m = 33, width_m = 26.4, tile_size_m = 0.6, updated_at = now() WHERE room_id = v_hall RETURNING id INTO STRICT v_plan;
-  INSERT INTO floor_areas (floor_plan_id, name, left_m, top_m, length_m, width_m, boundary, doors) VALUES
-    (v_plan, 'Data hall',      0,    0,    16.8, 26.4, 'wall',  '[{"side":"right","atM":9.35,"widthM":1,"opens":"in"}]'),
-    (v_plan, 'Corridor',       16.8, 0,    1.8,  26.4, 'none',  '[]'),
-    (v_plan, 'UPS room',       18.6, 0,    6.6,  13.2, 'wall',  '[{"side":"left","atM":9.35,"widthM":1,"opens":"in"}]'),
-    (v_plan, 'Battery room',   18.6, 13.2, 6.6,  13.2, 'wall',  '[{"side":"left","atM":4.2,"widthM":1,"opens":"in"}]'),
-    (v_plan, 'Generator yard', 25.2, 0,    7.8,  26.4, 'fence', '[{"side":"bottom","atM":3.6,"widthM":3.6,"opens":"in"}]');
+  INSERT INTO floor_areas (floor_plan_id, name, left_m, top_m, length_m, width_m, boundary, doors, fittings) VALUES
+    (v_plan, 'Data hall',         0,    0,    16.8, 26.4, 'wall',  '[{"side":"right","atM":9.35,"widthM":1,"opens":"in"},{"side":"right","atM":23.82,"widthM":1.2,"opens":"in"}]', '[]'),
+    (v_plan, 'Corridor',          16.8, 0,    1.8,  26.4, 'wall',  '[]', '[]'),
+    (v_plan, 'UPS room',          18.6, 0,    6.6,  13.2, 'wall',  '[{"side":"left","atM":9.35,"widthM":1,"opens":"in"}]',
+      pg_temp.ffit('battery_cabinet', 8, 0.675, 2.15, 0.75) || pg_temp.ffit('switchboard', 5, 1.7, 12.8, 0.8, 180)),
+    (v_plan, 'Generator yard',    25.2, 0,    7.8,  13.2, 'fence', '[{"side":"right","atM":8.7,"widthM":3,"opens":"in"}]', pg_temp.ffit('fuel_tank', 2, 2.4, 3.2, 3.2)),
+    (v_plan, 'Entrance',          18.6, 13.2, 14.4, 1.8,  'wall',  '[{"side":"left","atM":0.9,"widthM":1.2,"opens":"in"},{"side":"right","atM":0.9,"widthM":1.2,"opens":"in"}]', '[]'),
+    (v_plan, 'Network room',      18.6, 15,   6.6,  4.8,  'wall',  '[{"side":"top","atM":5.4,"widthM":1,"opens":"in"}]', pg_temp.ffit('fibre_frame', 6, 1.55, 3.6, 0.7)),
+    (v_plan, 'Operations room',   25.2, 15,   7.8,  4.8,  'wall',  '[{"side":"top","atM":1.2,"widthM":1,"opens":"in"}]',
+      pg_temp.ffit('desk', 4, 1.5, 2.75, 1.6, 180) || pg_temp.ffit('video_wall', 1, 3.9, 4.5, 0, 180)),
+    (v_plan, 'Staging and store', 18.6, 19.8, 6.6,  6.6,  'wall',  '[{"side":"left","atM":4.02,"widthM":1.8,"opens":"in"},{"side":"right","atM":4.02,"widthM":1.8,"opens":"in"}]',
+      pg_temp.ffit('shelf', 5, 0.9, 6.25, 1.2, 180) || pg_temp.ffit('workbench', 2, 1.5, 2.3, 1.9) || pg_temp.ffit('trolley', 1, 5.4, 2.3)),
+    (v_plan, 'Loading bay',       25.2, 19.8, 7.8,  6.6,  'wall',  '[{"side":"right","atM":4.02,"widthM":3,"opens":"in"}]',
+      pg_temp.ffit('pallet', 3, 1, 5.95, 1.5) || pg_temp.ffit('pallet', 2, 1, 2.1, 1.5) || pg_temp.ffit('pallet_jack', 1, 4.7, 2.1, 0, 90));
 
   -- floor vents fill the five cold aisles, where the rack fronts face each other: A–B, C–D, E–F, G–H, J–K
   UPDATE floor_plans SET vent_tiles = (
@@ -108,7 +127,7 @@ BEGIN
   UPDATE items SET grid_col = NULL, grid_row = NULL WHERE location_id = v_hall;
   UPDATE items SET name = replace(name, 'DH1-TH-', 'HALL-TH-') WHERE location_id = v_hall AND name LIKE 'DH1-TH-%';
 
-  -- ===================== UPS room, generator yard =====================
+  -- ===================== UPS room, generator yard, network room =====================
   FOR k IN 1..2 LOOP
     SELECT id INTO v_id FROM items WHERE location_id = v_hall AND name = 'GEN-' || k;
     IF v_id IS NULL THEN
@@ -134,7 +153,7 @@ BEGIN
     v_ups := v_ups || v_id;
   END LOOP;
   UPDATE items SET grid_col = 36, grid_row = 17 WHERE location_id = v_hall AND name = 'UPS-RM-TH';
-  v_id := pg_temp.fitem('BAT-RM-TH', 'sensor', c_th, v_hall, p_sensor => 'room', p_col => 36, p_row => 32);
+  v_id := pg_temp.fitem('NET-RM-TH', 'sensor', c_th, v_hall, p_sensor => 'room', p_col => 32, p_row => 31);
   PERFORM pg_temp.fdevice(v_id, 'snmp', 16100, 26);
 
   -- ===================== data hall: PDUs, CRACs, room sensors =====================
@@ -179,8 +198,8 @@ BEGIN
   -- ===================== rows and racks =====================
   UPDATE cabinet_details SET row_id = NULL WHERE item_id IN (SELECT id FROM items WHERE location_id = v_hall);
   FOR i IN 1..10 LOOP
-    INSERT INTO rows (room_id, name, aisle_type) VALUES (v_hall, v_rows[i], 'cold')
-    ON CONFLICT (room_id, name) DO UPDATE SET aisle_type = 'cold' RETURNING id INTO v_row;
+    INSERT INTO rows (room_id, name) VALUES (v_hall, v_rows[i])
+    ON CONFLICT (room_id, name) DO UPDATE SET name = EXCLUDED.name RETURNING id INTO v_row;
     FOR k IN 1..20 LOOP
       v_name := v_rows[i] || lpad(k::text, 2, '0');
       SELECT id INTO v_rack FROM items WHERE location_id = v_hall AND item_class = 'cabinet' AND name = v_name;

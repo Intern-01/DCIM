@@ -9,7 +9,8 @@ import { errorMessage } from "@/shared/api/apiFetch";
 import { formatNumber, formatTime, formatValue } from "@/shared/format";
 import { classLabel } from "@/shared/itemClasses";
 import { levelFor } from "@/shared/thresholds";
-import { ButtonGroup } from "@/shared/ui/Button";
+import { mdiLightningBoltOutline } from "@mdi/js";
+import { Button, ButtonGroup } from "@/shared/ui/Button";
 import { InfoRow, InfoTable } from "@/shared/ui/InfoTable";
 import { Modal } from "@/shared/ui/Modal";
 import { StatusBadge } from "@/shared/ui/Status";
@@ -384,13 +385,15 @@ interface EquipmentPopupProps {
   objects: ReadonlyArray<SceneObject>;
   thresholds: ModeThresholds;
   onClose: () => void;
+  /** Closes the pop-up and draws on the map what feeds this unit and what it feeds. Absent for a unit that is not part of the power chain. */
+  onPowerPath?: () => void;
 }
 
 /**
  * Pop-up of a UPS, cooling unit, generator or floor PDU, laid out like the rack's: values on the left, the machine in 3D in the middle.
  * Under the values stands what the unit carries against what it can, now and when something fails; at the side the asset, and what hangs on it (or its air).
  */
-export default function EquipmentPopup({ unit, objects, thresholds, onClose }: EquipmentPopupProps) {
+export default function EquipmentPopup({ unit, objects, thresholds, onClose, onPowerPath }: EquipmentPopupProps) {
   const values = readingsOf(unit);
   const lastRead = (unit.values ?? []).reduce<string | null>((last, v) => (v.ts !== null && (last === null || v.ts > last) ? v.ts : last), null);
 
@@ -398,6 +401,13 @@ export default function EquipmentPopup({ unit, objects, thresholds, onClose }: E
     <Modal
       open
       onClose={onClose}
+      actions={
+        onPowerPath ? (
+          <Button variant="soft" icon={mdiLightningBoltOutline} onClick={onPowerPath}>
+            Power path
+          </Button>
+        ) : undefined
+      }
       title={`${classLabel(unit.itemClass)} ${unit.name}`}
       subtitle={unit.tiles ?? undefined}
       width={1340}

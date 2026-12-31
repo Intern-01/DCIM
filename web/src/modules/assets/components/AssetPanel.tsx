@@ -886,7 +886,7 @@ function ItemEditor({ item, defaults, tab: wantedTab, onTab: setTab }: EditorPro
           </div>
         ) : null}
       </div>
-      {isNew || goesInRack ? <div className="asset-rack">{drawnRack()}</div> : null}
+      {editing && (isNew || goesInRack) ? <div className="asset-rack">{drawnRack()}</div> : null}
     </div>
   );
 

@@ -54,7 +54,7 @@ Full depth is safe to switch on for the demo data: nothing is mounted at the bac
 | Seeing everything | Separate pages for regions, sites and locations | One tree on one page | RoyceDC |
 | Adding a room | Location form; pick the site and parent | Click the floor, press + Room; parent is filled in | RoyceDC |
 | Room size, power, cooling | No fields on the form | Yes; the size makes the floor plan | RoyceDC |
-| Rows | The demo adds each row as a location | Rows box inside the room, with aisle containment | RoyceDC |
+| Rows | The demo adds each row as a location | Rows box inside the room | RoyceDC |
 | Counts | Racks and devices separately, clickable | One "Items" number | NetBox |
 | Adding many | "Create & Add Another" | Save, then start again | NetBox |
 | Import from a file | Yes | No | NetBox |

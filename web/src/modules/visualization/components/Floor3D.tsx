@@ -1,7 +1,7 @@
-import { mdiChevronDown, mdiChevronLeft, mdiChevronRight, mdiChevronUp, mdiHome, mdiMinus, mdiPlus, mdiRotate360, mdiThermometer } from "@mdi/js";
+import { mdiChevronDown, mdiChevronLeft, mdiChevronRight, mdiChevronUp, mdiHome, mdiMinus, mdiPlus, mdiRotate360 } from "@mdi/js";
 import { useFrame, useThree } from "@react-three/fiber";
 import { useQuery } from "@tanstack/react-query";
-import { useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
+import { useCallback, useDeferredValue, useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
 import type { KeyboardEvent, ReactNode, Ref, RefObject } from "react";
 import { BufferGeometry, Float32BufferAttribute, SRGBColorSpace, TextureLoader, Vector3 } from "three";
 import type { ShaderMaterial, Texture } from "three";
@@ -11,15 +11,18 @@ import { LEVEL_COLOR, LEVEL_TEXT, stopColor } from "@/shared/thresholds";
 import { Button } from "@/shared/ui/Button";
 import { Icon } from "@/shared/ui/Icon";
 
+import type { PowerPath } from "@/modules/power/api";
+
 import { getRackFronts } from "../api";
-import type { Scene, SceneObject } from "../api";
+import type { RackFound, Scene, SceneObject } from "../api";
+import { airPaths } from "../airflow";
 import { backgroundSizeM } from "../background";
-import { objectLevel, rackValueText, sensorLevel, statusLevel } from "../colours";
+import { alarmLevel, lampLevel, objectLevel, rackAmountText, rackFacts, rackValue, sensorLevel, statusLevel } from "../colours";
 import type { ColourMode, ModeThresholds } from "../colours";
 import { heatAt, heatmapCanvas, heatPoints, heatStops, heatZones, profileAt, rackProfiles, reachCanvas } from "../heatmap";
-import type { HeatmapKind } from "../heatmap";
-import { fitDistance, floorSize, liveLines, MAX_POLAR_DEG, objectBox, presetAngles, rackRows, sensorPoint, VIEW_PRESETS } from "../scene3d";
-import type { Box3, LiveLine } from "../scene3d";
+import type { HeatmapKind, HeatOn } from "../heatmap";
+import { fitDistance, floorSize, hoverLines, MAX_POLAR_DEG, statusLine, objectBox, presetAngles, rackRows, sensorPoint } from "../scene3d";
+import type { Box3 } from "../scene3d";
 import { DepthRange } from "../three/DepthRange";
 import { equipmentPaint, floorTilesTexture } from "../three/faceplates";
 import { edgeLabelsTexture, heatTexture, northTexture, reachTexture } from "../three/labels";
@@ -27,14 +30,22 @@ import { OrbitRig } from "../three/OrbitRig";
 import { RoundedBox } from "../three/RoundedBox";
 import type { RigApi } from "../three/OrbitRig";
 import { StudioLight } from "../three/StudioLight";
+import { placeTags, rackTagSizes, rowOrders, tagDetail } from "../tags";
+import type { TagBox, TagSize } from "../tags";
 import { WarmCanvas } from "../three/WarmCanvas";
 
+import { AirFlow } from "./AirFlow";
+import { SIGN_SIZE } from "./alarmMarks";
+import { CountPins } from "./CountPins";
+import { Fittings3D } from "./Fittings3D";
 import { FloorAreas } from "./FloorAreas";
-import { FloorEquipment, HEAT_LEVELS } from "./FloorEquipment";
-import type { EquipmentLook } from "./FloorEquipment";
+import { BAR_MIN_M, FloorEquipment, HEAT_LEVELS } from "./FloorEquipment";
+import type { EquipmentLook, GlassLook } from "./FloorEquipment";
 import { FLOOR_ORDER, PAINT } from "./floorOrder";
 import { FloorVents } from "./FloorVents";
-import { HeatKey } from "./HeatKey";
+import { HeatSlice } from "./HeatSlice";
+import { PowerLines, runHeight } from "./PowerLines";
+import type { PowerRun } from "./PowerLines";
 import { SensorPins } from "./SensorPins";
 
 const FOV = 38;
@@ -42,12 +53,6 @@ const INK = "#14191e";
 const HALF_PI = Math.PI / 2;
 /** How far the floor slab shows below and around the tiles. */
 const SLAB = 0.16;
-
-/** Lettering that reads on a fill of this colour: dark on light fills, white on dark ones. */
-function inkOn(hex: string): string {
-  const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
-  return 0.299 * r! + 0.587 * g! + 0.114 * b! > 150 ? INK : "#ffffff";
-}
 
 function useDisposable<T extends { dispose: () => void } | null>(value: T): T {
   useEffect(() => () => value?.dispose(), [value]);
@@ -264,44 +269,161 @@ interface TagSpot {
   y: number;
   z: number;
   content: ReactNode;
+  /** The thing the power path is of: its tag stands out. */
+  main?: boolean;
+  /** A floor unit's tag: how serious its state is (0 critical, 1 warning, 2 the rest). */
+  rank?: number;
+  /** A rack's tag: it shows while it has room, see TagProjector. */
+  rack?: { rank: number; sizes: { brief: TagSize; full: TagSize }; widthM: number; rotationY: number; order: number };
 }
+
+/** What a rack's tag says: the amount under its name, and how serious its level is (0 critical, 1 warning, 2 the rest). */
+interface RackTag {
+  amount: string;
+  rank: number;
+}
+
+/** How far a tag stands above its object, as in `index.css`: a rack's tag and a floor unit's on their pins, a sensor's reading close over it. */
+const TAG_PIN_PX = 7;
+const UNIT_PIN_PX = 14;
+const SENSOR_GAP_PX = 4;
+
+/** Fill of glass that carries no reading. */
+const GLASS = "#8fa6bd";
+/** A rack between the viewer and a slice of the heat map: a grey ghost the sheet shows through. */
+const GHOST = "#444c55";
 
 /** On a floor with more equipment tags than this, only those within TAG_RANGE_M of the camera show; from afar they would cover the racks. */
 const MANY_TAGS = 12;
 const TAG_RANGE_M = 17;
 
-/** Keeps the value tags (ordinary page elements over the canvas) on their objects as the camera moves. */
+/**
+ * Keeps the value tags (ordinary page elements over the canvas) on their objects as the camera moves.
+ *
+ * A rack's tag shows only while it has room beside those of its row (see tagDetail): every rack, every second or every
+ * fourth one, or none from afar. A rack at Warning or Critical always shows. No rack tag lies on another tag: where two
+ * would, the more serious one stays, then the nearer one.
+ *
+ * A floor unit's tag is its name; its lamp and readings are in the box under the mouse, as a rack's are. Of two unit
+ * tags that would overlap, the more serious one stays, then the nearer one. A room sensor's reading gives way to a
+ * unit's tag, an ordinary rack's tag to both; the tag of a rack at Warning or Critical lies over them.
+ */
 function TagProjector({ spots, nodes }: { spots: ReadonlyArray<TagSpot>; nodes: RefObject<Map<number, HTMLElement>> }) {
   const invalidate = useThree((s) => s.invalidate);
   const point = useMemo(() => new Vector3(), []);
-  useEffect(() => invalidate(), [spots, invalidate]);
-  const crowded = spots.filter((s) => typeof s.content !== "string").length > MANY_TAGS;
+  const next = useMemo(() => new Vector3(), []);
+  // size of the tags that are not a rack's, read off the page once each time they are drawn anew
+  const measured = useRef(new Map<number, TagSize>());
+  useEffect(() => {
+    measured.current.clear();
+    invalidate();
+  }, [spots, invalidate]);
+  const crowded = spots.filter((s) => !s.rack && typeof s.content !== "string").length > MANY_TAGS;
   useFrame(({ camera, size }) => {
+    const racks: Array<TagBox & { el: HTMLElement; at: string; brief: boolean }> = [];
+    const others: Array<TagBox & { el: HTMLElement; at: string; reading: boolean }> = [];
+    const unread: Array<[number, HTMLElement]> = [];
     for (const spot of spots) {
       const el = nodes.current.get(spot.id);
       if (!el) continue;
       point.set(spot.x, spot.y, spot.z);
-      const near = !crowded || typeof spot.content === "string" || point.distanceTo(camera.position) < TAG_RANGE_M;
+      const depth = point.distanceTo(camera.position);
+      if (spot.rack) {
+        const { rank, sizes, widthM, rotationY, order } = spot.rack;
+        next.set(spot.x + Math.cos(rotationY) * widthM, spot.y, spot.z - Math.sin(rotationY) * widthM).project(camera);
+        point.project(camera);
+        const seen = point.z < 1 && Math.abs(point.x) < 1.05 && Math.abs(point.y) < 1.05;
+        const detail = seen ? tagDetail(((next.x - point.x) / 2) * size.width, ((next.y - point.y) / 2) * size.height, sizes, order, rank < 2) : "none";
+        if (detail === "none") {
+          el.style.display = "none";
+          continue;
+        }
+        const { w, h } = detail === "amount" ? sizes.full : sizes.brief;
+        const [x, y] = [((point.x + 1) / 2) * size.width, ((1 - point.y) / 2) * size.height];
+        racks.push({ id: spot.id, x: x - w / 2, y: y - TAG_PIN_PX - h, w, h, rank, depth, el, at: `translate3d(${x.toFixed(1)}px, ${y.toFixed(1)}px, 0) translate(-50%, -100%)`, brief: detail === "name" });
+        continue;
+      }
+      const reading = typeof spot.content === "string";
+      const near = !crowded || reading || depth < TAG_RANGE_M;
       point.project(camera);
       const visible = near && point.z < 1 && Math.abs(point.x) < 1.15 && Math.abs(point.y) < 1.15;
-      el.style.display = visible ? "flex" : "none";
-      if (visible) el.style.transform = `translate3d(${(((point.x + 1) / 2) * size.width).toFixed(1)}px, ${(((1 - point.y) / 2) * size.height).toFixed(1)}px, 0) translate(-50%, -100%)`;
+      if (!visible) {
+        el.style.display = "none";
+        continue;
+      }
+      const [x, y] = [((point.x + 1) / 2) * size.width, ((1 - point.y) / 2) * size.height];
+      const at = `translate3d(${x.toFixed(1)}px, ${y.toFixed(1)}px, 0) translate(-50%, -100%)`;
+      const box = measured.current.get(spot.id);
+      if (!box) {
+        // drawn once so its size can be read; it takes its place among the others from the next frame on
+        el.style.display = "flex";
+        el.style.transform = at;
+        unread.push([spot.id, el]);
+        continue;
+      }
+      others.push({ id: spot.id, x: x - box.w / 2, y: y - (reading ? SENSOR_GAP_PX : UNIT_PIN_PX) - box.h, w: box.w, h: box.h, rank: spot.rank ?? 2, depth, el, at, reading });
     }
+    const units = others.filter((t) => !t.reading);
+    const unitsShown = placeTags(units);
+    const readings = others.filter((t) => t.reading);
+    const readingsShown = placeTags(
+      readings,
+      units.filter((t) => unitsShown.has(t.id)),
+    );
+    for (const t of others) {
+      const on = (t.reading ? readingsShown : unitsShown).has(t.id);
+      t.el.style.display = on ? "flex" : "none";
+      if (on) t.el.style.transform = t.at;
+    }
+    // an ordinary rack tag gives way to these; one of a rack at Warning or Critical lies over them
+    const taken = others.filter((t) => (t.reading ? readingsShown : unitsShown).has(t.id)).map((t) => ({ ...t, rank: 2 }));
+    const shown = placeTags(racks, taken);
+    for (const r of racks) {
+      r.el.style.display = shown.has(r.id) ? "flex" : "none";
+      if (!shown.has(r.id)) continue;
+      r.el.style.transform = r.at;
+      r.el.classList.toggle("tag3d-brief", r.brief);
+    }
+    // read last, in one go, so the page is laid out once
+    for (const [id, el] of unread) measured.current.set(id, { w: el.offsetWidth, h: el.offsetHeight });
+    if (unread.length > 0) invalidate();
   });
   return null;
 }
 
-function TagLines({ name, lines }: { name: string; lines: ReadonlyArray<LiveLine> }) {
+/** How far the view has to turn past looking along the sheet before the racks swap: the sine of about 8 degrees. */
+const SLICE_SIDE_TURN = 0.14;
+
+/**
+ * Tells from which side an upright slice is looked at (1: from the far side along the room, -1: from the near one), when
+ * that changes. It goes by the way the camera looks, not by where it stands: zooming and sliding the view carry the
+ * camera through the sheet's plane without turning it, and the racks must not swap for that. Only turning the view past
+ * the sheet's own line swaps them.
+ */
+function SliceSide({ onSide }: { onSide: (side: 1 | -1) => void }) {
+  const last = useRef(0);
+  const look = useMemo(() => new Vector3(), []);
+  useFrame(({ camera }) => {
+    camera.getWorldDirection(look);
+    const flat = Math.hypot(look.x, look.z);
+    // straight down, or nearly along the sheet: as it was
+    const across = flat < 0.05 ? 0 : look.x / flat;
+    if (last.current !== 0 && Math.abs(across) < SLICE_SIDE_TURN) return;
+    const side = across > 0 ? -1 : 1;
+    if (side === last.current) return;
+    last.current = side;
+    onSide(side);
+  });
+  return null;
+}
+
+/** Head of the box under the mouse: the name, and a lamp in the colour of its state. */
+function TagHead({ o }: { o: SceneObject }) {
   return (
-    <>
-      <b>{name}</b>
-      {lines.map((l) => (
-        <span key={l.label} className={l.bad ? "bad" : undefined}>
-          <i>{l.label}</i>
-          {l.value}
-        </span>
-      ))}
-    </>
+    <b>
+      {o.name}
+      <em data-level={lampLevel(o)} />
+    </b>
   );
 }
 
@@ -322,20 +444,37 @@ export interface Floor3DProps {
   mode: ColourMode;
   thresholds: ModeThresholds;
   heatmap: HeatmapKind;
-  /** The Heat map button switches the temperature heat map on and off. */
-  onHeatmap: (h: HeatmapKind) => void;
   showSensors: boolean;
   backgroundUrl: string | null;
   selectedId: number | null;
   onSelect: (o: SceneObject | null) => void;
   /** Click on a rack or a sensor: the page opens the rack pop-up or the trend. */
   onOpen: (o: SceneObject) => void;
-  /** Racks fed by the selected power source: outlined; other racks faint. */
-  fed?: ReadonlySet<number> | null;
+  /** What is picked out (a legend line, a search, a power path): these stay solid, the other racks turn to glass. */
+  focus?: ReadonlySet<number> | null;
+  /** Racks as bars: the height is how full the rack is in the colour mode. */
+  bars?: boolean;
+  /** The heat map on the floor, or as a slice through the air. */
+  heatOn?: HeatOn;
+  /** Moving arrows where the air is expected to go. */
+  airflow?: boolean;
+  /** The count shown on a pin over a rack, by rack id. */
+  pins?: ReadonlyMap<number, number>;
+  /** What was found in each rack, for the box under the mouse. */
+  found?: ReadonlyMap<number, RackFound>;
+  /** The power path drawn as lines over the equipment. */
+  path?: PowerPath | null;
+  /** The boxes at the top right that say what the colours mean; the slider of a slice joins them here. */
+  corner?: ReactNode;
+  /** Takes the power path off the map again; the Exit mode button beside Row is there while this is given. */
+  onExitPath?: (() => void) | null;
 }
 
 /** 3D view of a room. Left-drag turns it, right-drag or Shift-drag pans, the wheel zooms; the pad and the view buttons do the same. */
-export default function Floor3D({ ref, scene, mode, thresholds, heatmap, onHeatmap, showSensors, backgroundUrl, selectedId, onSelect, onOpen, fed = null }: Floor3DProps) {
+export default function Floor3D({
+  ref, scene, mode, thresholds, heatmap, showSensors, backgroundUrl, selectedId, onSelect, onOpen,
+  focus = null, bars = false, heatOn = "floor", airflow = false, pins: pinCounts, found, path = null, corner, onExitPath,
+}: Floor3DProps) {
   const { grid } = scene;
   const { width, depth } = floorSize(grid);
   const rig = useRef<RigApi>(null);
@@ -344,6 +483,9 @@ export default function Floor3D({ ref, scene, mode, thresholds, heatmap, onHeatm
   const [hoverId, setHoverId] = useState<number | null>(null);
   const [spin, setSpin] = useState(false);
   const [row, setRow] = useState("");
+  /** Where the slice through the air is: the height of a flat one, the place across the room of an upright one (null = the middle of the racks). */
+  const [flatAt, setFlatAt] = useState(1.2);
+  const [uprightAt, setUprightAt] = useState<number | null>(null);
 
   useImperativeHandle(ref, () => ({
     goTo: (...a) => rig.current?.goTo(...a),
@@ -356,7 +498,6 @@ export default function Floor3D({ ref, scene, mode, thresholds, heatmap, onHeatm
   const placed = useMemo(() => scene.objects.flatMap((o) => (o.itemClass === "sensor" ? [] : [{ o, box: objectBox(o, grid) }])).filter((p): p is { o: SceneObject; box: Box3 } => p.box !== null), [scene.objects, grid]);
   // Room sensors only. A rack's own sensors are read in its pop-up; with the heat map on, the rack itself takes the colour of its reading.
   const pins = useMemo(() => scene.objects.flatMap((o) => (o.sensor && o.sensor.cabinetId == null ? [{ o, point: sensorPoint(o, grid)! }] : [])), [scene.objects, grid]);
-  const hasTemperatures = scene.objects.some((o) => o.sensor?.temperatureC != null);
   const readings = useMemo(() => heatPoints(scene.objects, heatmap), [scene.objects, heatmap]);
   const zones = useMemo(() => heatZones({ areas: scene.areas, grid }), [scene.areas, grid]);
   const heatKey = useMemo(() => (heatmap !== "off" && readings.length > 0 ? heatStops(heatmap, readings) : null), [heatmap, readings]);
@@ -381,6 +522,30 @@ export default function Floor3D({ ref, scene, mode, thresholds, heatmap, onHeatm
   }, [heatKey, heatmap, profiles, readings, zones]);
   // What is mounted in the racks, for their fronts. The key starts like the rack pop-up's, so a change to a rack refreshes both.
   const racks = useMemo(() => placed.filter((p) => p.o.rack), [placed]);
+  const sliced = heatmap !== "off" && heatOn !== "floor";
+  const onFloor = heatmap !== "off" && heatOn === "floor";
+  // an upright slice starts in the middle of the racks, where there is most to see
+  const middle = useMemo(() => {
+    const xs = racks.map((r) => r.box.x + width / 2);
+    return Math.round((xs.length > 0 ? (Math.min(...xs) + Math.max(...xs)) / 2 : width / 2) * 10) / 10;
+  }, [racks, width]);
+  const sliceAt = heatOn === "upright" ? (uprightAt ?? middle) : flatAt;
+  const shownAt = useDeferredValue(sliceAt);
+  // An upright slice hides what stands behind it and is hidden by what stands before it. So the racks behind it are
+  // drawn as they are, and those between it and the camera (or cut by it) as grey ghosts. A flat slice cuts every rack.
+  const [cutSide, setCutSide] = useState<1 | -1>(1);
+  const cutX = sliced && heatOn === "upright" ? shownAt - width / 2 : null;
+  /** Heat map, slice and airflow are read through the racks: these turn to glass unless something is picked out. */
+  const wide = heatmap !== "off" || airflow;
+  const glassLook = useMemo(
+    (): GlassLook => ({
+      // the first look, put back at the developer's wish (30-Dec-2026); the lighter one was made for the frames around bars, which are gone
+      opacity: onFloor ? 0.3 : sliced ? 0.5 : 0.09,
+      edgeColor: sliced ? "#262c33" : wide ? "#33475c" : "#40566e",
+      edgeOpacity: sliced ? 0.22 : focus || airflow ? 0.2 : 0.4,
+    }),
+    [onFloor, sliced, wide, focus, airflow],
+  );
   const { data: fronts } = useQuery({
     queryKey: ["elevation", "room", scene.roomId],
     queryFn: ({ signal }) => getRackFronts(scene.roomId, signal),
@@ -391,33 +556,79 @@ export default function Floor3D({ ref, scene, mode, thresholds, heatmap, onHeatm
   const contents = useMemo(() => new Map((fronts ?? []).map((f) => [f.cabinetId, f.items])), [fronts]);
   const looks = useMemo(
     () =>
-      placed.map(({ o, box }): EquipmentLook => {
+      placed.map(({ o, box }): EquipmentLook & { tag: RackTag | null } => {
         const level = objectLevel(o, mode, thresholds);
         // In Status mode equipment keeps its own paint: an alarm shows as the sign above it, and only "offline" greys the top.
         // In a value mode the level of the value colours the top.
-        const tinted = level !== null && (mode !== "status" || level === "off");
-        const heat = rackHeat(o, box.height);
+        const isRack = Boolean(o.rack);
+        // under a slice the sheet carries the readings: the racks keep their own paint
+        const tinted = level !== null && (mode !== "status" || level === "off") && !(sliced && isRack);
+        // Glass: a rack of another row than the one shown; what is not picked out (only a power path picks among the floor
+        // units too); every rack while the heat map is on the floor or the airflow is on; under a slice, the racks before it.
+        // Bars stay bars under a heat map.
+        const offRow = activeRow !== "" && isRack && o.rack?.rowName !== activeRow;
+        const unpicked = focus !== null && (isRack || path !== null) && !focus.has(o.id);
+        const reach = Math.abs(Math.cos(box.rotationY)) * (box.width / 2) + Math.abs(Math.sin(box.rotationY)) * (box.depth / 2);
+        const before = cutX === null || (box.x - cutX) * cutSide > -reach;
+        const glassy = offRow || unpicked || (focus === null && isRack && !bars && (sliced ? before : wide));
+        const bar = bars && isRack && !glassy;
+        const read = onFloor && !bar ? rackHeat(o, box.height) : null;
+        const heat = glassy ? null : read;
         return {
           o,
           box,
           heat: heat?.colors ?? null,
           tint: tinted ? LEVEL_COLOR[level] : null,
-          ink: heat ? inkOn(heat.top) : tinted ? LEVEL_TEXT[level] : equipmentPaint(o.itemClass).lightBody ? INK : "#ffffff",
-          lamp: LEVEL_COLOR[statusLevel(o)],
-          value: heat ? (heatmap === "humidity" ? `${Math.round(heat.reading)}%` : `${heat.reading.toFixed(1)}°`) : rackValueText(o, mode),
-          faded: (activeRow !== "" && Boolean(o.rack) && o.rack?.rowName !== activeRow) || (fed !== null && Boolean(o.rack) && !fed.has(o.id)),
+          ink: tinted ? LEVEL_TEXT[level] : equipmentPaint(o.itemClass).lightBody ? INK : "#ffffff",
+          lamp: LEVEL_COLOR[lampLevel(o)],
+          // No tag on a rack that is faded out, nor where the racks are only there to be seen through.
+          tag:
+            isRack && !offRow && !unpicked && !airflow && !sliced
+              ? { amount: read ? (heatmap === "humidity" ? `${Math.round(read.reading)} %` : `${read.reading.toFixed(1)} °C`) : rackAmountText(o, mode), rank: level === "crit" ? 0 : level === "warn" ? 1 : 2 }
+              : null,
+          glass: glassy ? (read?.top ?? (sliced ? GHOST : GLASS)) : null,
+          bar: bar ? { share: Math.min(1, Math.max(0, (rackValue(o, mode) ?? 0) / 100)), color: LEVEL_COLOR[level ?? "off"] } : null,
         };
       }),
-    [placed, mode, thresholds, rackHeat, heatmap, activeRow, fed],
+    [placed, mode, thresholds, rackHeat, heatmap, activeRow, focus, path, wide, bars, onFloor, airflow, sliced, cutX, cutSide],
   );
+  const boxes = useMemo(() => new Map(placed.map((p) => [p.o.id, p])), [placed]);
+  // The power path: a run for every link whose two ends stand in this room.
+  const runs = useMemo(
+    () =>
+      (path?.lines ?? []).flatMap((l): PowerRun[] => {
+        const [from, to] = [boxes.get(l.fromId), boxes.get(l.toId)];
+        // to a rack: along its row to it; from a generator to a UPS beside it: across first
+        return from && to ? [{ from: from.box, to: to.box, feed: l.feed, alongFirst: Boolean(to.o.rack) || to.o.itemClass === "floor_pdu" }] : [];
+      }),
+    [path, boxes],
+  );
+  const countPins = useMemo(
+    () =>
+      [...(pinCounts ?? [])].flatMap(([id, count]) => {
+        const p = boxes.get(id);
+        return p ? [{ id, count, x: p.box.x, y: p.box.height + 0.05, z: p.box.z }] : [];
+      }),
+    [pinCounts, boxes],
+  );
+  const air = useMemo(() => (airflow ? airPaths(scene) : null), [airflow, scene]);
+  const orders = useMemo(() => rowOrders(racks.map(({ o, box }) => ({ id: o.id, row: o.rack?.rowName ?? null, x: box.x, z: box.z }))), [racks]);
   const pinLooks = useMemo(() => pins.map((p) => ({ ...p, color: LEVEL_COLOR[sensorLevel(p.o, thresholds.temperature, scene)] })), [pins, thresholds, scene]);
-  // Value tags: live values above floor equipment, the reading above room sensors.
+  // Tags: the name above floor equipment, the reading above room sensors, name and amount above the racks.
   const tags = useMemo(() => {
     const out: TagSpot[] = [];
+    if (path) {
+      // on a power path only what is on it is named: the units, and the thing the path is of
+      const above = runHeight(runs.flatMap((r) => [r.from, r.to])) + 0.35;
+      const named = new Set([path.itemId, ...path.nodes.filter((n) => n.itemClass !== "cabinet").map((n) => n.itemId)]);
+      for (const { o, box } of placed) if (named.has(o.id)) out.push({ id: o.id, x: box.x, y: above, z: box.z, content: <b>{o.name}</b>, main: o.id === path.itemId, rank: o.id === path.itemId ? 0 : 2 });
+      return out;
+    }
     for (const { o, box } of placed) {
       if (o.rack) continue;
-      const lines = liveLines(o).slice(0, 5);
-      if (lines.length > 0) out.push({ id: o.id, x: box.x, y: box.height + 0.1, z: box.z, content: <TagLines name={o.name} lines={lines} /> });
+      // its readings are in the box under the mouse, as a rack's are
+      const level = statusLevel(o);
+      out.push({ id: o.id, x: box.x, y: box.height + 0.1, z: box.z, content: <b>{o.name}</b>, rank: level === "crit" ? 0 : level === "warn" ? 1 : 2 });
     }
     if (showSensors) {
       for (const { o, point } of pins) {
@@ -425,9 +636,29 @@ export default function Floor3D({ ref, scene, mode, thresholds, heatmap, onHeatm
         if (o.sensor?.cabinetId == null && reading != null) out.push({ id: o.id, x: point.x, y: point.y + 0.14, z: point.z, content: `${reading.toFixed(1)}°` });
       }
     }
+    for (const { o, box, bar, glass, tag } of looks) {
+      // a rack with a count pin on it has that over it
+      if (!tag || pinCounts?.has(o.id)) continue;
+      // the tag stands on the bar itself, and clear of the alarm sign over the rack
+      const top = bar ? Math.max(BAR_MIN_M, Math.min(1, bar.share) * box.height) : box.height;
+      const sign = alarmLevel(o) !== null && glass === null && top > box.height - 0.5;
+      out.push({
+        id: o.id,
+        x: box.x,
+        y: sign ? box.height + SIGN_SIZE * 1.2 : top + 0.02,
+        z: box.z,
+        content: (
+          <>
+            <b>{o.name}</b>
+            {tag.amount ? <span className={tag.rank === 0 ? "bad" : undefined}>{tag.amount}</span> : null}
+          </>
+        ),
+        rack: { rank: tag.rank, sizes: rackTagSizes(o.name, tag.amount), widthM: box.width, rotationY: box.rotationY, order: orders.get(o.id) ?? 0 },
+      });
+    }
     return out;
-  }, [placed, pins, showSensors]);
-  const casters = useMemo(() => JSON.stringify([looks.map((l) => [l.box, l.faded, l.o.status, l.o.itemClass, l.o.makeName]), scene.areas]), [looks, scene.areas]);
+  }, [placed, pins, showSensors, path, runs, looks, pinCounts, orders]);
+  const casters = useMemo(() => JSON.stringify([looks.map((l) => [l.box, l.glass !== null, l.bar && Math.round(l.bar.share * 50), l.o.status, l.o.itemClass, l.o.makeName]), scene.areas]), [looks, scene.areas]);
   const hovered = hoverId === null ? null : (scene.objects.find((o) => o.id === hoverId) ?? null);
 
   const pick = useCallback(
@@ -438,9 +669,10 @@ export default function Floor3D({ ref, scene, mode, thresholds, heatmap, onHeatm
     [onSelect, onOpen],
   );
   const clear = useCallback(() => onSelect(null), [onSelect]);
-  const view = (preset: (typeof VIEW_PRESETS)[number]["value"]) => {
+
+  const goHome = () => {
     setSpin(false);
-    const a = presetAngles(preset);
+    const a = presetAngles("iso");
     rig.current?.goTo(a.azimuthDeg, a.polarDeg);
   };
 
@@ -455,7 +687,7 @@ export default function Floor3D({ ref, scene, mode, thresholds, heatmap, onHeatm
       "+": () => r.zoom(0.8),
       "=": () => r.zoom(0.8),
       "-": () => r.zoom(1.25),
-      Home: () => view("iso"),
+      Home: goHome,
     };
     const run = action[e.key];
     if (run) {
@@ -464,7 +696,8 @@ export default function Floor3D({ ref, scene, mode, thresholds, heatmap, onHeatm
     }
   };
 
-  const tipLines = hovered ? liveLines(hovered) : [];
+  // Under the mouse: Status first, then how full the rack is while the racks are bars, its readings otherwise; and what the search found in it.
+  const tipLines: Array<{ label: string; value: string; bad?: boolean }> = hovered ? [...(bars && rackFacts(hovered, mode) ? [statusLine(hovered), ...rackFacts(hovered, mode)!] : hoverLines(hovered)), ...(found?.get(hovered.id)?.models.slice(0, 6).map((m) => ({ label: m.name, value: String(m.count) })) ?? [])] : [];
 
   return (
     <div
@@ -506,11 +739,17 @@ export default function Floor3D({ ref, scene, mode, thresholds, heatmap, onHeatm
         />
         <RoomRig ref={rig} width={width} depth={depth} spin={spin} />
         <DepthRange width={width} depth={depth} />
-        <Floor scene={scene} heatmap={heatmap} backgroundUrl={backgroundUrl} onClear={clear} />
+        <Floor scene={scene} heatmap={sliced ? "off" : heatmap} backgroundUrl={backgroundUrl} onClear={clear} />
         <FloorVents grid={grid} vents={scene.vents} />
         <FloorAreas areas={scene.areas} grid={grid} />
+        <Fittings3D areas={scene.areas} grid={grid} />
         <ShadowsOnChange watch={casters} />
-        <FloorEquipment looks={looks} contents={contents} frontScale={racks.length > MANY_RACKS ? 280 : 440} selectedId={selectedId} hoverId={hoverId} outlined={fed} onHover={setHoverId} onPick={pick} />
+        <FloorEquipment looks={looks} contents={contents} frontScale={racks.length > MANY_RACKS ? 280 : 440} selectedId={selectedId} hoverId={hoverId} glassLook={glassLook} onHover={setHoverId} onPick={pick} />
+        {cutX !== null ? <SliceSide onSide={setCutSide} /> : null}
+        {sliced && heatKey ? <HeatSlice scene={scene} kind={heatmap} cut={heatOn === "upright" ? { on: "upright", acrossM: shownAt } : { on: "flat", heightM: shownAt }} stops={heatKey} /> : null}
+        {air ? <AirFlow paths={air} /> : null}
+        {countPins.length > 0 ? <CountPins pins={countPins} /> : null}
+        {runs.length > 0 ? <PowerLines runs={runs} /> : null}
         {showSensors ? <SensorPins pins={pinLooks} selectedId={selectedId} hoverId={hoverId} onHover={setHoverId} onPick={pick} /> : null}
         <TagProjector spots={tags} nodes={tagNodes} />
       </WarmCanvas>
@@ -519,7 +758,7 @@ export default function Floor3D({ ref, scene, mode, thresholds, heatmap, onHeatm
         {tags.map((t) => (
           <div
             key={t.id}
-            className={typeof t.content === "string" ? "tag3d tag3d-pin" : "tag3d"}
+            className={typeof t.content === "string" ? "tag3d tag3d-pin" : t.rack ? "tag3d tag3d-rack" : t.main ? "tag3d tag3d-unit tag3d-main" : "tag3d tag3d-unit"}
             style={{ display: "none" }}
             ref={(el) => {
               if (el) tagNodes.current.set(t.id, el);
@@ -532,18 +771,8 @@ export default function Floor3D({ ref, scene, mode, thresholds, heatmap, onHeatm
       </div>
 
       <div className="view3d-bar">
-        <div className="btn-group" role="group" aria-label="View">
-          {VIEW_PRESETS.map((p) => (
-            <Button key={p.value} size="sm" onClick={() => view(p.value)}>
-              {p.label}
-            </Button>
-          ))}
-        </div>
         <Button size="sm" icon={mdiRotate360} active={spin} onClick={() => setSpin((s) => !s)}>
           360°
-        </Button>
-        <Button size="sm" icon={mdiThermometer} active={heatmap !== "off"} disabled={!hasTemperatures && heatmap === "off"} onClick={() => onHeatmap(heatmap === "off" ? "temperature" : "off")}>
-          Heat map
         </Button>
         {rows.length > 1 ? (
           <label className="view3d-row">
@@ -558,9 +787,35 @@ export default function Floor3D({ ref, scene, mode, thresholds, heatmap, onHeatm
             </select>
           </label>
         ) : null}
+        {onExitPath ? (
+          <Button size="sm" variant="danger" onClick={onExitPath}>
+            Exit mode
+          </Button>
+        ) : null}
       </div>
 
-      {heatmap !== "off" && heatKey ? <HeatKey kind={heatmap} stops={heatKey} overlay /> : null}
+      <div className="room-corner">
+        {corner}
+        {sliced && heatKey ? (
+          <div className="tip3d slice-box" role="group" aria-label="Slice">
+            <b>
+              {heatOn === "upright" ? "Across the room" : "Height"}
+              <span>{sliceAt.toFixed(1)} m</span>
+            </b>
+            <div>
+              <input
+                type="range"
+                aria-label="Slice position"
+                min={heatOn === "upright" ? 0.3 : 0.1}
+                max={heatOn === "upright" ? Math.floor((width - 0.3) * 10) / 10 : 2.5}
+                step={0.1}
+                value={sliceAt}
+                onChange={(e) => (heatOn === "upright" ? setUprightAt : setFlatAt)(Number(e.target.value))}
+              />
+            </div>
+          </div>
+        ) : null}
+      </div>
 
       <div className="navpad" role="group" aria-label="Camera">
         <span />
@@ -573,7 +828,7 @@ export default function Floor3D({ ref, scene, mode, thresholds, heatmap, onHeatm
         <button type="button" className="btn btn-sm" title="Turn left" aria-label="Turn left" onClick={() => rig.current?.orbit(-15, 0)}>
           <Icon path={mdiChevronLeft} size={16} />
         </button>
-        <button type="button" className="btn btn-sm" title="Home" aria-label="Home" onClick={() => view("iso")}>
+        <button type="button" className="btn btn-sm" title="Home" aria-label="Home" onClick={goHome}>
           <Icon path={mdiHome} size={16} />
         </button>
         <button type="button" className="btn btn-sm" title="Turn right" aria-label="Turn right" onClick={() => rig.current?.orbit(15, 0)}>
@@ -591,28 +846,30 @@ export default function Floor3D({ ref, scene, mode, thresholds, heatmap, onHeatm
       <div ref={tip} className="tip3d" hidden={!hovered}>
         {hovered ? (
           <>
-            <b>{hovered.name}</b>
-            <span>
-              <i>{classLabel(hovered.itemClass)}</i>
-              {[hovered.makeName, hovered.modelName].filter(Boolean).join(" ")}
-            </span>
-            {hovered.tiles ? (
+            <TagHead o={hovered} />
+            <div>
               <span>
-                <i>Tile</i>
-                {hovered.tiles}
+                <i>{classLabel(hovered.itemClass)}</i>
+                {[hovered.makeName, hovered.modelName].filter(Boolean).join(" ")}
               </span>
-            ) : hovered.sensor?.cabinetName ? (
-              <span>
-                <i>Rack</i>
-                {hovered.sensor.cabinetName}
-              </span>
-            ) : null}
-            {tipLines.map((l) => (
-              <span key={l.label} className={l.bad ? "bad" : undefined}>
-                <i>{l.label}</i>
-                {l.value}
-              </span>
-            ))}
+              {hovered.tiles ? (
+                <span>
+                  <i>Tile</i>
+                  {hovered.tiles}
+                </span>
+              ) : hovered.sensor?.cabinetName ? (
+                <span>
+                  <i>Rack</i>
+                  {hovered.sensor.cabinetName}
+                </span>
+              ) : null}
+              {tipLines.map((l) => (
+                <span key={l.label} className={l.bad ? "bad" : undefined}>
+                  <i>{l.label}</i>
+                  {l.value}
+                </span>
+              ))}
+            </div>
           </>
         ) : null}
       </div>

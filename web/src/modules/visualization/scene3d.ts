@@ -1,6 +1,8 @@
 import { formatNumber } from "@/shared/format";
+import type { Level } from "@/shared/thresholds";
 
 import type { LiveValue, SceneGrid, SceneObject } from "./api";
+import { statusLevel } from "./colours";
 
 /** World units are metres. The floor lies in the X/Z plane with its centre at the origin: +X = higher columns, +Z = higher rows, +Y = up. */
 export interface Box3 {
@@ -120,10 +122,6 @@ function byRole(o: SceneObject): Map<string, LiveValue> {
   return new Map((o.values ?? []).map((v) => [v.role, v]));
 }
 
-function num(v: LiveValue | undefined, digits: number, unit: string): string | null {
-  return v && v.value !== null ? `${formatNumber(v.value, digits)}${unit}` : null;
-}
-
 export interface LiveLine {
   label: string;
   value: string;
@@ -133,61 +131,106 @@ export interface LiveLine {
   bad?: boolean;
 }
 
+interface Shown {
+  role: string;
+  digits: number;
+  /** Word before the value on a small icon, where the value alone would not say what it is. */
+  short?: string;
+  /** The value that is not the normal one. */
+  bad?: (value: number | null) => boolean;
+}
+
 /**
- * The few live values shown on an equipment icon (floor map) or tag (3D): UPS mode / load / battery / runtime,
- * generator status / mode / fuel, CRAC supply / return, floor PDU load. Empty when the device reports nothing.
+ * What a unit shows of its own readings, in this order: what it is doing first, then the figures.
+ * A line is called what the reading itself is called, so it reads the same here, in the pop-up and on Monitoring.
+ */
+const SHOWN: Record<string, ReadonlyArray<Shown>> = {
+  ups: [
+    { role: "ups_mode", digits: 0, bad: (v) => v !== 1 },
+    { role: "ups_load_pct", digits: 0, short: "Load" },
+    { role: "ups_output_kw", digits: 1 },
+    { role: "ups_battery_pct", digits: 0, short: "Batt" },
+    { role: "ups_runtime_min", digits: 0 },
+  ],
+  generator: [
+    { role: "gen_status", digits: 0 },
+    { role: "gen_mode", digits: 0, bad: (v) => v !== 2 },
+    { role: "gen_fuel_pct", digits: 0, short: "Fuel" },
+    { role: "gen_engine_temp", digits: 0, short: "Eng" },
+    { role: "gen_output_kw", digits: 0 },
+  ],
+  crac: [
+    { role: "crac_status", digits: 0, bad: (v) => v !== 1 },
+    { role: "crac_supply_temp", digits: 1, short: "Sup" },
+    { role: "crac_return_temp", digits: 1, short: "Ret" },
+    { role: "crac_cooling_pct", digits: 0, short: "Cool" },
+    { role: "crac_fan_pct", digits: 0, short: "Fan" },
+  ],
+  floor_pdu: [
+    { role: "pdu_kw", digits: 1 },
+    { role: "pdu_inlet_a", digits: 1 },
+    { role: "pdu_voltage", digits: 0 },
+  ],
+};
+
+/** Classes whose first reading says what the unit is doing: Online, Running, Stopped. */
+const HAS_STATE = ["ups", "generator", "crac"];
+
+function lineOf(v: LiveValue | undefined, s: Shown): LiveLine | null {
+  if (!v) return null;
+  const value = v.text ?? (v.value === null ? null : `${formatNumber(v.value, s.digits)}${v.unit ? ` ${v.unit}` : ""}`);
+  if (!value) return null;
+  return { label: v.name, value, bad: s.bad?.(v.value), short: s.short ? `${s.short} ${value}` : value };
+}
+
+const STATUS_WORD: Record<Level, string> = { ok: "Normal", info: "Normal", warn: "Warning", crit: "Critical", off: "Offline" };
+
+/** The Status line every asset has: the word its colour stands for in the legend. */
+export function statusLine(o: SceneObject): LiveLine {
+  const level = statusLevel(o);
+  return { label: "Status", value: STATUS_WORD[level], short: STATUS_WORD[level], bad: level === "crit" };
+}
+
+/** What a unit is doing, for a list: Online, Running, Stopped; its Status where it reports nothing of the kind. */
+export function stateLine(o: SceneObject): LiveLine {
+  const first = HAS_STATE.includes(o.itemClass) ? SHOWN[o.itemClass]?.[0] : undefined;
+  return (first && lineOf(byRole(o).get(first.role), first)) || statusLine(o);
+}
+
+/**
+ * The few live values of an asset, for its icon on the floor map and the box under the mouse: a rack's inlet
+ * temperature, power, space and weight, a sensor's reading, and the readings of a unit listed in SHOWN.
+ * Empty when nothing is known.
  */
 export function liveLines(o: SceneObject): LiveLine[] {
   const v = byRole(o);
   const out: LiveLine[] = [];
-  const add = (label: string, value: string | null | undefined, bad?: boolean, prefix?: string) => {
-    if (value) out.push({ label, value, bad, short: prefix ? `${prefix} ${value}` : value });
+  const add = (label: string, value: string | null | undefined) => {
+    if (value) out.push({ label, value, short: value });
   };
-  switch (o.itemClass) {
-    case "ups":
-      add("Mode", v.get("ups_mode")?.text, v.get("ups_mode")?.value !== 1);
-      add("Load", num(v.get("ups_load_pct"), 0, " %"), false, "Load");
-      add("Battery", num(v.get("ups_battery_pct"), 0, " %"), false, "Batt");
-      add("Battery temp", num(v.get("ups_battery_temp"), 1, " °C"), false, "Batt");
-      add("Runtime", num(v.get("ups_runtime_min"), 0, " min"));
-      break;
-    case "generator":
-      add("Status", v.get("gen_status")?.text);
-      add("Mode", v.get("gen_mode")?.text, v.get("gen_mode")?.value !== 2);
-      add("Fuel", num(v.get("gen_fuel_pct"), 0, " %"), false, "Fuel");
-      add("Engine", num(v.get("gen_engine_temp"), 0, " °C"), false, "Eng");
-      add("Output", num(v.get("gen_output_kw"), 0, " kW"));
-      break;
-    case "crac":
-      add("Status", v.get("crac_status")?.text, v.get("crac_status")?.value !== 1);
-      add("Supply", num(v.get("crac_supply_temp"), 1, " °C"), false, "Sup");
-      add("Return", num(v.get("crac_return_temp"), 1, " °C"), false, "Ret");
-      break;
-    case "floor_pdu":
-      add("Load", num(v.get("pdu_kw"), 1, " kW"));
-      add("Current", num(v.get("pdu_inlet_a"), 1, " A"));
-      add("Voltage", num(v.get("pdu_voltage"), 0, " V"));
-      break;
-    case "sensor":
-      add("Temperature", o.sensor?.temperatureC != null ? `${formatNumber(o.sensor.temperatureC, 1)} °C` : null);
-      add("Humidity", o.sensor?.humidityPct != null ? `${formatNumber(o.sensor.humidityPct, 0)} %` : null);
-      break;
-    case "cabinet":
-      if (o.rack) {
-        add("Inlet", o.rack.maxInletTempC !== null ? `${formatNumber(o.rack.maxInletTempC, 1)} °C` : null);
-        add(
-          "Power",
-          o.rack.measuredKw !== null
-            ? `Actual ${formatNumber(o.rack.measuredKw, 2)}${o.rack.powerLimitKw ? ` of ${formatNumber(o.rack.powerLimitKw, 1)}` : ""} kW`
-            : `Budget ${formatNumber(o.rack.budgetedKw, 2)}${o.rack.powerLimitKw ? ` of ${formatNumber(o.rack.powerLimitKw, 1)}` : ""} kW`,
-        );
-        add("U used", `${o.rack.usedU} of ${o.rack.totalU}`);
-      }
-      break;
+  for (const s of SHOWN[o.itemClass] ?? []) {
+    const line = lineOf(v.get(s.role), s);
+    if (line) out.push(line);
+  }
+  if (o.itemClass === "sensor") {
+    add("Temperature", o.sensor?.temperatureC != null ? `${formatNumber(o.sensor.temperatureC, 1)} °C` : null);
+    add("Humidity", o.sensor?.humidityPct != null ? `${formatNumber(o.sensor.humidityPct, 0)} %` : null);
+  }
+  if (o.rack) {
+    const of = (limit: number | null | undefined, digits: number) => (limit ? ` of ${formatNumber(limit, digits)}` : "");
+    add("Inlet temperature", o.rack.maxInletTempC !== null ? `${formatNumber(o.rack.maxInletTempC, 1)} °C` : null);
+    add("Power", `${o.rack.measuredKw !== null ? `Actual ${formatNumber(o.rack.measuredKw, 2)}` : `Budget ${formatNumber(o.rack.budgetedKw, 2)}`}${of(o.rack.powerLimitKw, 1)} kW`);
+    add("Space", `${o.rack.usedU} of ${o.rack.totalU} U`);
+    add("Weight", o.rack.weightKg != null ? `${formatNumber(o.rack.weightKg, 0)}${of(o.rack.maxWeightKg, 0)} kg` : null);
   }
   const alarm = [...v.values()].find((p) => p.role.endsWith("_alarm"));
-  if (alarm && alarm.value !== null && alarm.value !== 0) add("Alarm", alarm.text ?? "Active", true);
+  if (alarm && alarm.value !== null && alarm.value !== 0) out.push({ label: alarm.name, value: alarm.text ?? "Active", bad: true, short: alarm.text ?? "Active" });
   return out;
+}
+
+/** The box under the mouse: Status first on every asset, then its live values. */
+export function hoverLines(o: SceneObject): LiveLine[] {
+  return [statusLine(o), ...liveLines(o)];
 }
 
 /** Rack rows that exist in the room, for the Row filter. */

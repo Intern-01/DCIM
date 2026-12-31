@@ -56,9 +56,19 @@ export interface SceneRack {
   measuredPct: number | null;
   maxInletTempC: number | null;
   rowName: string | null;
-  aisleType: string | null;
   itemCount: number;
   sensorCount: number;
+  /** Weight of what is in the rack, the most it may carry, and the first as % of the second (null = no limit set). */
+  weightKg?: number;
+  maxWeightKg?: number | null;
+  weightPct?: number | null;
+}
+
+/** A rack that holds what was searched for: how many items, and which makes and models (or asset names, for what was found by its own name). */
+export interface RackFound {
+  cabinetId: number;
+  count: number;
+  models: Array<{ name: string; count: number }>;
 }
 
 export interface SceneSensor {
@@ -131,6 +141,14 @@ export interface AreaDoor {
   opens: "in" | "out";
 }
 
+/** Something that stands in an area and is no asset, such as a desk: drawing only. Its middle, in metres from the left and top of the area. */
+export interface AreaFitting {
+  kind: string;
+  acrossM: number;
+  downM: number;
+  rotationDeg: number;
+}
+
 /** A part of the room on its plan (a hall, a UPS room, a yard), in metres from the top-left corner. */
 export interface SceneArea {
   id: number;
@@ -143,6 +161,8 @@ export interface SceneArea {
   /** 0, 90, 180 or 270: how far it was turned since it was drawn. The sizes and doors are as they stand now. */
   rotationDeg: number;
   doors: AreaDoor[];
+  /** What stands in it besides assets. Left out when it is saved: it stays as it was. */
+  fittings?: AreaFitting[];
 }
 
 export type AreaWrite = Omit<SceneArea, "id">;
@@ -352,6 +372,7 @@ export const getUnplaced = (roomId: number, signal?: AbortSignal) => apiFetch<Un
 export const getFloorPlan = (roomId: number, signal?: AbortSignal) => apiFetch<FloorPlan>(`/api/floorplans/${roomId}`, { signal });
 export const putFloorPlan = (roomId: number, body: FloorPlanWrite) => apiFetch<FloorPlan>(`/api/floorplans/${roomId}`, { method: "PUT", body });
 export const getRackFronts = (roomId: number, signal?: AbortSignal) => apiFetch<RackFront[]>(`/api/floorplans/${roomId}/rack-fronts`, { signal });
+export const getFound = (roomId: number, search: string, signal?: AbortSignal) => apiFetch<RackFound[]>(`/api/floorplans/${roomId}/find`, { query: { search }, signal });
 export const getModels = (itemClass: string, signal?: AbortSignal) =>
   apiFetch<Paged<Model>>("/api/models", { query: { class: itemClass, pageSize: 200, sort: "name" }, signal }).then((p) => p.items);
 

@@ -18,17 +18,20 @@ import { InfoRow, InfoTable } from "@/shared/ui/InfoTable";
 import { PageHeader } from "@/shared/ui/PageHeader";
 import { NO_SIZE, parseSize } from "@/shared/ui/SizeInputs";
 import type { Size } from "@/shared/ui/SizeInputs";
+import { useDebounced } from "@/shared/useDebounced";
 import { useStoredState } from "@/shared/useStoredState";
 
-import { changeArea, createArea, deleteArea, discardCreatedItem, getModels, getScene, getUnplaced, movePlacement, patchVents, placeItem, removePlacement, resizePlacement, sceneKey, unplacedKey } from "../api";
+import { changeArea, createArea, deleteArea, discardCreatedItem, getFound, getModels, getScene, getUnplaced, movePlacement, patchVents, placeItem, removePlacement, resizePlacement, sceneKey, unplacedKey } from "../api";
 import type { PlacementWrite, SceneArea, SceneObject, Tile, UnplacedItem } from "../api";
-import { ventChange } from "../aisles";
+import { ventChange } from "../vents";
 import { areaBody, doorGap, doorMiddle, doorNear, doorsMeet, draggedBox, movedArea, nextAreaName, slidDoor, turnedArea } from "../areas";
-import { COLOUR_MODES } from "../colours";
-import type { ColourMode, ModeThresholds } from "../colours";
-import { DisplayPanel } from "../components/DisplayPanel";
+import { hasAirflow } from "../airflow";
+import { COLOUR_MODES, isUsedMode, MAP_VIEWS, rackLevels } from "../colours";
+import type { ColourMode, MapView, ModeThresholds, RackLevel, RackLook } from "../colours";
+import { LimitsDialog, MapCorner } from "../components/MapCorner";
+import { ViewBar } from "../components/ViewBar";
 import { useSystemThresholds } from "../useSystemThresholds";
-import { POWER_KEY, getDownstream, isSource } from "@/modules/power/api";
+import { POWER_KEY, getDownstream, getPowerPath } from "@/modules/power/api";
 import { AreaPanel, DoorPanel } from "../components/AreaPanels";
 import { EditPalette } from "../components/EditPalette";
 import type { FloorTool } from "../components/EditPalette";
@@ -37,14 +40,15 @@ import type { AreaPart, FloorMapApi, Ghost } from "../components/FloorMap2D";
 import { ObjectPanel } from "../components/ObjectPanel";
 import { EMPTY_DRAFT, PlacePanel } from "../components/PlacePanel";
 import type { NewAssetDraft } from "../components/PlacePanel";
-import { RackList } from "../components/RackList";
+import { PowerPathBox } from "../components/PowerPathBox";
+import { nameMatches, RackList } from "../components/RackList";
 import { defaultRoom } from "../rooms";
 import { EMPTY_HISTORY, pushStep, redoStep, undoAll, undoStep } from "../editHistory";
 import type { EditHistory, EditStep } from "../editHistory";
 import { baseFootprint, checkPlacement, nextRotation, rangeLabel, rotated, snap } from "../geometry";
 import type { TileRect } from "../geometry";
 import { heatPoints, heatStops } from "../heatmap";
-import type { HeatmapKind } from "../heatmap";
+import type { HeatmapKind, HeatOn } from "../heatmap";
 import { usePointerDrag } from "../usePointerDrag";
 import type { PressEvent } from "../usePointerDrag";
 import { hasPopup, presetAngles } from "../scene3d";
@@ -110,6 +114,9 @@ const REFRESH_OPTIONS = [
   { value: 60, label: "1 minute" },
 ];
 
+/** Room at the right of the 2D plan for the legend boxes over its corner: the widest of them and its margins. */
+const LEGEND_ROOM_PX = 246;
+
 function isTyping(target: EventTarget | null): boolean {
   return target instanceof HTMLElement && (target.tagName === "INPUT" || target.tagName === "SELECT" || target.tagName === "TEXTAREA" || target.isContentEditable);
 }
@@ -133,21 +140,46 @@ export function VisualizationPage() {
   const roomId = room?.id ?? 0;
 
   // ?colour= from the dashboard shows the racks by what was clicked there; the choice made here stays what it was
-  const [ownMode, setOwnMode] = useStoredState<ColourMode>("viz.mode", "temperature");
+  const [storedView, setOwnView] = useStoredState<MapView>("viz.show", "temperature");
+  // whatever the browser kept is used only when it is one of the views
+  const ownView: MapView = MAP_VIEWS.some((v) => v.value === storedView) ? storedView : "temperature";
   const askedMode = COLOUR_MODES.find((m) => m.value === params.get("colour"))?.value;
-  const mode = askedMode ?? ownMode;
-  const setMode = (next: ColourMode) => {
-    setOwnMode(next);
+  // Limits come from Settings › System until this browser changes them on the Display panel.
+  const systemThresholds = useSystemThresholds();
+  const [ownThresholds, setThresholds] = useStoredState<ModeThresholds | null>("viz.thresholds", null);
+  // limits saved before a colour was added have none for it: those come from the system
+  const thresholds = useMemo(() => ({ ...systemThresholds, ...ownThresholds }), [systemThresholds, ownThresholds]);
+  /** Temperature with its heat map; kept for the next time Temperature is shown. */
+  const [heatWithTemperature, setHeatWithTemperature] = useStoredState("viz.temperatureHeat", false);
+  const [rackLook, setRackLook] = useStoredState<RackLook>("viz.racks", "solid");
+  const [heatOn, setHeatOn] = useStoredState<HeatOn>("viz.heatOn", "floor");
+  // The map shows one thing at a time; the racks are coloured by it, or by their status where it has no colour of its own.
+  const mapView: MapView = askedMode ?? ownView;
+  const mode: ColourMode = mapView === "humidity" || mapView === "airflow" ? "status" : mapView;
+  const heatmap: HeatmapKind = mapView === "humidity" ? "humidity" : mapView === "temperature" && heatWithTemperature ? "temperature" : "off";
+  const airflowOn = mapView === "airflow";
+  /** Another view: what the one before put on the map goes with it, the legend line that was picked and the power path. */
+  const showView = (next: MapView) => {
+    setPicked(null);
+    setPathId(null);
+    setOwnView(next);
     if (askedMode === undefined) return;
     const rest = new URLSearchParams(params);
     rest.delete("colour");
     setParams(rest, { replace: true });
   };
-  // Limits come from Settings › System until this browser changes them on the Display panel.
-  const systemThresholds = useSystemThresholds();
-  const [ownThresholds, setThresholds] = useStoredState<ModeThresholds | null>("viz.thresholds", null);
-  const thresholds = ownThresholds ?? systemThresholds;
-  const [heatmap, setHeatmap] = useStoredState<HeatmapKind>("viz.heatmap", "off");
+  const setHeat = (on: HeatOn | "off") => {
+    if (on === "off") return setHeatWithTemperature(false);
+    if (mapView === "temperature") setHeatWithTemperature(true);
+    setHeatOn(on);
+  };
+  /** The legend line that was clicked: only racks at that level stay solid. It holds for the colour it was picked in. */
+  const [picked, setPicked] = useState<{ mode: ColourMode; level: RackLevel } | null>(null);
+  const group = picked?.mode === mode ? picked.level : null;
+  /** Rack name, make or model typed above the rack list. */
+  const [search, setSearch] = useState("");
+  /** The rack or unit whose power path is on the map. */
+  const [pathId, setPathId] = useState<number | null>(null);
   const [showSensors, setShowSensors] = useStoredState("viz.sensors", true);
   const [showBackground, setShowBackground] = useStoredState("viz.background", true);
   const [refreshS, setRefreshS] = useStoredState("viz.refresh", 10);
@@ -243,10 +275,59 @@ export function VisualizationPage() {
   const detail = selected && (editing || !hasPopup(selected)) ? selected : null;
   // Power: a selected UPS, PDU or generator, or ?feeds= from the Power page, marks the racks it feeds.
   const feedsParam = Number(params.get("feeds")) || null;
-  const powerSelected = selected && !editing && isSource(selected.itemClass) ? selected : null;
-  const feedsId = powerSelected?.id ?? (editing ? null : feedsParam);
+  const feedsId = editing ? null : feedsParam;
   const feeds = useQuery({ queryKey: [...POWER_KEY, "downstream", feedsId], queryFn: ({ signal }) => getDownstream(feedsId!, signal), enabled: feedsId !== null });
   const fed = useMemo(() => (feedsId !== null && feeds.data ? new Set(feeds.data.racks.map((r) => r.cabinetId)) : null), [feedsId, feeds.data]);
+  const [limitsOpen, setLimitsOpen] = useState(false);
+  // The legend counts the racks at each level; a click on a line picks them out.
+  const levels = useMemo(() => rackLevels(racks, mode, thresholds), [racks, mode, thresholds]);
+  const counts = useMemo(() => {
+    const count: Record<RackLevel, number> = { ok: 0, warn: 0, crit: 0, off: 0 };
+    for (const level of levels.values()) count[level]++;
+    return count;
+  }, [levels]);
+  // Makes and models inside the racks are looked up on the server; rack names are matched here.
+  const term = useDebounced(search.trim());
+  const asked = term.length >= 2 && term === search.trim() ? term : "";
+  const findQuery = useQuery({
+    queryKey: ["floor-find", roomId, asked],
+    queryFn: ({ signal }) => getFound(roomId, asked, signal),
+    enabled: roomId > 0 && asked !== "" && !editing,
+    staleTime: 30_000,
+    meta: { silent: true },
+  });
+  const found = useMemo(() => new Map((asked === "" ? [] : (findQuery.data ?? [])).map((f) => [f.cabinetId, f])), [asked, findQuery.data]);
+  const pathQuery = useQuery({ queryKey: [...POWER_KEY, "path", pathId], queryFn: ({ signal }) => getPowerPath(pathId!, signal), enabled: pathId !== null && !editing });
+  const path = pathId !== null && !editing ? (pathQuery.data ?? null) : null;
+  const only = useMemo(() => (group ? new Set(racks.filter((o) => levels.get(o.id) === group).map((o) => o.id)) : null), [group, racks, levels]);
+  /**
+   * What stays solid on the map while the rest turns to glass: everything on the power path; or the racks of the legend line
+   * that was clicked and of the search; or the racks fed from the Power page's source. Null: nothing is picked out.
+   */
+  const focus = useMemo(() => {
+    if (editing) return null;
+    if (path) return new Set([path.itemId, ...path.nodes.map((n) => n.itemId)]);
+    const text = search.trim();
+    if (group || text !== "") {
+      const ids = racks.filter((o) => (!only || only.has(o.id)) && (text === "" || nameMatches(o, text) || found.has(o.id))).map((o) => o.id);
+      // a search that finds nothing leaves the map as it is
+      return ids.length > 0 || group ? new Set(ids) : null;
+    }
+    return fed;
+  }, [editing, path, search, group, only, racks, found, fed]);
+  /** The count over each rack that holds what was searched for. */
+  const pins = useMemo(() => new Map([...found].filter(([id]) => focus?.has(id)).map(([id, f]) => [id, f.count])), [found, focus]);
+  const canAirflow = useMemo(() => hasAirflow(objects), [objects]);
+  /** The power path is drawn on the plain map: a heat map or the airflow under it would be two things at once. */
+  const showPath = (id: number) => {
+    showView("status");
+    setPathId(id);
+    setPopupId(null);
+    setSelectedId(null);
+    setPicked(null);
+    setSearch("");
+    if (can3d) setView("3d");
+  };
   const popup = objects.find((o) => o.id === popupId && hasPopup(o)) ?? null;
   const trendSensor = objects.find((o) => o.id === trendId && o.sensor) ?? null;
   // The layout is edited on the 2D map: Edit layout in 3D switches to it and comes back afterwards.
@@ -284,6 +365,9 @@ export function VisualizationPage() {
     setSelectedId(null);
     setPopupId(null);
     setTrendId(null);
+    setPathId(null);
+    setPicked(null);
+    setSearch("");
     setTool(NO_TOOL);
     setHistory(EMPTY_HISTORY);
     latestHistory.current = EMPTY_HISTORY;
@@ -775,6 +859,27 @@ export function VisualizationPage() {
   const placing = tool.kind === "place" ? tool : null;
   const candidates = placing ? unplaced.filter((u) => u.itemClass === placing.itemClass) : [];
 
+  // The boxes at the top right of the map, 2D and 3D alike, that say what its colours mean.
+  const corner = (
+    <MapCorner
+      objects={objects}
+      mode={mode}
+      thresholds={thresholds}
+      onLimits={() => setLimitsOpen(true)}
+      heatmap={heatmap}
+      heatKey={heatKey}
+      airflow={airflowOn && canAirflow && show3d}
+      in3d={show3d}
+      counts={counts}
+      group={group}
+      onGroup={(level) => {
+        setPicked(level ? { mode, level } : null);
+        setPathId(null);
+      }}
+    />
+  );
+  const limitsMode = COLOUR_MODES.find((m) => m.value === mode)!;
+
   return (
     <>
       <PageHeader title="Floor map" breadcrumb={room ? room.path.split(" › ").map((label) => ({ label })) : undefined}>
@@ -858,23 +963,7 @@ export function VisualizationPage() {
             onGrabItem={grabItem}
           />
         ) : (
-          <DisplayPanel
-            mode={mode}
-            onMode={setMode}
-            thresholds={thresholds}
-            onThresholds={setThresholds}
-            onResetThresholds={ownThresholds ? () => setThresholds(null) : undefined}
-            heatmap={heatmap}
-            onHeatmap={setHeatmap}
-            heatKey={heatKey}
-            showSensors={showSensors}
-            onShowSensors={setShowSensors}
-            hasBackground={Boolean(background?.displayable)}
-            showBackground={showBackground}
-            onShowBackground={setShowBackground}
-            hasVents={Boolean(scene?.vents?.length)}
-            hasAisles={!show3d && heatmap === "off"}
-          >
+          <div className="side-panel w-[300px]">
             <Box title="Room information">
               <InfoTable label="Room information">
                 <InfoRow label="Size">{scene ? `${formatNumber(scene.grid.lengthM, 1)} × ${formatNumber(scene.grid.widthM, 1)} m` : "—"}</InfoRow>
@@ -884,7 +973,7 @@ export function VisualizationPage() {
                 <InfoRow label="Not on plan">{scene?.unplacedCount ?? "—"}</InfoRow>
                 <InfoRow label="Sensors">{env?.sensorCount ?? "—"}</InfoRow>
               </InfoTable>
-              <table className="table info mt-[14px]" aria-label="Room climate">
+              <table className="table info mt-[8px]" aria-label="Room climate">
                 <thead>
                   <tr>
                     <th>Metric</th>
@@ -906,7 +995,8 @@ export function VisualizationPage() {
                 </tbody>
               </table>
             </Box>
-          </DisplayPanel>
+            {path ? <PowerPathBox path={path} /> : null}
+          </div>
         )}
 
         <div ref={mapBox} className="flex min-w-0 flex-1 bg-[var(--color-page)]">
@@ -914,7 +1004,7 @@ export function VisualizationPage() {
             primary
             flush
             className="flex min-w-0 flex-1 flex-col"
-            bodyClassName="min-h-0 flex-1"
+            bodyClassName="flex min-h-0 flex-1 flex-col"
             title={scene?.roomName ?? room?.name ?? "Floor map"}
             tools={
               <>
@@ -943,6 +1033,24 @@ export function VisualizationPage() {
               </>
             }
           >
+            {editing ? null : (
+              <ViewBar
+                view={mapView}
+                onView={showView}
+                in3d={show3d}
+                canAirflow={canAirflow}
+                heat={heatmap === "off" ? "off" : show3d ? heatOn : "floor"}
+                onHeat={setHeat}
+                rackLook={rackLook}
+                onRackLook={setRackLook}
+                showSensors={showSensors}
+                onShowSensors={setShowSensors}
+                hasBackground={Boolean(background?.displayable)}
+                showBackground={showBackground}
+                onShowBackground={setShowBackground}
+              />
+            )}
+            <div className="relative min-h-0 flex-1">
             {scene && show3d ? (
               <Suspense fallback={<div className="flex h-full items-center justify-center text-muted">Loading…</div>}>
                 <Floor3D
@@ -952,13 +1060,20 @@ export function VisualizationPage() {
                   mode={mode}
                   thresholds={thresholds}
                   heatmap={heatmap}
-                  onHeatmap={setHeatmap}
                   showSensors={showSensors}
                   backgroundUrl={backgroundUrl}
                   selectedId={selectedId}
                   onSelect={select3d}
                   onOpen={openObject}
-                  fed={fed}
+                  focus={focus}
+                  bars={rackLook === "bars" && isUsedMode(mode)}
+                  heatOn={heatmap === "off" ? "floor" : heatOn}
+                  airflow={canAirflow && airflowOn}
+                  pins={pins}
+                  found={found}
+                  path={path}
+                  corner={corner}
+                  onExitPath={path ? () => setPathId(null) : null}
                 />
               </Suspense>
             ) : mapScene ? (
@@ -971,6 +1086,7 @@ export function VisualizationPage() {
                 showSensors={showSensors}
                 backgroundUrl={backgroundUrl}
                 zoom={zoom}
+                keepRight={editing ? 0 : LEGEND_ROOM_PX}
                 selectedId={selectedId}
                 onSelect={(o) => {
                   setSelectedId(o?.id ?? null);
@@ -987,7 +1103,7 @@ export function VisualizationPage() {
                 onGrabPart={editing && !busy && tool.kind === "none" ? grabPart : undefined}
                 selectedPart={editing ? part : null}
                 doorDraft={doorDraft}
-                fed={fed}
+                fed={focus}
               />
             ) : (
               <div className="flex h-full flex-col items-center justify-center gap-3 text-muted">
@@ -999,6 +1115,15 @@ export function VisualizationPage() {
                 ) : null}
               </div>
             )}
+            {!show3d && mapScene && !editing ? <div className="room-corner">{corner}</div> : null}
+            {!show3d && path ? (
+              <div className="view3d-bar">
+                <Button size="sm" variant="danger" onClick={() => setPathId(null)}>
+                  Exit mode
+                </Button>
+              </div>
+            ) : null}
+            </div>
           </Box>
         </div>
 
@@ -1064,14 +1189,7 @@ export function VisualizationPage() {
               />
             </Box>
           ) : null}
-          {powerSelected && !popup ? (
-            <Box title={`Fed from ${powerSelected.name}`} tools={<ToolButton icon={mdiClose} label="Clear" onClick={() => setSelectedId(null)} />}>
-              <InfoTable head={false}>
-                <InfoRow label="Racks">{fed?.size ?? "—"}</InfoRow>
-              </InfoTable>
-            </Box>
-          ) : null}
-          {!placing && !selected && feedsParam !== null && !editing ? (
+          {!placing && !selected && !path && feedsParam !== null && !editing ? (
             <Box
               title={`Fed from ${feeds.data?.name ?? ""}`}
               flush
@@ -1092,6 +1210,13 @@ export function VisualizationPage() {
                 setSelectedId(o.id);
                 if (hasPopup(o)) setPopupId(o.id);
               }}
+              search={search}
+              onSearch={(text) => {
+                setSearch(text);
+                setPathId(null);
+              }}
+              found={found}
+              only={path ? null : only}
             />
           )}
         </div>
@@ -1103,12 +1228,32 @@ export function VisualizationPage() {
         </div>
       ) : null}
 
+      {limitsOpen && mode !== "status" ? (
+        <LimitsDialog
+          title={limitsMode.label}
+          unit={limitsMode.unit}
+          limits={thresholds[mode]}
+          onReset={
+            ownThresholds
+              ? () => {
+                  setThresholds(null);
+                  setLimitsOpen(false);
+                }
+              : undefined
+          }
+          onSave={(next) => {
+            setThresholds({ ...thresholds, [mode]: next });
+            setLimitsOpen(false);
+          }}
+          onClose={() => setLimitsOpen(false)}
+        />
+      ) : null}
       {popup ? (
         <Suspense fallback={null}>
           {popup.rack ? (
-            <RackPopup rack={popup} thresholds={thresholds} onClose={() => setPopupId(null)} />
+            <RackPopup rack={popup} thresholds={thresholds} onClose={() => setPopupId(null)} onPowerPath={() => showPath(popup.id)} />
           ) : (
-            <EquipmentPopup unit={popup} objects={objects} thresholds={thresholds} onClose={() => setPopupId(null)} />
+            <EquipmentPopup unit={popup} objects={objects} thresholds={thresholds} onClose={() => setPopupId(null)} onPowerPath={popup.itemClass === "crac" ? undefined : () => showPath(popup.id)} />
           )}
         </Suspense>
       ) : null}

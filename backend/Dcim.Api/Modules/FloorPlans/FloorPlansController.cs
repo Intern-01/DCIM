@@ -27,6 +27,10 @@ public class FloorPlansController(FloorPlanService service, SceneService scene, 
     [HttpGet("floorplans/{roomId:long}/rack-fronts")]
     public Task<List<RackFrontDto>> RackFronts(long roomId, CancellationToken ct) => scene.RackFrontsAsync(roomId, ct);
 
+    /// <summary>The racks on the plan that hold a make or model with the text in its name, with the count per make and model.</summary>
+    [HttpGet("floorplans/{roomId:long}/find")]
+    public Task<List<RackFoundDto>> Find(long roomId, [FromQuery] string? search, CancellationToken ct) => scene.FindAsync(roomId, search, ct);
+
     /// <summary>Racks and floor equipment in this room that are not on the plan yet.</summary>
     [HttpGet("floorplans/{roomId:long}/unplaced")]
     public Task<List<UnplacedItemDto>> Unplaced(long roomId, CancellationToken ct) => service.UnplacedAsync(roomId, ct);

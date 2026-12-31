@@ -26,6 +26,7 @@ export function useSystemThresholds(): ModeThresholds {
       temperature: data?.inletTempC ?? DEFAULT_THRESHOLDS.inletTempC,
       power: data?.powerPct ?? DEFAULT_THRESHOLDS.powerPct,
       space: data?.uUsedPct ?? DEFAULT_THRESHOLDS.uUsedPct,
+      weight: DEFAULT_THRESHOLDS.weightPct,
     }),
     [data],
   );

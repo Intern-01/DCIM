@@ -160,7 +160,16 @@ public class SeedTests(DcimApiFactory factory)
         var racksWithPower = await db.Items.Where(i => i.LocationId == hall && i.ItemClass == "rack_pdu").GroupBy(i => i.CabinetId).CountAsync(g => g.Count() == 2, TestApi.Ct);
         Assert.Equal(198, racksWithPower);                           // C01 and C02 of the seed stay planned
         var areas = (await db.FloorAreas.AsNoTracking().OrderBy(a => a.Id).ToListAsync(TestApi.Ct)).ConvertAll(FloorAreaService.ToDto);
-        Assert.Equal(["Data hall 1", "Corridor 0", "UPS room 1", "Battery room 1", "Generator yard 1"], areas.Select(a => $"{a.Name} {a.Doors.Count}"));
+        Assert.Equal(["Data hall 2 0", "Corridor 0 0", "UPS room 1 13", "Generator yard 1 2", "Entrance 2 0", "Network room 1 6", "Operations room 1 5", "Staging and store 2 8", "Loading bay 1 6"],
+            areas.Select(a => $"{a.Name} {a.Doors.Count} {a.Fittings.Count}"));
+        // each area can be saved again as it is, and together they fill the floor without a gap or an overlap
+        Assert.All(areas, a => Assert.True(new AreaWriteValidator().Validate(new AreaWriteDto
+        {
+            Name = a.Name, LeftM = a.LeftM, TopM = a.TopM, LengthM = a.LengthM, WidthM = a.WidthM, Boundary = a.Boundary, RotationDeg = a.RotationDeg, Doors = a.Doors, Fittings = a.Fittings,
+        }).IsValid, a.Name));
+        Assert.Equal(33 * 26.4, areas.Sum(a => a.LengthM * a.WidthM), 6);
+        Assert.All(areas, a => Assert.DoesNotContain(areas, b => a.Id < b.Id && a.LeftM < b.LeftM + b.LengthM - 0.001 && b.LeftM < a.LeftM + a.LengthM - 0.001
+                                                                  && a.TopM < b.TopM + b.WidthM - 0.001 && b.TopM < a.TopM + a.WidthM - 0.001));
         // 200 floor vents, none of them under equipment
         var vents = FloorPlanGeometry.Tiles(await db.FloorPlans.Where(p => p.RoomId == hall).Select(p => p.VentTiles).SingleAsync(TestApi.Ct));
         Assert.Equal(200, vents.Distinct().Count());
@@ -169,7 +178,7 @@ public class SeedTests(DcimApiFactory factory)
 
         // room sensors stand on free tiles; machines are read from inside: each UPS has its battery temperature with a limit
         var pins = placed.Where(p => p.Obj.ItemClass == "sensor").ToList();
-        Assert.Equal(["BAT-RM-TH", "HALL-TH-1", "HALL-TH-2", "HALL-TH-3", "HALL-TH-4", "UPS-RM-TH"], pins.Select(p => p.Obj.Name).Order());
+        Assert.Equal(["HALL-TH-1", "HALL-TH-2", "HALL-TH-3", "HALL-TH-4", "NET-RM-TH", "UPS-RM-TH"], pins.Select(p => p.Obj.Name).Order());
         Assert.All(pins, p => Assert.DoesNotContain(solid, s => s.Box.Overlaps(new TileRect(p.Box.Col + 0.5, p.Box.Row + 0.5, 0.01, 0.01))));
         var battery = await db.Points.Where(p => p.Role == "ups_battery_temp").Select(p => p.Id).ToListAsync(TestApi.Ct);
         Assert.Equal(4, battery.Count);
@@ -185,7 +194,7 @@ public class SeedTests(DcimApiFactory factory)
 
         // a sensor put in the fenced generator yard counts as outdoors, one in the hall does not
         Assert.Empty(await SensorPlaces.OutdoorIds(db).Join(db.Items.Where(i => i.ItemClass == "sensor"), id => id, i => i.Id, (id, _) => id).ToListAsync(TestApi.Ct));
-        var moved = pins.Single(p => p.Obj.Name == "BAT-RM-TH").Obj.Id;
+        var moved = pins.Single(p => p.Obj.Name == "NET-RM-TH").Obj.Id;
         await db.Items.Where(i => i.Id == moved).ExecuteUpdateAsync(u => u.SetProperty(i => i.GridCol, 48).SetProperty(i => i.GridRow, 12), TestApi.Ct);
         Assert.Contains(moved, await SensorPlaces.OutdoorIds(db).ToListAsync(TestApi.Ct));
 

@@ -13,13 +13,15 @@ interface ModalProps {
   side?: ReactNode;
   /** Width of that panel in px (default 280). */
   sideWidth?: number;
+  /** Buttons at the right of the title bar, before the ×. */
+  actions?: ReactNode;
   /** Buttons, right-aligned. */
   footer?: ReactNode;
   children: ReactNode;
 }
 
 /** Large white dialog with a close × at the top right. Native <dialog>: focus is trapped and Esc closes it. */
-export function Modal({ open, onClose, title, subtitle, width, side, sideWidth, footer, children }: ModalProps) {
+export function Modal({ open, onClose, title, subtitle, width, side, sideWidth, actions, footer, children }: ModalProps) {
   const ref = useRef<HTMLDialogElement>(null);
   const titleId = useId();
 
@@ -53,6 +55,7 @@ export function Modal({ open, onClose, title, subtitle, width, side, sideWidth, 
               {title}
             </h2>
             {subtitle ? <span className="modal-subtitle">{subtitle}</span> : null}
+            {actions ? <div className="modal-actions">{actions}</div> : null}
             <button type="button" className="modal-close" aria-label="Close" onClick={onClose}>
               ×
             </button>

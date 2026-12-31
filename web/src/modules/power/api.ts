@@ -227,6 +227,25 @@ export const getRackPower = (rackId: number, signal?: AbortSignal) => apiFetch<R
 export const saveRack = (rackId: number, body: SaveRackBody) => apiFetch<RackPower>(`/api/power/racks/${rackId}`, { method: "PUT", body, toastError: false });
 export const getWarnings = (locationId: number | null, signal?: AbortSignal) => apiFetch<PowerWarning[]>("/api/power/warnings", { query: loc(locationId), signal });
 export const getTrace = (itemId: number, signal?: AbortSignal) => apiFetch<Trace>(`/api/power/trace/${itemId}`, { signal });
+/** A generator, UPS, floor PDU or rack on the way of the power: up = it feeds the item, down = the item feeds it. */
+export interface PowerPathNode {
+  itemId: number;
+  name: string;
+  itemClass: string;
+  side: "up" | "down";
+  feeds: string[];
+}
+
+/** The way of the power to an item and on from it; a line runs from the source to what it feeds. */
+export interface PowerPath {
+  itemId: number;
+  name: string;
+  itemClass: string;
+  nodes: PowerPathNode[];
+  lines: Array<{ fromId: number; toId: number; feed: string }>;
+}
+
+export const getPowerPath = (itemId: number, signal?: AbortSignal) => apiFetch<PowerPath>(`/api/power/path/${itemId}`, { signal });
 export const getDownstream = (itemId: number, signal?: AbortSignal) => apiFetch<Downstream>(`/api/power/downstream/${itemId}`, { signal });
 export const getLinks = (itemId: number, signal?: AbortSignal) => apiFetch<PowerLink[]>("/api/power/links", { query: { itemId }, signal });
 export const getPorts = (itemId: number, signal?: AbortSignal) => apiFetch<PortUse[]>("/api/power/ports", { query: { itemId }, signal });

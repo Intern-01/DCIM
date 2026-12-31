@@ -68,7 +68,7 @@ beforeEach(() => {
         const found = flat.find((l) => l.id === id);
         return found ? json(detail(found, found.ancestors[found.ancestors.length - 1] ?? null)) : json({ title: "Not found", status: 404 }, 404);
       }
-      if (/^\/api\/locations\/\d+\/rows$/.test(url)) return method === "POST" ? json({ id: 2, roomId: 4, cabinetCount: 0, ...body }, 201) : json([{ id: 1, roomId: 4, name: "A", aisleType: "cold", cabinetCount: 10 }]);
+      if (/^\/api\/locations\/\d+\/rows$/.test(url)) return method === "POST" ? json({ id: 2, roomId: 4, cabinetCount: 0, ...body }, 201) : json([{ id: 1, roomId: 4, name: "A", cabinetCount: 10 }]);
       if (url === "/api/rows/1" && method === "PUT") return json({ id: 1, roomId: 4, cabinetCount: 10, ...body });
       const listValue = /^\/api\/picklists\/(\d+)$/.exec(url);
       if (listValue && method === "PUT") return json({ id: Number(listValue[1]), ...body });
@@ -378,16 +378,16 @@ test("locations: no child button for a room, the room has no floor plan links, a
   fireEvent.change(add.getByLabelText("Row name"), { target: { value: "B" } });
   fireEvent.click(add.getByRole("button", { name: "Save" }));
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-  expect(calls.at(-1)).toMatchObject({ method: "POST", url: "/api/locations/4/rows", body: { name: "B", aisleType: "none" } });
+  expect(calls.at(-1)).toMatchObject({ method: "POST", url: "/api/locations/4/rows", body: { name: "B" } });
 
   // a tick and Edit opens the same pop-up, filled in
   fireEvent.click(screen.getByRole("checkbox", { name: "Tick row A" }));
   fireEvent.click(screen.getByRole("button", { name: "Edit" }));
   const edit = within(await screen.findByRole("dialog", { name: "Edit row" }));
-  expect([(edit.getByLabelText("Row name") as HTMLInputElement).value, (edit.getByLabelText("Aisle containment") as HTMLSelectElement).value]).toEqual(["A", "cold"]);
-  fireEvent.change(edit.getByLabelText("Aisle containment"), { target: { value: "hot" } });
+  expect((edit.getByLabelText("Row name") as HTMLInputElement).value).toBe("A");
+  fireEvent.change(edit.getByLabelText("Row name"), { target: { value: "A1" } });
   fireEvent.click(edit.getByRole("button", { name: "Save" }));
-  await waitFor(() => expect(calls.at(-1)).toMatchObject({ method: "PUT", url: "/api/rows/1", body: { name: "A", aisleType: "hot" } }));
+  await waitFor(() => expect(calls.at(-1)).toMatchObject({ method: "PUT", url: "/api/rows/1", body: { name: "A1" } }));
 });
 
 test("locations: the add buttons offer the selected level and the one below it, and a site is called a facility", () => {

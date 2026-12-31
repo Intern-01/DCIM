@@ -35,11 +35,6 @@ const SPACE_TYPES = [
   { value: "grey", label: "Grey space" },
   { value: "other", label: "Other" },
 ];
-const AISLES = [
-  { value: "none", label: "None" },
-  { value: "cold", label: "Cold aisle" },
-  { value: "hot", label: "Hot aisle" },
-];
 
 const LABEL_WIDTH = { "--label-width": "128px" } as CSSProperties;
 
@@ -321,10 +316,9 @@ function LocationForm({ detail, draft, all, onSaved, onCancel }: {
 function RowDialog({ row, roomId, onClose }: { row: RoomRow | null; roomId: number; onClose: () => void }) {
   const queryClient = useQueryClient();
   const [name, setName] = useState(row?.name ?? "");
-  const [aisleType, setAisleType] = useState(row?.aisleType ?? "none");
   const [missing, setMissing] = useState(false);
   const save = useMutation({
-    mutationFn: () => (row ? updateRow(row.id, { name: name.trim(), aisleType }) : createRow(roomId, { name: name.trim(), aisleType })),
+    mutationFn: () => (row ? updateRow(row.id, { name: name.trim() }) : createRow(roomId, { name: name.trim() })),
     onSuccess: async () => {
       toast.success(row ? "Row saved" : "Row added");
       await queryClient.invalidateQueries({ queryKey: rowsKey(roomId) });
@@ -373,17 +367,6 @@ function RowDialog({ row, roomId, onClose }: { row: RoomRow | null; roomId: numb
             />
           )}
         </Field>
-        <Field label="Aisle containment">
-          {(id) => (
-            <Select id={id} value={aisleType} onChange={(e) => setAisleType(e.target.value)}>
-              {AISLES.map((a) => (
-                <option key={a.value} value={a.value}>
-                  {a.label}
-                </option>
-              ))}
-            </Select>
-          )}
-        </Field>
         <button type="submit" hidden />
       </form>
     </Modal>
@@ -417,7 +400,6 @@ function RowsBox({ roomId }: { roomId: number }) {
           <tr>
             <th style={{ width: 40 }}>{ticks.head}</th>
             <th>Row</th>
-            <th style={{ width: 200 }}>Aisle containment</th>
             <th className="num" style={{ width: 90 }}>Racks</th>
           </tr>
         </thead>
@@ -437,13 +419,12 @@ function RowsBox({ roomId }: { roomId: number }) {
                   {r.name}
                 </button>
               </td>
-              <td>{AISLES.find((a) => a.value === r.aisleType)?.label ?? r.aisleType}</td>
               <td className="num">{r.cabinetCount}</td>
             </tr>
           ))}
           {rows.length === 0 ? (
             <tr>
-              <td colSpan={4} className="table-empty">
+              <td colSpan={3} className="table-empty">
                 {isLoading ? "Loading…" : "No rows"}
               </td>
             </tr>

@@ -272,6 +272,15 @@ public class FloorPlanTests(DcimApiFactory factory)
         Assert.Equal(270, (await api.Put($"{url}/{id}", new { name = "Hall", leftM = 0, topM = 0, lengthM = 4, widthM = 3, boundary = "wall", rotationDeg = 270, doors = new[] { Door("top", 2) } }))["rotationDeg"]!.GetValue<int>());
         Assert.Contains("Rotation", await Refused(new { name = "X", leftM = 4, topM = 0, lengthM = 2, widthM = 3, boundary = "wall", rotationDeg = 45, doors = Array.Empty<object>() }, "rotationDeg"));
 
+        // what stands in it: kept by a request that leaves it out, taken away by an empty list
+        object Furnished(object fittings) => new { name = "Hall", leftM = 0, topM = 0, lengthM = 4, widthM = 3, boundary = "wall", doors = Array.Empty<object>(), fittings };
+        var desk = (await api.Put($"{url}/{id}", Furnished(new[] { new { kind = "desk", acrossM = 1.5, downM = 1.25, rotationDeg = 180 } })))["fittings"]!.AsArray().Single()!;
+        Assert.Equal("desk 1.5 1.25 180", $"{desk["kind"]} {desk["acrossM"]} {desk["downM"]} {desk["rotationDeg"]}");
+        Assert.Single((await api.Put($"{url}/{id}", two))["fittings"]!.AsArray());
+        Assert.Empty((await api.Put($"{url}/{id}", Furnished(Array.Empty<object>())))["fittings"]!.AsArray());
+        Assert.Contains("known kind", await Refused(Furnished(new[] { new { kind = "piano", acrossM = 1, downM = 1, rotationDeg = 0 } }), "fittings"));
+        Assert.Contains("known kind", await Refused(Furnished(new[] { new { kind = "desk", acrossM = 1, downM = 1, rotationDeg = 45 } }), "fittings"));
+
         // a smaller room may not cut an area off
         await api.Problem(await api.PutRaw($"/api/floorplans/{room}", new { lengthM = 3, widthM = 3, tileSizeM = 0.6 }), HttpStatusCode.Conflict);
 
@@ -411,11 +420,68 @@ public class FloorPlanTests(DcimApiFactory factory)
         Assert.Equal(0.5, rack["rack"]!["budgetedKw"]!.GetValue<double>());
         Assert.Equal(10, rack["rack"]!["budgetPct"]!.GetValue<double>());
         Assert.Equal("none", rack["alarm"]!["state"]!.GetValue<string>());
+        Assert.Equal(20, rack["rack"]!["weightKg"]!.GetValue<double>());      // the one server
+        Assert.Equal(2, rack["rack"]!["weightPct"]!.GetValue<double>());     // of the 1000 kg the rack may carry
 
         var sensor = objects.Single(o => o!["itemClass"]!.GetValue<string>() == "sensor")!;
         Assert.Equal(2.5, sensor["sensor"]!["x"]!.GetValue<double>());   // rotated 180°: the front is the top edge (row 1)
         Assert.Equal(1, sensor["sensor"]!["y"]!.GetValue<double>());
         Assert.Equal("R1", sensor["sensor"]!["cabinetName"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public async Task Find_lists_the_racks_that_hold_what_was_searched_for()
+    {
+        var (room, make, rackModel) = await RoomWithPlanAsync();
+        var a = await api.CabinetAsync(room, rackModel, name: "R1");
+        var b = await api.CabinetAsync(room, rackModel, name: "R2");
+        var off = await api.CabinetAsync(room, rackModel, name: "R3");                                     // not on the plan
+        await api.Ok(await PlaceRaw(room, new { itemId = a, gridCol = 2, gridRow = 1 }));
+        await api.Ok(await PlaceRaw(room, new { itemId = b, gridCol = 3, gridRow = 1 }));
+        var word = TestApi.U("Filer");
+        var filer = TestApi.Id(await api.Post("/api/models", new { makeId = make, name = word, itemClass = "server", mounting = "rackable", ruHeight = 2 }));
+        var strip = TestApi.Id(await api.Post("/api/models", new { makeId = make, name = word + " strip", itemClass = "rack_pdu", mounting = "zero_u" }));
+        await api.MountAsync(filer, a, 1);
+        await api.MountAsync(filer, a, 5);
+        await api.MountAsync(strip, a, null, cls: "rack_pdu");                                            // takes no U: still counts
+        await api.MountAsync(await api.ServerModelAsync(make), b, 1);                                     // another model
+        await api.MountAsync(filer, off, 1);
+
+        var found = (await api.Get($"/api/floorplans/{room}/find?search={word.ToLowerInvariant()}")).AsArray();
+        var only = Assert.Single(found)!;
+        Assert.Equal(a, only["cabinetId"]!.GetValue<long>());
+        Assert.Equal(3, only["count"]!.GetValue<int>());
+        Assert.Equal([2, 1], only["models"]!.AsArray().Select(m => m!["count"]!.GetValue<int>()));
+        Assert.EndsWith(word, only["models"]![0]!["name"]!.GetValue<string>());                         // "Make Model"
+
+        // the name of an asset is found as well, and listed by that name
+        var named = TestApi.U("CoreSwitch");
+        await api.MountAsync(await api.ServerModelAsync(make), b, 5, name: named);
+        var byName = Assert.Single((await api.Get($"/api/floorplans/{room}/find?search={named[..^2].ToUpperInvariant()}")).AsArray())!;
+        Assert.Equal(b, byName["cabinetId"]!.GetValue<long>());
+        Assert.Equal(1, byName["count"]!.GetValue<int>());
+        Assert.Equal(named, Assert.Single(byName["models"]!.AsArray())!["name"]!.GetValue<string>());
+
+        // serial number, asset tag, management IP and host name find the asset; a customer is counted, with the rack itself
+        var (serial, tag, host, customer) = (TestApi.U("SN"), TestApi.U("TAG"), TestApi.U("host"), TestApi.U("Tenant"));
+        var server = await api.ServerModelAsync(make);
+        var plain = TestApi.U("Box");
+        await api.Post("/api/items", new { name = plain, itemClass = "server", modelId = server, cabinetId = b, uPosition = 9, face = "front", serialNo = serial, assetTag = tag, hostname = host, mgmtIp = "10.77.66.55", customer });
+        await api.Post("/api/items", new { name = TestApi.U("Box"), itemClass = "server", modelId = server, cabinetId = b, uPosition = 11, face = "front", customer });
+        await api.Put($"/api/items/{b}", new { name = "R2", itemClass = "cabinet", modelId = rackModel, locationId = room, status = "installed", customer });
+        foreach (var text in new[] { serial, tag, host, "10.77.66" })
+        {
+            var hit = Assert.Single((await api.Get($"/api/floorplans/{room}/find?search={text.ToLowerInvariant()}")).AsArray())!;
+            Assert.Equal(b, hit["cabinetId"]!.GetValue<long>());
+            Assert.Equal(plain, Assert.Single(hit["models"]!.AsArray())!["name"]!.GetValue<string>());
+        }
+        var tenant = Assert.Single((await api.Get($"/api/floorplans/{room}/find?search={customer}")).AsArray())!;
+        Assert.Equal(3, tenant["count"]!.GetValue<int>());                                              // two servers and the rack
+        Assert.Equal(customer, Assert.Single(tenant["models"]!.AsArray())!["name"]!.GetValue<string>());
+        Assert.Empty((await api.Get($"/api/floorplans/{room}/find?search=R2")).AsArray());               // a rack's name is not searched here
+
+        Assert.Empty((await api.Get($"/api/floorplans/{room}/find?search=%25")).AsArray());              // a wildcard is plain text
+        Assert.Empty((await api.Get($"/api/floorplans/{room}/find?search=x")).AsArray());                // one character finds nothing
     }
 
     [Fact]

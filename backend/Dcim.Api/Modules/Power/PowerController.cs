@@ -53,6 +53,10 @@ public class PowerController(PowerService service, RackFeedService racks) : Cont
     [HttpGet("downstream/{itemId:long}")]
     public Task<DownstreamDto> Downstream(long itemId, CancellationToken ct) => service.DownstreamAsync(itemId, ct);
 
+    /// <summary>Generators, UPSs, floor PDUs and racks on the way of the power to the item and on from it, with the runs between them.</summary>
+    [HttpGet("path/{itemId:long}")]
+    public Task<PowerPathDto> Path(long itemId, CancellationToken ct) => racks.PathAsync(itemId, ct);
+
     /// <summary>A and B on the same UPS, racks with one feed or none, rack PDUs with no upstream link, devices that are not plugged in.</summary>
     [HttpGet("warnings")]
     public Task<List<PowerWarningDto>> Warnings([FromQuery] long? locationId, CancellationToken ct) => service.WarningsAsync(locationId, ct);

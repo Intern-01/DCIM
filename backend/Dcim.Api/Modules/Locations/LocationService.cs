@@ -104,7 +104,7 @@ public sealed class LocationService(DcimDbContext db, IValidator<LocationWriteDt
     {
         await RequireRoomAsync(roomId, ct);
         return await db.Rows.AsNoTracking().Where(r => r.RoomId == roomId).OrderBy(r => r.Name)
-            .Select(r => new RowDto(r.Id, r.RoomId, r.Name, r.AisleType, db.CabinetDetails.Count(c => c.RowId == r.Id)))
+            .Select(r => new RowDto(r.Id, r.RoomId, r.Name, db.CabinetDetails.Count(c => c.RowId == r.Id)))
             .ToListAsync(ct);
     }
 
@@ -114,10 +114,10 @@ public sealed class LocationService(DcimDbContext db, IValidator<LocationWriteDt
         await RequireRoomAsync(roomId, ct);
         if (await db.Rows.AnyAsync(r => r.RoomId == roomId && r.Name == dto.Name, ct))
             throw ApiException.Conflict($"Row {dto.Name} already exists in this room.");
-        var row = new Row { RoomId = roomId, Name = dto.Name.Trim(), AisleType = dto.AisleType };
+        var row = new Row { RoomId = roomId, Name = dto.Name.Trim() };
         db.Rows.Add(row);
         await db.SaveChangesAsync(ct);
-        return new RowDto(row.Id, roomId, row.Name, row.AisleType, 0);
+        return new RowDto(row.Id, roomId, row.Name, 0);
     }
 
     public async Task<RowDto> UpdateRowAsync(long rowId, RowWriteDto dto, CancellationToken ct)
@@ -127,9 +127,8 @@ public sealed class LocationService(DcimDbContext db, IValidator<LocationWriteDt
         if (await db.Rows.AnyAsync(r => r.RoomId == row.RoomId && r.Name == dto.Name && r.Id != rowId, ct))
             throw ApiException.Conflict($"Row {dto.Name} already exists in this room.");
         row.Name = dto.Name.Trim();
-        row.AisleType = dto.AisleType;
         await db.SaveChangesAsync(ct);
-        return new RowDto(row.Id, row.RoomId, row.Name, row.AisleType, await db.CabinetDetails.CountAsync(c => c.RowId == rowId, ct));
+        return new RowDto(row.Id, row.RoomId, row.Name, await db.CabinetDetails.CountAsync(c => c.RowId == rowId, ct));
     }
 
     public async Task DeleteRowAsync(long rowId, CancellationToken ct)

@@ -14,7 +14,7 @@ public sealed class FloorAreaService(DcimDbContext db, FloorPlanRules rules, IVa
     /// <summary>1 mm: sizes come from tiles and typed metres, so they may differ in the last decimals.</summary>
     public const double ToleranceM = 0.001;
 
-    public static SceneAreaDto ToDto(FloorArea a) => new(a.Id, a.Name, a.LeftM, a.TopM, a.LengthM, a.WidthM, a.Boundary, a.RotationDeg, DoorsOf(a));
+    public static SceneAreaDto ToDto(FloorArea a) => new(a.Id, a.Name, a.LeftM, a.TopM, a.LengthM, a.WidthM, a.Boundary, a.RotationDeg, DoorsOf(a), FittingsOf(a));
 
     public async Task<SceneAreaDto> CreateAsync(long roomId, AreaWriteDto dto, CancellationToken ct)
     {
@@ -69,6 +69,8 @@ public sealed class FloorAreaService(DcimDbContext db, FloorPlanRules rules, IVa
 
     private static List<AreaDoorDto> DoorsOf(FloorArea a) => JsonSerializer.Deserialize<List<AreaDoorDto>>(a.Doors, JsonSerializerOptions.Web) ?? [];
 
+    private static List<AreaFittingDto> FittingsOf(FloorArea a) => JsonSerializer.Deserialize<List<AreaFittingDto>>(a.Fittings, JsonSerializerOptions.Web) ?? [];
+
     private static void Fill(FloorArea area, AreaWriteDto dto)
     {
         static double Mm(double m) => Math.Round(m, 3);
@@ -79,6 +81,8 @@ public sealed class FloorAreaService(DcimDbContext db, FloorPlanRules rules, IVa
         // The database writes JSON its own way: the text is replaced only when a door differs, so the audit log shows real changes.
         var doors = dto.Doors.ConvertAll(d => d with { AtM = Mm(d.AtM), WidthM = Mm(d.WidthM) });
         if (!DoorsOf(area).SequenceEqual(doors)) area.Doors = JsonSerializer.Serialize(doors, JsonSerializerOptions.Web);
+        var fittings = dto.Fittings?.ConvertAll(f => f with { AcrossM = Mm(f.AcrossM), DownM = Mm(f.DownM) });
+        if (fittings is not null && !FittingsOf(area).SequenceEqual(fittings)) area.Fittings = JsonSerializer.Serialize(fittings, JsonSerializerOptions.Web);
     }
 
     /// <summary>The gap a door leaves: on a line across or down the plan, <c>At</c> metres from the top or left.</summary>
@@ -100,6 +104,13 @@ public sealed class AreaWriteValidator : AbstractValidator<AreaWriteDto>
 {
     public const double MinSideM = 0.5;
     public const int MaxDoors = 40;
+    public const int MaxFittings = 200;
+
+    /// <summary>What the 2D and 3D views can draw in an area. The sizes are in web/src/modules/visualization/fittings.ts.</summary>
+    public static readonly IReadOnlySet<string> FittingKinds = new HashSet<string>
+    {
+        "battery_cabinet", "switchboard", "fuel_tank", "fibre_frame", "desk", "video_wall", "workbench", "shelf", "trolley", "pallet", "pallet_jack",
+    };
 
     public AreaWriteValidator()
     {
@@ -111,12 +122,17 @@ public sealed class AreaWriteValidator : AbstractValidator<AreaWriteDto>
         RuleFor(x => x.Boundary).Must(b => b is "wall" or "fence" or "none").WithMessage("Border must be wall, fence or none.");
         RuleFor(x => x.RotationDeg).Must(r => r is 0 or 90 or 180 or 270).WithMessage("Rotation must be 0, 90, 180 or 270.");
         RuleFor(x => x.Doors).NotNull().Must(d => d is null || d.Count <= MaxDoors).WithMessage($"An area can have at most {MaxDoors} doors.");
+        RuleFor(x => x.Fittings).Must(f => f is null || f.Count <= MaxFittings).WithMessage($"An area can have at most {MaxFittings} fittings.")
+            .Must(f => f is null || f.All(Drawable)).WithMessage("A fitting has a known kind, a place in the area, and a rotation of 0, 90, 180 or 270.");
         // one rule for the whole area, so that the message belongs to "doors" and not to "doors[0]"
         RuleFor(x => x).Custom((area, c) =>
         {
             if ((area.Doors ?? []).Select(d => Problem(area, d)).FirstOrDefault(p => p is not null) is { } problem) c.AddFailure("doors", problem);
         });
     }
+
+    private static bool Drawable(AreaFittingDto? f) =>
+        f is not null && FittingKinds.Contains(f.Kind ?? "") && f.AcrossM is >= 0 and <= 500 && f.DownM is >= 0 and <= 500 && f.RotationDeg is 0 or 90 or 180 or 270;
 
     private static string? Problem(AreaWriteDto area, AreaDoorDto? d)
     {

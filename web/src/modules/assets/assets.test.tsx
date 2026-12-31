@@ -122,7 +122,7 @@ test("a full-depth item blocks both faces, and is striped only on the one behind
 });
 
 test("bars: a figure with a limit fills one in the colour of its level, the others stay text", () => {
-  const t = { temperature: DEFAULT_THRESHOLDS.inletTempC, power: DEFAULT_THRESHOLDS.powerPct, space: DEFAULT_THRESHOLDS.uUsedPct };
+  const t = { temperature: DEFAULT_THRESHOLDS.inletTempC, power: DEFAULT_THRESHOLDS.powerPct, space: DEFAULT_THRESHOLDS.uUsedPct, weight: DEFAULT_THRESHOLDS.weightPct };
   render(<FactsTable label="Rack" rows={summaryRows(summary({ usedU: 39, usedPct: 92.9, powerLimitKw: null, budgetPct: null }), t)} />);
   const used = screen.getByText("39 / 42 U (93 %)", { normalizer: (s) => s.replace(/\s+/g, " ") }).parentElement!;
   expect(used.className).toBe("usage usage-crit");
@@ -174,7 +174,7 @@ test("the item body drops placement fields the model cannot use", () => {
 });
 
 test("rack summary LEDs use the Settings › System limits", () => {
-  const t = { temperature: DEFAULT_THRESHOLDS.inletTempC, power: DEFAULT_THRESHOLDS.powerPct, space: DEFAULT_THRESHOLDS.uUsedPct };
+  const t = { temperature: DEFAULT_THRESHOLDS.inletTempC, power: DEFAULT_THRESHOLDS.powerPct, space: DEFAULT_THRESHOLDS.uUsedPct, weight: DEFAULT_THRESHOLDS.weightPct };
   const level = (rows: ReturnType<typeof summaryRows>, label: string) => rows.find((r) => r.label === label)?.level;
   const ok = summaryRows(summary(), t);
   expect(level(ok, "U used")).toBe("ok");
@@ -285,7 +285,7 @@ beforeEach(() => {
       if (method !== "GET") calls.push({ method, url: full, body });
 
       if (url === "/api/locations/tree") return json([node(1, "HQ Data Centre", "site", [node(4, "Data Hall 1", "room", [], true), node(6, "UPS Room", "room", [], true)])]);
-      if (url === "/api/locations/4/rows") return json([{ id: 1, roomId: 4, name: "A", aisleType: "cold", cabinetCount: 10 }]);
+      if (url === "/api/locations/4/rows") return json([{ id: 1, roomId: 4, name: "A", cabinetCount: 10 }]);
       if (url === "/api/locations/6/rows") return json([]);
       if (url === "/api/items" && method === "GET") {
         const rows = [

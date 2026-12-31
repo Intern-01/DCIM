@@ -53,7 +53,7 @@ public sealed class SceneService(DcimDbContext db, FloorPlanRules rules, RackSer
                               join r0 in db.Rows on c.RowId equals r0.Id into rj
                               from r in rj.DefaultIfEmpty()
                               where rackIds.Contains(c.ItemId)
-                              select new { c.ItemId, c.TotalU, RowName = r.Name, AisleType = r.AisleType }).ToDictionaryAsync(c => c.ItemId, ct);
+                              select new { c.ItemId, c.TotalU, RowName = r.Name }).ToDictionaryAsync(c => c.ItemId, ct);
 
         var unitIds = placed.Where(i => KeyRoles.ContainsKey(i.ItemClass)).Select(i => i.Id).ToList();
         var ratings = await db.PowerEquipmentDetails.AsNoTracking().Where(p => unitIds.Contains(p.ItemId))
@@ -103,10 +103,13 @@ public sealed class SceneService(DcimDbContext db, FloorPlanRules rules, RackSer
                 obj = obj with
                 {
                     Rack = new SceneRackDto(s.TotalU, s.UsedU, s.UsedPct, Math.Round(s.BudgetedW / 1000, 2),
-                        s.MeasuredKw, s.PowerLimitKw, s.BudgetPct, s.MaxInletC, cab?.RowName, cab?.AisleType, s.ItemCount,
+                        s.MeasuredKw, s.PowerLimitKw, s.BudgetPct, s.MaxInletC, cab?.RowName, s.ItemCount,
                         inside.Count(c => c.ItemClass == ItemClasses.Sensor))
                     {
                         MeasuredPct = s.MeasuredKw is { } kw && s.PowerLimitKw is > 0 ? Math.Round(kw / s.PowerLimitKw.Value * 100, 1) : null,
+                        WeightKg = Math.Round(s.WeightKg, 1),
+                        MaxWeightKg = s.MaxWeightKg,
+                        WeightPct = s.MaxWeightKg is > 0 ? Math.Round(s.WeightKg / s.MaxWeightKg.Value * 100, 1) : null,
                     },
                 };
                 // sensors in the rack become their own scene objects, positioned on the rack's front or rear face
@@ -161,6 +164,44 @@ public sealed class SceneService(DcimDbContext db, FloorPlanRules rules, RackSer
                           select new { CabinetId = c.Id, i.Id, i.Name, i.ItemClass, m.RuHeight, i.UPosition, i.Face, i.Status }).ToListAsync(ct);
         return rows.GroupBy(r => r.CabinetId).Select(g => new RackFrontDto(g.Key,
             g.Select(r => new RackFrontItemDto(r.Id, r.Name, r.ItemClass, Math.Max(1, r.RuHeight ?? 1), r.UPosition!.Value, r.Face, r.Status)).ToList())).ToList();
+    }
+
+    /// <summary>
+    /// The racks on the plan that hold an item whose make or model has the text in it, with the count of each make and model.
+    /// Everything in a rack counts, also what takes no U. Searched: asset name, make and model, serial number, asset tag,
+    /// management IP, host name, the address a device is read at, and customer. Fewer than two characters find nothing.
+    /// </summary>
+    public async Task<List<RackFoundDto>> FindAsync(long roomId, string? search, CancellationToken ct)
+    {
+        await scope.EnsureVisibleAsync(roomId, "Location", roomId, ct);
+        var text = search?.Trim() ?? "";
+        if (text.Length < 2) return [];
+        var like = $"%{text.Replace("\\", "\\\\").Replace("%", "\\%").Replace("_", "\\_")}%";
+        // the rack itself is searched like what stands in it, but for its name and model: the list beside the map finds racks by name
+        var rows = await (from i in db.Items.AsNoTracking()
+                          join c in db.Items on i.CabinetId ?? i.Id equals c.Id
+                          join m0 in db.Models on i.ModelId equals m0.Id into mj
+                          from m in mj.DefaultIfEmpty()
+                          join k0 in db.Makes on m.MakeId equals k0.Id into kj
+                          from k in kj.DefaultIfEmpty()
+                          where c.LocationId == roomId && c.GridCol != null && c.ItemClass == ItemClasses.Cabinet && i.Status != ItemStatuses.Archived
+                          let byModel = i.Id != c.Id && EF.Functions.ILike(k.Name + " " + m.Name, like)
+                          let byOwn = (i.Id != c.Id && EF.Functions.ILike(i.Name, like))
+                                      || EF.Functions.ILike(i.SerialNo!, like) || EF.Functions.ILike(i.AssetTag!, like)
+                                      || EF.Functions.ILike(i.MgmtIp!, like) || EF.Functions.ILike(i.Hostname!, like)
+                                      || db.DeviceConnections.Any(d => d.ItemId == i.Id && EF.Functions.ILike(d.Host, like))
+                          let byCustomer = EF.Functions.ILike(i.Customer!, like)
+                          where byModel || byOwn || byCustomer
+                          select new { CabinetId = c.Id, i.Name, Make = k.Name, Model = m.Name, i.Customer, ByModel = byModel, ByOwn = byOwn }).ToListAsync(ct);
+        // counted per model when the make or model matched, listed by its own name when something of its own did (name, serial number,
+        // asset tag, IP address, host name), and counted per customer when only the customer did
+        return rows.GroupBy(r => r.CabinetId)
+            .Select(g => new RackFoundDto(g.Key, g.Count(),
+                g.Where(r => r.ByModel).GroupBy(r => $"{r.Make} {r.Model}").Select(m => new FoundModelDto(m.Key, m.Count()))
+                    .Concat(g.Where(r => !r.ByModel && !r.ByOwn).GroupBy(r => r.Customer ?? "").Select(c => new FoundModelDto(c.Key, c.Count())))
+                    .Concat(g.Where(r => !r.ByModel && r.ByOwn).Select(r => new FoundModelDto(r.Name, 1)))
+                    .OrderByDescending(f => f.Count).ThenBy(f => f.Name.Length).ThenBy(f => f.Name, StringComparer.OrdinalIgnoreCase).ToList()))
+            .ToList();
     }
 
     private static SceneObjectDto SensorObject(Item s, Dictionary<long, ItemModel> models, Dictionary<long, string> makes, ILookup<long, Point> points,

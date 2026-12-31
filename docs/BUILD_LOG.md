@@ -415,7 +415,7 @@ Rule for phase 6+: UI text is labels, values, tables and short validation messag
 
 - Edit layout › Floor vent: drag along an aisle to add vents, click one (or drag from one) to remove. Undo, Redo and Cancel work as for equipment.
 - Stored as `floor_plans.vent_tiles` (column, row pairs). An existing database needs: `ALTER TABLE floor_plans ADD COLUMN vent_tiles integer[] NOT NULL DEFAULT '{}';`
-- The aisle at the rack fronts is cold when it has a vent; the aisle at the rack backs is hot. Worked out in `aisles.ts` from where the racks stand, not stored. A room without vents shows neither. The colours are on the 2D map only, and off while a heat map is on.
+- Taken away on 28-Dec-2026: the aisle at the rack fronts is cold when it has a vent; the aisle at the rack backs is hot. Worked out in `aisles.ts` from where the racks stand, not stored. A room without vents shows neither. The colours are on the 2D map only, and off while a heat map is on.
 - Vents are part of the plan, not assets: no list, no readings, no effect on the heat map.
 - The demo floor has 200 vents in its five cold aisles.
 
@@ -734,3 +734,276 @@ The old page was one table of 1,689 devices; a device opened a second page with 
 - 1 h to 30 d is beside the tabs of Power and Environment. NOC mode turns through the first four tabs.
 - "Power" over time is the load of the racks (the sum of their rack PDUs), the same as the figure IT load, not the UPS output of the drawing (320 against 334 kW).
 - Server: `GET /api/dashboard/power-trend` (mean per PDU, then the sum, in whole buckets only); inventory has `byModel` and ids; environment has the points for the trend report. No database change. The retention test now puts its setting back.
+
+## After phase 15 – No hot and cold aisles on the floor plan (28-Dec-2026)
+
+- The coloured bands with their names on the 2D map and their two lines in the legend are gone. Floor vents and the heat map stay. `aisles.ts` is now `vents.ts` with the Floor vent tool only.
+- Aisle containment of a row is gone too, from Settings › Locations, the API (`aisleType` of a row and of a rack in the scene) and the setup scripts. An existing database keeps the unused column `rows.aisle_type`; to drop it: `ALTER TABLE rows DROP COLUMN aisle_type;`
+
+## After phase 15 – A common floor layout, and what stands in its rooms (28-Dec-2026)
+
+- The demo floor follows the usual order of rooms: data hall, corridor, UPS room and generator yard, entrance, network room, operations room, staging and store, loading bay. No battery room. No asset moved but its sensor, now `NET-RM-TH` in the network room.
+- Things that are no assets (battery cabinets, switchboard, fuel tanks, fibre frames, desks, video wall, workbenches, shelves, trolley, pallets, pallet jack) are `fittings` of an area: drawn in 2D and 3D, not in the Add list, without a page. They move, turn and go with their area; Undo brings them back. There is no screen to add one: they are set in the database or through the API.
+- An existing database needs: `ALTER TABLE floor_areas ADD COLUMN fittings jsonb NOT NULL DEFAULT '[]'::jsonb;`
+- A new kind: `fittings.ts` (size), `FittingSymbol.tsx` (2D), `Fittings3D.tsx` (3D) and `AreaWriteValidator.FittingKinds`.
+- A door in a wall from 1.5 m has two leaves.
+
+## After phase 15 – Seven additions to the 3D floor map (29-Dec-2026)
+
+Rows 1 to 7 of `docs/VIDEO_REVIEW.md`. No new button over the 3D view: all of it is in Display settings, the rack list and the pop-ups.
+
+| # | What | Where |
+|---|---|---|
+| 1 | See-through racks | By themselves while the heat map, a slice, the airflow, a legend group, a search or a power path is on |
+| 2 | Legend with counts | Display settings: a click on a line shows only those racks, in 3D and in the rack list; again: all |
+| 3 | Bars | Display settings, Racks: Solid / Bars. Off for Status and Inlet temperature. New colour: Weight used (80 / 95 %) |
+| 4 | Temperature slice | Display settings, Shown on: Floor / Flat slice / Upright slice; slider beside the heat key |
+| 5 | Expected airflow | Display settings, Airflow. Needs a cooling unit and racks on the plan |
+| 6 | Search pins | Search box over the rack list: also asset name, make, model, serial number, asset tag, IP address, host name and customer of what stands in the racks |
+| 7 | Power path | Button in the pop-up of a rack, floor PDU, UPS or generator; the box at the right ends it |
+
+- The slice and the airflow are estimates. The slice is worked out between the sensors (those higher or lower than the slice count less); the airflow follows where the cooling units, vents and racks stand and which way each rack faces. Neither is CFD and the screen never says so.
+- Power lines run overhead (feed A lower, feed B higher) in straight pieces. They show what feeds what, not where the cables lie.
+- The small "Fed from UPS-1" box that stayed after a pop-up is gone: Power path takes its place. `?feeds=` from the Power page still marks the racks.
+- Server: `GET /api/floorplans/{roomId}/find`, `GET /api/power/path/{itemId}`, and `weightKg`, `maxWeightKg`, `weightPct` on each rack of the scene. No change to the database.
+- 3D parts: `GlassShells` and `Bars` in `FloorEquipment.tsx`, `HeatSlice.tsx`, `Flow.tsx`, `AirFlow.tsx`, `CountPins.tsx`, `PowerLines.tsx`; the sums are in `heatmap.ts` (`airAt`, `sliceValues`) and `airflow.ts`.
+- Speed with the 200 racks of the demo floor, view turning, 1366 × 768: a frame every 8 ms in each of the seven (12 ms with the airflow arrows moving). The first heat map of a room takes about 0.7 s once.
+
+## After phase 15 – One line over the floor map in place of Display settings (29-Dec-2026)
+
+The Display settings box had seven controls that depended on each other. The map now shows one thing at a time.
+
+| Before | Now |
+|---|---|
+| Display settings box at the left | Gone. At the left: Legend, then Room information |
+| Colour list | Show: Status / Temperature / Humidity / Power / Space / Weight / Airflow, over the map |
+| Heatmap, Shown on | Heat map: Off / Floor / Flat slice / Upright slice, beside Show, for Temperature and Humidity only (Humidity has no Off) |
+| Racks: Solid / Bars | Beside Show, for Power, Space and Weight only |
+| Expected airflow | A view of its own |
+| Warning, Critical, System limits | Pop-up behind the Limits button on the legend |
+| Sensors, Drawing | At the right of the line |
+| Top / Iso / Front / Back / Left / Right and Heat map on the 3D view | Gone. The pad at the bottom right turns the view; Home is the Iso view |
+
+- Humidity and Airflow have no colour of their own: the racks keep their status colour.
+- Temperature keeps its heat map for the next time it is shown. A legend group ends when the view changes.
+- A map narrower than 1040 px has a second line for the choices of the view, there for every view, so the map never moves.
+- Kept in the browser: `viz.show`, `viz.temperatureHeat`; no longer read: `viz.mode`, `viz.heatmap`, `viz.airflow`, `viz.settings`, `viz.view` (an older version kept 2D / 3D there).
+- Files: `ViewBar.tsx`, `LegendPanel.tsx` (with the Limits pop-up); `DisplayPanel.tsx` is gone.
+
+## After phase 15 – Expected airflow on a darkened room (29-Dec-2026)
+
+The thin blue and red lines were hard to see on the bright room.
+
+| Part | Now |
+|---|---|
+| Room | Darkened while Airflow is shown; every other view as bright as before |
+| Colours | A little brighter: cold `#2a84ff`, hot `#ff4633` |
+| Lines and arrows | As they were: blue from the cooling units along the floor, up the vents, into the rack fronts; red out of the backs, over the racks, back to the cooling units |
+
+- Tried and taken out again the same day at the developer's word:
+  - wide bands that turn from blue to red through each rack, with white arrows;
+  - the look of the Clarity LC video: many short arrows in every aisle and over the rows, racks as blocks in the colour of their temperature, blue floor before the fronts.
+- Only the dark room was kept. The drawing of the second try: scratchpad `mockview/airflow-video3.html`.
+- Still an estimate from where the cooling units, vents and racks stand and which way the racks face: not measured, not CFD.
+- `AirFlow.tsx` draws a dark sheet over the whole picture after the room and before the arrows; the arrows in `Flow.tsx` are drawn after it (`transparent`), which the power path shares without looking different.
+- Speed with the 200 racks of the demo floor: a frame every 13 ms.
+
+## After phase 15 – One thing on the 3D map at a time (29-Dec-2026)
+
+A power path stayed on the map when another view was clicked, so it lay over the airflow or a heat map.
+
+| Click | Before | Now |
+|---|---|---|
+| A Show button while a power path is on | Path stayed | Path goes |
+| Power path while Airflow or a heat map is on | Both drawn | Show goes to Status, then the path |
+| A Show button after a legend line was picked | Pick cleared | Same |
+| A Show button while a search is typed | Search stays | Same: the search is a filter of the rack list, not a view |
+
+- `VisualizationPage.tsx`: `showView` clears the path; `showPath` calls `showView("status")` first.
+- Checked for leftovers between all the Show buttons (heat map, slices, bars, airflow, dark room): none.
+
+## After phase 15 – Arrows on a long power path (29-Dec-2026)
+
+A path with more than 12 runs (a UPS or generator and the racks it feeds) was drawn without moving arrows, to keep twenty runs in one row from laying their arrows on each other. It looked as if the arrows had stopped working.
+
+| Path | Before | Now |
+|---|---|---|
+| Up to 12 runs (a rack, a floor PDU with few racks) | Arrows on every run | Same |
+| More than 12 runs | Thin lines, no arrows | Thin lines; arrows on the run to the farthest rack of each row, each way and each feed, and on the runs between the units |
+
+- `PowerLines.tsx`: `arrowRuns` picks those runs; test in `visualization.test.ts`.
+- UPS-3 on the demo floor (117 racks fed): a frame every 12 ms.
+
+## After phase 15 – Lighter see-through racks (30-Dec-2026)
+
+See-through racks were drawn with dark lines; on 200 racks the lines lay over the bars like a dark net.
+
+| Part | Before | Now |
+|---|---|---|
+| Lines of a see-through rack | Dark slate `#40566e` | Light grey-blue `#8296ab` |
+| Fill of a see-through rack | `#8fa6bd`, 9 % | `#b4c4d6`, 17 %: pale, still a box |
+| Frame of a bar | Grey fill, dark lines | Filled faintly with the bar's own colour, light lines |
+| Under a slice, on the airflow's dark room | – | As faint as before |
+
+- The shape stays. Checked against the developer's videos: uinnova keeps each rack as a pale box tinted in its level's colour around the bar, and as a grey ghost on the heat map; Clarity LC turns what is not picked into pale grey boxes. dcTrack's guide has no see-through mode; its Isolate mode flattens the racks that are not picked.
+- `Floor3D.tsx` (`GLASS`, `glassLook`), `FloorEquipment.tsx` (`BAR_FRAME`).
+- Undone later the same day at the developer's wish: see-through racks are back to the first look (fill `#8fa6bd` at 9 %, lines `#40566e`, `#33475c` on a wide floor). The lighter look was made for the frames around bars, and those are gone; what is left see-through (heat map, slice, airflow, another row, not picked) read better dark.
+
+## After phase 15 – Rack tags in the 3D view (30-Dec-2026)
+
+The name and value printed flat on a rack's top could not be read. Drawn first (scratchpad `mockview/rack-tags.html`), agreed, built.
+
+| Part | Before | Now |
+|---|---|---|
+| Name and value of a rack | Printed on its top | A tag over it that faces the viewer; on a bar it stands on the bar |
+| Value | Percent | The amount: kg, kW, U, °C; the percent stays in the box under the mouse |
+| Text on the rack top | There | Gone in every Show view; floor units keep their name on top |
+| Tags of floor units and room sensors | There | Same |
+
+Which rack has a tag (`tags.ts`, drawn by `TagProjector` in `Floor3D.tsx`):
+
+| Case | Tag |
+|---|---|
+| From afar | None |
+| Nearer | Every fourth rack of a row, then every second, then every rack: always the same ones, so the names stay put while the camera moves |
+| Room for it | The amount under the name |
+| Warning or Critical | Always, name and amount |
+| Two tags would lie on each other | Critical first, then Warning, then the nearer rack |
+| A floor unit's or sensor's tag is there | An ordinary rack tag gives way; a Warning or Critical one lies over it |
+| Rack faded out (other row, not picked), airflow, heat slice, power path, rack with a count pin | None |
+
+- Differs from the drawing: the drawing named every rack or none. Seen at the usual angle the racks stand too close for that, so nearly no tag showed; every second or fourth rack is named in between.
+- Tag sizes are worked out from the text (`rackTagSizes`), not measured on the page: keep them in step with `.tag3d-rack` in `index.css`.
+- Live, 200 racks: no tag on another at any zoom; 12.5 ms a frame while the view turns.
+
+## After phase 15 – Tags in the SCADA look (30-Dec-2026)
+
+The developer supplied a mockup and a palette for the tags over the 3D view; followed as given.
+
+| Tag | Before | Now |
+|---|---|---|
+| Rack | White box, dark text | Dark box `#253442`, white bold name, border `#87939E`, pin |
+| Floor unit (UPS, CRAC, floor PDU, generator) | White box, name over the lines | Head `#182633` with white name and a lamp at the right, panel `#E9EDF1` with label left and value right, border `#87939E`, pin with a dot at the unit |
+| Lamp | – | Green `#22A66B`; amber, red or grey by the unit's state |
+| Reading over a room sensor | White box | The dark rack-tag look (not in the mockup; my choice, so the tags are one family) |
+| Box under the mouse | White | The floor unit's look: head with name and lamp, panel with label left and value right, no pin (asked for after the tags) |
+
+- Rack tags are a little larger than before (12 px name), so `rackTagSizes` in `tags.ts` was brought in step: name only 36 × 21 px, with amount 35 px high.
+- The API run from the scratchpad was restarted with the per-request log line off (it had written 4.9 GB in a day); no project file changed for that.
+
+- Later the same day: the flat boxes did not have the mockup's feel. Added its shading to tags and to the box under the mouse: corners 3 to 4 px, a light rim with a dark hairline, a sheen from top to bottom on head and panel, a lamp lit from the upper left that glows in its own colour, a soft shadow, darker labels, a light pin with a dot. All in `index.css` (`.tag3d-*`, `.tip3d`).
+
+- Later again: a floor unit's tag and the box under the mouse said the same readings twice and lay on each other. A unit's tag is now its name and lamp only, as a rack's is its name; the readings are in the box under the mouse. Every floor unit has a tag, also one without readings. `TagProjector` places all tags with `placeTags`: unit tags first (critical, warning, then the nearer one), room readings give way to them, ordinary rack tags to both. This departs from the mockup, which had the readings in the tag; the developer asked for it.
+
+- Lamp: a floor unit's tag over the floor is now its name alone; the lamp is only in the box under the mouse. The lamp there and the one on the unit's body follow the new `lampLevel` (`colours.ts`): alarm first, then grey for a unit that is offline or not running (`gen_status` 0, `crac_status` 0), green only for one that runs. Before, a generator on standby read "Stopped" beside a green lamp. The legend counts still use `statusLevel` (a stopped generator counts as Normal).
+
+## After phase 15 – Room total in the 3D view (30-Dec-2026)
+
+Asked for after the developer saw uinnova's weight view (video 1, 1:45), which has a box with the room's capacity, used, free and usage rate.
+
+- A box at the top right of the 3D view in Power, Space and Weight: "Room weight" with Capacity, Used, Free and Used %. The developer asked for weight; Power and Space have the same box so the three modes stay alike.
+- `roomFacts` in `colours.ts` adds the racks up. Used counts every rack; Free and Used % count only racks that have a limit.
+- It has the look of the box under the mouse (`.tip3d`), placed by `.room-corner`.
+- Beside it, at its left, a small colour scale after Sunbird's floor map report: a bar that is green, amber and red, with 0 and the numbers where Warning and Critical begin (80 and 95 for weight and power, 70 and 90 for space; the limits set under Limits). The Legend box at the left of the page is unchanged.
+- Compared at the same time: uinnova, Sunbird dcTrack and Siemens Clarity LC all show weight per rack against its limit (bar height or rack colour), never per server on the floor, and none prints a name or amount on the rack.
+
+## After phase 15 – Bars without the rack shape (30-Dec-2026)
+
+At the developer's wish (a list they brought): in Bars the see-through rack shape and its upright frame are gone. Tried first, then kept by the developer the same day.
+
+| Part | Before | Now |
+|---|---|---|
+| Rack shape over a bar | Pale glass with a thin frame of the rack's full height | Not drawn |
+| Bar | Coloured block, height = how full | The same, with a thin dark outline (`BAR_EDGE`) |
+| Mouse | The glass shape felt the mouse | The bar itself does |
+| Tag, legend, room total | – | Unchanged |
+
+- Lost with the frame: the rack's full height beside the bar, so a bar no longer shows how far it is from full. The colour, the tag and the box under the mouse still say it.
+- Racks of another row, or not picked in the legend, are still glass.
+- `Bars` in `FloorEquipment.tsx`; `GlassShells` is still used for the other glass.
+
+## After phase 15 – Slice of the heat map after the developer's mockup (30-Dec-2026)
+
+The developer supplied a picture for the temperature and humidity slice; followed as given.
+
+| Part | Before | Now |
+|---|---|---|
+| Racks behind an upright slice | See-through cages | Drawn as they are, in their own paint (no level colour on top) |
+| Racks between the camera and the slice, or cut by it | See-through cages | Grey ghosts (`GHOST`, 50 %), so the sheet shows through |
+| Racks under a flat slice | See-through cages | All grey ghosts: the sheet cuts every rack |
+| Sheet | Colours only, white rim | Thin lines of equal value on it (10 steps across the scale), the unit in a corner ("°C" or "RH (%)", readable from both sides), a little more solid |
+| Key and slider over the 3D view | White boxes | Dark panels with white text; the slider is blue |
+
+- The developer reported the swap on zooming a second time, as a bug. The side now goes by the way the camera looks, not by where it stands: zooming and sliding the view never swap the racks; only turning the view past the sheet's own line does (8 degrees past it, `SLICE_SIDE_TURN`). The 2 m slack below is gone.
+- (Replaced.) The swap happens when the camera passes through the sheet's plane, which zooming with the mouse wheel can do. The developer took it for a bug. It now waits until the camera is 2 m past the plane (`SLICE_SIDE_SLACK_M`), so it swaps once and not back and forth.
+- Which racks are ghosts follows the camera: `SliceSide` in `Floor3D.tsx` tells which side of the sheet the camera is on, and the looks are worked out again when it crosses.
+- `contourMask` in `heatmap.ts` finds the lines; the sheet's picture is drawn four times as fine as its values so they stay thin.
+- The key in the Legend box at the left is unchanged. Not checked at close range: the unit's text on the sheet.
+- Later the same day, at the developer's wish: the key and the slider moved from the bottom left to the top right of the 3D view (`.room-corner`), in the look of the Power, Space and Weight boxes there (dark head, grey panel) instead of the mockup's dark panels. The key has its numbers over the bar, like the Used % scale; the slider's head carries its name and where it is.
+
+## After phase 15 – Airflow drawn like the power path (30-Dec-2026)
+
+The developer's own idea, built as asked.
+
+| Part | Before | Now |
+|---|---|---|
+| Lines | Thin, half see-through | Solid, as thick as the power path's (`lineRadius` 0.035 m) |
+| Arrows | Small (0.8), 1.3 m apart, slow | The power path's: size 1.5, 2.4 m apart, speed 1.6 |
+| Room | Darkened by a sheet over the picture | Lit as in every other mode; the sheet is gone |
+| Racks | See-through | See-through, unchanged |
+
+- `AirFlow.tsx` holds the look in `LOOK`; `Flow.tsx` gained `lineRadius`, and a line of opacity 1 is drawn solid.
+- Colours (blue cold, red hot) and the paths themselves are unchanged.
+- Kept by the developer after seeing it live.
+- Later the same day, after a picture the developer brought from ChatGPT: fewer lines. `airPaths` now gives one cold line under each aisle (two lines of racks that face each other share it), with short branches off it up into the rack fronts (one for about every 5 racks, 4 at most per line of racks), and one hot line over each line of racks, from the rack farthest from the cooling unit back to it. Before, every line of racks had up to 6 cold and 4 hot lines, each the whole way from or to the cooling unit. From the picture only this was taken: its solid racks and thin lines were not, as the developer keeps our lines and see-through racks.
+- `Flow.tsx` cuts a long path into more steps (one per 0.15 m), so the bends of a 20 m line stay round.
+
+## After phase 15 – Legend in the map's corner, Legend box removed (30-Dec-2026)
+
+The developer asked to remove the Legend box at the top left, as the 3D corner already explains the colours, and to add Status there. Asked first what should happen to the rest of that box (counts, click to pick, Limits) and to the 2D view; they chose to move everything and to give 2D the same boxes.
+
+| Was in the Legend box | Now |
+|---|---|
+| A line for each level with its racks counted; a click picks those racks out | Box at the top right of the map (`MapCorner.tsx`): "Status", "Inlet temperature", or "Used %" in Power, Space and Weight, where the lines stand under the colour scale |
+| Limits button | In the head of that box |
+| Airflow's two colours | Box "Airflow" at the top right |
+| Heat map key | Already at the top right; in 2D it is there now too |
+| Floor vent sign | Gone |
+
+- The same boxes show over the 2D map, with the room total in Power, Space and Weight.
+- The 2D plan's small scroll bar: a first try shrank the tiles until the whole room fitted (least size 5 px); the developer wanted the plan's size kept and only the space around it made smaller. So: the band for the letters and numbers is 18 px (was 24), the edge at the right and bottom 4 px (was 12), and a tile may be 12 or 13 px where 14 does not quite fit (`MIN_TILE_PX` 12, was 14). A room that does not fit at 12 px scrolls as before.
+- The plan keeps 246 px at its right free for the legend where its box is wide enough (`keepRight`), and stands in the middle of the rest, so the boxes stand beside it, not on it. The middle of the whole box was tried at the developer's wish and undone the same day: there the plan's right edge ran under the legend, and their picture of the look they want shows the plan clear of it. In a narrow box, or zoomed in, the plan runs under the boxes.
+- Rack list beside the map: the Tile column stays on one line ("M12–M13" broke in two under the longer headings "Weight %", "U used %", "Power %"). Its cells have 7 px at the sides in place of 10 (`table-narrow`), so the three columns fit the 259 px the list has beside its scroll bar.
+- The boxes of a stack are equally wide, in 2D and 3D (the room total as wide as Used %, the slider and the levels as wide as the heat map's key), at the developer's wish.
+- The boxes stand one under the other in the corner, right edges in line, in 2D and 3D: the heat map's key, the levels, the room total, the slider of a slice. The developer's picture of 30-Dec-2026 shows them so. Side by side they covered a wide strip of the 2D plan; a line of their own over the plan was tried in between and turned down.
+- In 3D under a heat map the level lines are left out, as the racks are not coloured by level there.
+- The left column now starts with Room information. `LegendPanel.tsx` is deleted; the limits dialog is opened by the page.
+
+## After phase 15 – one Status line and one name per reading (30-Dec-2026)
+
+- The developer found the box under the mouse different on every asset: Status only on a CRAC (On / Off) and a generator (Running / Stopped), Mode on a UPS, nothing on a rack or a floor PDU, "Load" in % on one and in kW on another, and short names (Inlet, Engine, Supply) against the full ones on Monitoring.
+- Status is now the first line on every asset, in the legend's words: Normal, Warning, Critical, Offline (`statusLine`, from alarm and communication).
+- What a unit is doing is its State: Online / On battery / Bypass (UPS), Running / Stopped (generator, CRAC). A generator's Auto / Manual / Off is Control. A CRAC said On / Off before (`EnumLabels`).
+- A line is called what the reading itself is called (`LiveValue.name`), so the box under the mouse, the pop-up, the asset page and Monitoring say the same. `SHOWN` in `scene3d.ts` lists the readings per class and their order.
+- Lines: rack = inlet temperature, power, space, weight (new); UPS = state, load, output power (new), battery charge, battery runtime (battery temperature is in the pop-up only); generator = state, control, fuel level, engine temperature, output power; CRAC = state, supply air, return air, cooling output (new), fan speed (new); floor PDU = power, input current, voltage; sensor = temperature, humidity.
+- Checked against the brochures and `docs/VIDEO_REVIEW.md`: the cooling unit in video 2 (13:50) shows fan, cooling, humidity, supply and return, and both products show weight per rack; the rest was already there. No new device reading was needed. A server sends no on/off, so it has no State.
+- The UPS and generator keep "Output power" (it stands beside Output voltage and Output current on Monitoring); the proposal to the developer said "Power" there.
+- The list of other equipment shows State, or Status for a unit that reports none (it showed the first reading, for a floor PDU its kW).
+- Seed: `ups_mode`, `gen_status`, `crac_status` are named State, `gen_mode` Control, `pdu_inlet_a` of a rack PDU Input current (as on a floor PDU).
+- The local database was renamed the same way on 30-Dec-2026, only where the name was still the seeded one. **The backup before it failed** (the dump's path was rewritten by Git Bash) and the rename ran all the same; nothing else was touched. To undo:
+
+  ```sql
+  UPDATE model_point_templates SET name='Mode' WHERE role='ups_mode' AND name='State';
+  UPDATE model_point_templates SET name='Status' WHERE role IN ('gen_status','crac_status') AND name='State';
+  UPDATE model_point_templates SET name='Mode' WHERE role='gen_mode' AND name='Control';
+  UPDATE model_point_templates t SET name='Inlet current' FROM models m WHERE m.id=t.model_id AND m.item_class='rack_pdu' AND t.role='pdu_inlet_a';
+  UPDATE points SET name='Mode' WHERE role='ups_mode' AND name='State';
+  UPDATE points SET name='Status' WHERE role IN ('gen_status','crac_status') AND name='State';
+  UPDATE points SET name='Mode' WHERE role='gen_mode' AND name='Control';
+  UPDATE points p SET name='Inlet current' FROM items i WHERE i.id=p.item_id AND i.item_class='rack_pdu' AND p.role='pdu_inlet_a';
+  ```
+
+- The box "Power path of …" stands at the left under Room information, in the same card (it stood at the right, above the rack list, and pushed the list down). The developer asked for it. Its table has the look of the tables above it (inside the box's margins with its own border; it ran edge to edge). Between it and the room's facts a line as wide as the tables (#D5DBE0, the developer's colour) with 26 px above it, after the developer's mockup (in a window under 800 px high a thin line and little air, so the card fits without scrolling). No × in the box (at the developer's wish); without it the developer found no way out, so a red "Exit mode" button (a word only, no ×) stands beside Row at the top left of the 3D view while a path is on, and at the same corner of the 2D plan (the developer asked for red and for that place; a line "Power path, name, Exit" beside the Show buttons was built first and taken out again). A click on a Show button, a line of the legend, the search or another location still ends it too.
+- The Power path button of a pop-up is light blue with blue text and an outlined lightning icon (`btn-soft`, variant "soft"), after the developer's picture; it was grey, and for a moment the main button's blue with white text.
+- The label before the buttons Status, Temperature … Airflow reads "Mode" (it read "Show"), at the developer's wish; the group's name for screen readers and tests is "Mode" too. Its first button reads "Default" (it read "Status"): to the developer Status is the legend's name, not a mode's; the legend keeps the title Status.
+- "Status" also names an asset's place in its life (Installed, Planned, Reserved) on the Assets pages. Both uses were there before; not changed.

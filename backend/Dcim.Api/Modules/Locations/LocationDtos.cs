@@ -17,5 +17,5 @@ public record LocationWriteDto(
     double? AreaM2 = null, double? LengthM = null, double? WidthM = null, double? RaisedFloorHeightM = null,
     double? PowerCapacityKw = null, double? CoolingCapacityKw = null);
 
-public record RowDto(long Id, long RoomId, string Name, string AisleType, int CabinetCount);
-public record RowWriteDto(string Name, string AisleType = "none");
+public record RowDto(long Id, long RoomId, string Name, int CabinetCount);
+public record RowWriteDto(string Name);

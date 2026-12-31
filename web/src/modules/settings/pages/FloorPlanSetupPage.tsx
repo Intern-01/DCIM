@@ -20,7 +20,7 @@ import { SubTabs } from "@/shared/ui/SubTabs";
 import { deleteBackground, floorPlanKey, getFloorPlan, getScene, putFloorPlan, sceneKey, uploadBackground } from "@/modules/visualization/api";
 import type { FloorPlan, FloorPlanWrite, Scene } from "@/modules/visualization/api";
 import { backgroundSizeM, useImageSize } from "@/modules/visualization/background";
-import { INITIAL_THRESHOLDS } from "@/modules/visualization/components/DisplayPanel";
+import { INITIAL_THRESHOLDS } from "@/modules/visualization/colours";
 import { FloorMap2D } from "@/modules/visualization/components/FloorMap2D";
 import { gridCount, gridLabels } from "@/modules/visualization/geometry";
 

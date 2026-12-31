@@ -68,7 +68,6 @@ CREATE TABLE rows (
   id          bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
   room_id     bigint NOT NULL REFERENCES locations(id),
   name        text NOT NULL,
-  aisle_type  text NOT NULL DEFAULT 'none' CHECK (aisle_type IN ('hot','cold','none')),
   created_at  timestamptz NOT NULL DEFAULT now(),
   updated_at  timestamptz,
   UNIQUE (room_id, name)
@@ -340,6 +339,7 @@ CREATE TABLE floor_areas (
   boundary       text NOT NULL DEFAULT 'wall' CHECK (boundary IN ('wall','fence','none')),
   rotation_deg   integer NOT NULL DEFAULT 0 CHECK (rotation_deg IN (0,90,180,270)),   -- how far it was turned since it was drawn; length, width and doors are as they stand now
   doors          jsonb NOT NULL DEFAULT '[]'::jsonb,   -- [{ side, atM, widthM, opens }]: atM = middle of the door along its side, from the left or top
+  fittings       jsonb NOT NULL DEFAULT '[]'::jsonb,   -- [{ kind, acrossM, downM, rotationDeg }]: what stands in the area and is no asset (desks, shelves, battery cabinets); drawn only, acrossM and downM = its middle from the left and top of the area
   created_at     timestamptz NOT NULL DEFAULT now(),
   updated_at     timestamptz
 );

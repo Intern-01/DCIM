@@ -81,10 +81,14 @@ public record LiveValueDto(long PointId, string Role, string Name, double? Value
 public record AlarmStateDto(string State, int Count);   // none | warning | critical
 
 public record SceneRackDto(int TotalU, int UsedU, double UsedPct, double BudgetedKw, double? MeasuredKw, double? PowerLimitKw,
-    double? BudgetPct, double? MaxInletTempC, string? RowName, string? AisleType, int ItemCount, int SensorCount)
+    double? BudgetPct, double? MaxInletTempC, string? RowName, int ItemCount, int SensorCount)
 {
     /// <summary>Measured kW as % of the power limit.</summary>
     public double? MeasuredPct { get; init; }
+    /// <summary>Weight of the rack's contents, the most it may carry, and the first as % of the second (null = no limit set).</summary>
+    public double WeightKg { get; init; }
+    public double? MaxWeightKg { get; init; }
+    public double? WeightPct { get; init; }
 }
 
 /// <summary>Room average / maximum of every sensor in the room.</summary>
@@ -129,8 +133,11 @@ public record SceneObjectDto
 /// <summary>A door in a wall or a gate in a fence: <c>side</c> top, bottom, left or right; <c>atM</c> is its middle, along that side from the left or top; <c>opens</c> in or out.</summary>
 public record AreaDoorDto(string Side, double AtM, double WidthM, string Opens = "in");
 
+/// <summary>Something that stands in an area and is no asset, such as a desk or a shelf: drawing only. <c>acrossM</c> and <c>downM</c> are its middle, from the left and top of the area.</summary>
+public record AreaFittingDto(string Kind, double AcrossM, double DownM, int RotationDeg = 0);
+
 /// <summary>A part of the room with its own walls, in metres from the top-left corner of the plan.</summary>
-public record SceneAreaDto(long Id, string Name, double LeftM, double TopM, double LengthM, double WidthM, string Boundary, int RotationDeg, List<AreaDoorDto> Doors);
+public record SceneAreaDto(long Id, string Name, double LeftM, double TopM, double LengthM, double WidthM, string Boundary, int RotationDeg, List<AreaDoorDto> Doors, List<AreaFittingDto> Fittings);
 
 /// <summary>For POST and PUT of an area: all of it, with every door it has.</summary>
 public record AreaWriteDto
@@ -144,12 +151,19 @@ public record AreaWriteDto
     /// <summary>How far the area was turned since it was drawn; the sizes and doors are as they stand now.</summary>
     public int RotationDeg { get; init; }
     public List<AreaDoorDto> Doors { get; init; } = [];
+    /// <summary>Left out: the area keeps what stands in it.</summary>
+    public List<AreaFittingDto>? Fittings { get; init; }
 }
 
 /// <summary>What is mounted in one rack, as the room view draws it on the rack's front.</summary>
 public record RackFrontDto(long CabinetId, List<RackFrontItemDto> Items);
 
 public record RackFrontItemDto(long Id, string Name, string ItemClass, int RuHeight, int UPosition, string? Face, string Status);
+
+/// <summary>A rack on the plan that holds what was searched for: how many items, and which makes and models.</summary>
+public record RackFoundDto(long CabinetId, int Count, List<FoundModelDto> Models);
+
+public record FoundModelDto(string Name, int Count);
 
 public record SceneDto(long RoomId, string RoomName, string SpaceType, SceneGridDto Grid, BackgroundDto? Background,
     List<SceneObjectDto> Objects, int UnplacedCount, DateTime GeneratedAt)

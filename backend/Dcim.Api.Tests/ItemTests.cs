@@ -158,7 +158,7 @@ public class ItemTests(DcimApiFactory factory)
     public async Task By_location_gives_every_match_with_the_row_of_its_cabinet()
     {
         var (site, room) = await api.RoomAsync();
-        var row = (await api.Post($"/api/locations/{room}/rows", new { name = "A", aisleType = "cold" }))["id"]!.GetValue<long>();
+        var row = (await api.Post($"/api/locations/{room}/rows", new { name = "A" }))["id"]!.GetValue<long>();
         var make = await api.MakeAsync();
         var cabModel = await api.CabinetModelAsync(make);
         var srv = await api.ServerModelAsync(make, 1);

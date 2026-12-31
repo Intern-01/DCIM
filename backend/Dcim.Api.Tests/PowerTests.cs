@@ -125,6 +125,35 @@ public class PowerTests(DcimApiFactory factory)
     }
 
     [Fact]
+    public async Task Path_runs_from_the_generator_to_the_rack_on_each_feed()
+    {
+        var c = await ChainAsync();
+        static string[] Lines(JsonNode p) => [.. p["lines"]!.AsArray().Select(l => $"{l!["fromId"]}>{l["toId"]}:{l["feed"]!.GetValue<string>()}")];
+        static string[] Nodes(JsonNode p) => [.. p["nodes"]!.AsArray().Select(n => $"{n!["itemId"]}:{n["side"]!.GetValue<string>()}:{string.Join("", n["feeds"]!.AsArray().Select(f => f!.GetValue<string>()))}")];
+
+        // a rack: both feeds up to the generator; what is in the rack counts as the rack
+        var rack = await api.Get($"/api/power/path/{c.Cabinet}");
+        Assert.Equal(new[]
+        {
+            $"{c.Fpdu1}>{c.Cabinet}:A", $"{c.Gen}>{c.Ups1}:A", $"{c.Ups1}>{c.Fpdu1}:A",
+            $"{c.Fpdu2}>{c.Cabinet}:B", $"{c.Gen}>{c.Ups2}:B", $"{c.Ups2}>{c.Fpdu2}:B",
+        }.Order(), Lines(rack).Order());
+        Assert.Equal(new[] { $"{c.Gen}:up:AB", $"{c.Ups1}:up:A", $"{c.Ups2}:up:B", $"{c.Fpdu1}:up:A", $"{c.Fpdu2}:up:B" }.Order(), Nodes(rack).Order());
+        Assert.Equal("generator", rack["nodes"]![0]!["itemClass"]!.GetValue<string>());          // from the top down
+
+        // a UPS: up to the generator, down to the rack through its floor PDU
+        var ups = await api.Get($"/api/power/path/{c.Ups1}");
+        Assert.Equal(new[] { $"{c.Gen}>{c.Ups1}:A", $"{c.Ups1}>{c.Fpdu1}:A", $"{c.Fpdu1}>{c.Cabinet}:A" }.Order(), Lines(ups).Order());
+        Assert.Equal(new[] { $"{c.Gen}:up:A", $"{c.Fpdu1}:down:A", $"{c.Cabinet}:down:A" }.Order(), Nodes(ups).Order());
+
+        // a generator has nothing above it; a server has nothing below it
+        var gen = await api.Get($"/api/power/path/{c.Gen}");
+        Assert.DoesNotContain(gen["nodes"]!.AsArray(), n => n!["side"]!.GetValue<string>() == "up");
+        Assert.Equal(6, gen["lines"]!.AsArray().Count);
+        await api.Problem(await api.Http.GetAsync("/api/power/path/999999999", TestApi.Ct), HttpStatusCode.NotFound);
+    }
+
+    [Fact]
     public async Task Downstream_lists_fed_items_and_what_loses_power()
     {
         var c = await ChainAsync();

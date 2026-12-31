@@ -9,7 +9,8 @@ import { errorMessage } from "@/shared/api/apiFetch";
 import { formatNumber } from "@/shared/format";
 import { classColor, classLabel } from "@/shared/itemClasses";
 import { levelFor } from "@/shared/thresholds";
-import { ButtonGroup } from "@/shared/ui/Button";
+import { mdiLightningBoltOutline } from "@mdi/js";
+import { Button, ButtonGroup } from "@/shared/ui/Button";
 import { Modal } from "@/shared/ui/Modal";
 
 import type { ElevationItem, SceneObject } from "../api";
@@ -28,10 +29,12 @@ interface RackPopupProps {
   rack: SceneObject;
   thresholds: ModeThresholds;
   onClose: () => void;
+  /** Closes the pop-up and draws on the map what feeds this rack. */
+  onPowerPath?: () => void;
 }
 
 /** Rack pop-up: the rack's values and item list on the left, the rack in 3D in the middle, its flat elevation at the side. */
-export default function RackPopup({ rack, thresholds, onClose }: RackPopupProps) {
+export default function RackPopup({ rack, thresholds, onClose, onPowerPath }: RackPopupProps) {
   const navigate = useNavigate();
   const rig = useRef<RigApi>(null);
   const [activeId, setActiveId] = useState<number | null>(null);
@@ -70,6 +73,13 @@ export default function RackPopup({ rack, thresholds, onClose }: RackPopupProps)
     <Modal
       open
       onClose={onClose}
+      actions={
+        onPowerPath ? (
+          <Button variant="soft" icon={mdiLightningBoltOutline} onClick={onPowerPath}>
+            Power path
+          </Button>
+        ) : undefined
+      }
       title={`${classLabel(rack.itemClass)} ${rack.name}`}
       subtitle={place || undefined}
       width={1340}

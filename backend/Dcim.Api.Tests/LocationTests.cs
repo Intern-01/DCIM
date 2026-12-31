@@ -83,8 +83,8 @@ public class LocationTests(DcimApiFactory factory)
     public async Task Rows_belong_to_rooms_and_names_are_unique_per_room()
     {
         var (site, room) = await api.RoomAsync();
-        var row = await api.Post($"/api/locations/{room}/rows", new { name = "A", aisleType = "cold" });
-        Assert.Equal("cold", row["aisleType"]!.GetValue<string>());
+        var row = await api.Post($"/api/locations/{room}/rows", new { name = "A" });
+        Assert.Equal("A", row["name"]!.GetValue<string>());
         await api.Problem(await api.PostRaw($"/api/locations/{room}/rows", new { name = "A" }), HttpStatusCode.Conflict);
         await api.Problem(await api.PostRaw($"/api/locations/{site}/rows", new { name = "A" }), HttpStatusCode.BadRequest);
         Assert.Single((await api.Get($"/api/locations/{room}/rows")).AsArray());

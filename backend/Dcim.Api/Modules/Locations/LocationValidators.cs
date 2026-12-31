@@ -42,6 +42,5 @@ public sealed class RowWriteValidator : AbstractValidator<RowWriteDto>
     public RowWriteValidator()
     {
         RuleFor(x => x.Name).NotEmpty().MaximumLength(40);
-        RuleFor(x => x.AisleType).Must(a => a is "hot" or "cold" or "none").WithMessage("Aisle type must be hot, cold or none.");
     }
 }

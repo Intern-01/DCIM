@@ -10,10 +10,10 @@ function finish(canvas: HTMLCanvasElement): CanvasTexture {
 }
 
 /**
- * Name + value drawn for the top of a box (transparent background). `widthM` × `heightM` is the face the label covers;
+ * Name drawn for the top of a box (transparent background). `widthM` × `heightM` is the face the label covers;
  * the text is scaled to fit it.
  */
-export function topLabelTexture(name: string, value: string, widthM: number, heightM: number, ink: string): CanvasTexture {
+export function topLabelTexture(name: string, widthM: number, heightM: number, ink: string): CanvasTexture {
   const scale = 300; // px per metre
   const canvas = document.createElement("canvas");
   canvas.width = Math.max(32, Math.round(widthM * scale));
@@ -34,15 +34,8 @@ export function topLabelTexture(name: string, value: string, widthM: number, hei
   const cx = canvas.width / 2;
   const cy = canvas.height / 2;
   const base = Math.min(canvas.width * 0.36, canvas.height * 0.3, 64);
-  if (value) {
-    const nameSize = fit(name, 700, base);
-    ctx.fillText(name, cx, cy - nameSize * 0.55);
-    fit(value, 400, base * 0.8);
-    ctx.fillText(value, cx, cy + nameSize * 0.6);
-  } else {
-    fit(name, 700, base);
-    ctx.fillText(name, cx, cy);
-  }
+  fit(name, 700, base);
+  ctx.fillText(name, cx, cy);
   return finish(canvas);
 }
 

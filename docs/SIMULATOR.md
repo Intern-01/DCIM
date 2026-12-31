@@ -41,7 +41,7 @@ Options: `--modbus-port`, `--snmp-port`, `--bacnet-port`. Any SNMP community is 
 | `gen_status` | 0 Stopped · 1 Running |
 | `gen_mode` | 0 Off · 1 Manual · 2 Auto |
 | `gen_ats_position` | 1 Mains · 2 Generator |
-| `crac_status` | 0 Off · 1 On |
+| `crac_status` | 0 Stopped · 1 Running |
 | `*_alarm` | 0 Normal · 1 Alarm |
 
 The API turns these into `last_text` (`Modules/Collection/DeviceReader.cs`, `EnumLabels`).

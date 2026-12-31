@@ -34,7 +34,7 @@ function tileMesh(tiles: ReadonlyArray<Tile>, tileM: number, width: number, dept
   return geometry;
 }
 
-/** The floor vents as metal grilles in the raised floor. The aisle colours belong to the 2D map only. */
+/** The floor vents as metal grilles in the raised floor. */
 export function FloorVents({ grid, vents }: Pick<Scene, "grid" | "vents">) {
   const { width, depth } = floorSize(grid);
   const grille = useDisposed(useMemo(() => ventTexture(), []));

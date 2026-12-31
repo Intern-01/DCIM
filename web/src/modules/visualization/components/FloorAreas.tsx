@@ -2,7 +2,7 @@ import { useEffect, useMemo } from "react";
 import type { Texture } from "three";
 
 import type { Scene, SceneArea } from "../api";
-import { areaNameSpot, areaWalls } from "../areas";
+import { areaNameSpot, areaWalls, hasTwoLeaves } from "../areas";
 import type { DoorGap, WallPiece } from "../areas";
 import { floorSize } from "../scene3d";
 import { standing } from "../three/Instances";
@@ -57,11 +57,13 @@ function Wall({ piece, width, depth }: { piece: WallPiece; width: number; depth:
   );
 }
 
-/** A steel door standing open, between its two posts. */
+/** A steel door standing open, between its two posts; a wide one has two leaves. */
 function Door({ gap, width, depth }: { gap: DoorGap; width: number; depth: number }) {
   const { position, rotation, length } = placeOf(gap, width, depth);
   // local +Z is towards higher rows for a wall running across, and towards lower columns for one running down
   const swing = gap.across ? gap.swing : -gap.swing;
+  const double = hasTwoLeaves(gap);
+  const leaf = double ? length / 2 : length;
   return (
     <group position={position} rotation={rotation}>
       {[-1, 1].map((s) => (
@@ -70,16 +72,18 @@ function Door({ gap, width, depth }: { gap: DoorGap; width: number; depth: numbe
           <meshStandardMaterial color="#4c555e" roughness={0.45} metalness={0.5} />
         </mesh>
       ))}
-      <group position={[-length / 2 + 0.05, 0, swing * 0.06]} rotation={[0, -swing * HALF_PI * 0.92, 0]}>
-        <mesh position={[(length - 0.08) / 2, WALL_HEIGHT / 2, 0]} castShadow>
-          <boxGeometry args={[length - 0.08, WALL_HEIGHT - 0.02, 0.045]} />
-          <meshStandardMaterial color="#8593a0" roughness={0.5} metalness={0.35} />
-        </mesh>
-        <mesh position={[length - 0.18, 1.02, 0]}>
-          <boxGeometry args={[0.12, 0.024, 0.13]} />
-          <meshStandardMaterial color="#d8dde2" roughness={0.3} metalness={0.8} />
-        </mesh>
-      </group>
+      {(double ? [-1, 1] : [-1]).map((s) => (
+        <group key={s} position={[s * (length / 2 - 0.05), 0, swing * 0.06]} rotation={[0, s * swing * HALF_PI * 0.92, 0]}>
+          <mesh position={[(-s * (leaf - 0.08)) / 2, WALL_HEIGHT / 2, 0]} castShadow>
+            <boxGeometry args={[leaf - 0.08, WALL_HEIGHT - 0.02, 0.045]} />
+            <meshStandardMaterial color="#8593a0" roughness={0.5} metalness={0.35} />
+          </mesh>
+          <mesh position={[-s * (leaf - 0.18), 1.02, 0]}>
+            <boxGeometry args={[0.12, 0.024, 0.13]} />
+            <meshStandardMaterial color="#d8dde2" roughness={0.3} metalness={0.8} />
+          </mesh>
+        </group>
+      ))}
     </group>
   );
 }

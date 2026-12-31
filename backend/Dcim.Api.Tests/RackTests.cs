@@ -68,7 +68,7 @@ public class RackTests(DcimApiFactory factory)
         var make = await api.MakeAsync();
         var model = await api.CabinetModelAsync(make, 42);
         var srv = await api.ServerModelAsync(make, 2);
-        var row = (await api.Post($"/api/locations/{room}/rows", new { name = "A", aisleType = "cold" }))["id"]!.GetValue<long>();
+        var row = (await api.Post($"/api/locations/{room}/rows", new { name = "A" }))["id"]!.GetValue<long>();
         async Task<long> Rack(string name, long? rowId) =>
             (await api.Post("/api/items", new { name, itemClass = "cabinet", modelId = model, locationId = room, status = "installed", cabinet = new { rowId } }))["id"]!.GetValue<long>();
         var second = await Rack("A02", row);

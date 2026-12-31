@@ -113,7 +113,7 @@ const DOOR_STEP_M = 0.1;
 /** How far from a wall a click still means that wall. */
 const WALL_REACH_M = 0.9;
 
-export const areaBody = ({ name, leftM, topM, lengthM, widthM, boundary, rotationDeg, doors }: AreaWrite): AreaWrite => ({ name, leftM, topM, lengthM, widthM, boundary, rotationDeg, doors });
+export const areaBody = ({ name, leftM, topM, lengthM, widthM, boundary, rotationDeg, doors, fittings }: AreaWrite): AreaWrite => ({ name, leftM, topM, lengthM, widthM, boundary, rotationDeg, doors, fittings });
 
 /** "Area 1", or the next number no area has. */
 export function nextAreaName(areas: ReadonlyArray<Pick<SceneArea, "name">>): string {
@@ -145,7 +145,7 @@ export function movedArea(a: SceneArea, from: Tile, to: Tile, grid: SceneGrid): 
 
 const TURNED: Record<AreaSide, AreaSide> = { top: "right", right: "bottom", bottom: "left", left: "top" };
 
-/** The area turned clockwise with its doors, to 0, 90, 180 or 270 degrees. Its top left corner stays, or it moves in from the wall of the room; null when it does not fit in the room. */
+/** The area turned clockwise with its doors and what stands in it, to 0, 90, 180 or 270 degrees. Its top left corner stays, or it moves in from the wall of the room; null when it does not fit in the room. */
 export function turnedArea(area: SceneArea, toDeg: number, grid: SceneGrid): SceneArea | null {
   let a = area;
   while (a.rotationDeg !== toDeg) {
@@ -156,6 +156,7 @@ export function turnedArea(area: SceneArea, toDeg: number, grid: SceneGrid): Sce
       lengthM: widthM,
       widthM: a.lengthM,
       doors: a.doors.map((d) => ({ ...d, side: TURNED[d.side], atM: d.side === "left" || d.side === "right" ? mm(widthM - d.atM) : d.atM })),
+      ...(a.fittings ? { fittings: a.fittings.map((f) => ({ ...f, acrossM: mm(widthM - f.downM), downM: f.acrossM, rotationDeg: nextRotation(f.rotationDeg) })) } : {}),
     };
   }
   if (a.lengthM > grid.lengthM + EPS || a.widthM > grid.widthM + EPS) return null;
@@ -247,12 +248,18 @@ export interface DoorLeaf {
   sweep: 0 | 1;
 }
 
-/** A door has one leaf, hinged at its start; a gate has two that meet in the middle. */
+/** From this width a door in a wall has two leaves. */
+const DOUBLE_DOOR_M = 1.5;
+
+/** True for a gate, and for a door too wide for one leaf. */
+export const hasTwoLeaves = (g: DoorGap) => g.kind === "fence" || g.to - g.from >= DOUBLE_DOOR_M - EPS;
+
+/** A door has one leaf, hinged at its start; a gate and a wide door have two that meet in the middle. */
 export function doorLeaves(g: DoorGap): DoorLeaf[] {
   const point = (along: number, off: number): [number, number] => (g.across ? [along, g.at + off] : [g.at + off, along]);
   const leaf = (hinge: number, way: 1 | -1, radius: number): DoorLeaf => ({
     hinge: point(hinge, 0), open: point(hinge, g.swing * radius), shut: point(hinge + way * radius, 0), radius, sweep: (g.swing * way > 0) === g.across ? 0 : 1,
   });
   const width = g.to - g.from;
-  return g.kind === "wall" ? [leaf(g.from, 1, width)] : [leaf(g.from, 1, width / 2), leaf(g.to, -1, width / 2)];
+  return !hasTwoLeaves(g) ? [leaf(g.from, 1, width)] : [leaf(g.from, 1, width / 2), leaf(g.to, -1, width / 2)];
 }

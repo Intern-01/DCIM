@@ -135,9 +135,9 @@ BEGIN
   v_ups_room := pg_temp.loc('UPS', 'UPS Room', 'room', v_flr, 'grey', true, 6, 6);
   v_gen_yard := pg_temp.loc('GEN', 'Generator Yard', 'room', v_flr, 'grey', true, 8, 5);
 
-  INSERT INTO rows (room_id, name, aisle_type) VALUES (v_dh, 'A', 'cold') RETURNING id INTO v_row_a;
-  INSERT INTO rows (room_id, name, aisle_type) VALUES (v_dh, 'B', 'cold') RETURNING id INTO v_row_b;
-  INSERT INTO rows (room_id, name, aisle_type) VALUES (v_dh, 'C', 'none');
+  INSERT INTO rows (room_id, name) VALUES (v_dh, 'A') RETURNING id INTO v_row_a;
+  INSERT INTO rows (room_id, name) VALUES (v_dh, 'B') RETURNING id INTO v_row_b;
+  INSERT INTO rows (room_id, name) VALUES (v_dh, 'C');
 
   INSERT INTO floor_plans (room_id, length_m, width_m, tile_size_m) VALUES
     (v_dh, 12, 9, 0.6), (v_ups_room, 6, 6, 0.6), (v_gen_yard, 8, 5, 0.6);
@@ -172,7 +172,7 @@ BEGIN
   PERFORM pg_temp.ports(m_crac, 'inlet', 1, 'Input ', NULL);
 
   -- point templates (address maps the simulator answers)
-  PERFORM pg_temp.tpl(m_ups, 'Mode', 'ups_mode', '40001', 'enum', 1, NULL);
+  PERFORM pg_temp.tpl(m_ups, 'State', 'ups_mode', '40001', 'enum', 1, NULL);
   PERFORM pg_temp.tpl(m_ups, 'Load', 'ups_load_pct', '40002', 'uint16', 1, '%', NULL, 80, 'warning');
   PERFORM pg_temp.tpl(m_ups, 'Battery charge', 'ups_battery_pct', '40003', 'uint16', 1, '%', 50, NULL, 'critical');
   PERFORM pg_temp.tpl(m_ups, 'Battery runtime', 'ups_runtime_min', '40004', 'uint16', 1, 'min', 10, NULL, 'critical');
@@ -184,8 +184,8 @@ BEGIN
   PERFORM pg_temp.tpl(m_ups, 'Alarm', 'ups_alarm', '40010', 'enum', 1, NULL, NULL, 0.5, 'critical');
   PERFORM pg_temp.tpl(m_ups, 'Battery temperature', 'ups_battery_temp', '40011', 'int16', 0.1, '°C', NULL, 30, 'warning');
 
-  PERFORM pg_temp.tpl(m_gen, 'Status', 'gen_status', '40001', 'enum', 1, NULL);
-  PERFORM pg_temp.tpl(m_gen, 'Mode', 'gen_mode', '40002', 'enum', 1, NULL);
+  PERFORM pg_temp.tpl(m_gen, 'State', 'gen_status', '40001', 'enum', 1, NULL);
+  PERFORM pg_temp.tpl(m_gen, 'Control', 'gen_mode', '40002', 'enum', 1, NULL);
   PERFORM pg_temp.tpl(m_gen, 'Fuel level', 'gen_fuel_pct', '40003', 'uint16', 1, '%', 30, NULL, 'warning');
   PERFORM pg_temp.tpl(m_gen, 'Starter battery', 'gen_battery_v', '40004', 'uint16', 0.1, 'V', 23, NULL, 'warning');
   PERFORM pg_temp.tpl(m_gen, 'Run hours', 'gen_run_hours', '40005', 'uint32', 1, 'h');
@@ -198,7 +198,7 @@ BEGIN
   PERFORM pg_temp.tpl(m_gen, 'Alarm', 'gen_alarm', '40013', 'enum', 1, NULL, NULL, 0.5, 'critical');
   PERFORM pg_temp.tpl(m_gen, 'Power from', 'gen_ats_position', '40014', 'enum', 1, NULL);
 
-  PERFORM pg_temp.tpl(m_crac, 'Status', 'crac_status', '40001', 'enum', 1, NULL);
+  PERFORM pg_temp.tpl(m_crac, 'State', 'crac_status', '40001', 'enum', 1, NULL);
   PERFORM pg_temp.tpl(m_crac, 'Supply air', 'crac_supply_temp', '40002', 'int16', 0.1, '°C', NULL, 24, 'warning');
   PERFORM pg_temp.tpl(m_crac, 'Return air', 'crac_return_temp', '40003', 'int16', 0.1, '°C', NULL, 35, 'warning');
   PERFORM pg_temp.tpl(m_crac, 'Humidity', 'humidity', '40004', 'uint16', 0.1, '%', 20, 70, 'warning');
@@ -210,7 +210,7 @@ BEGIN
   PERFORM pg_temp.tpl(m_th, 'Humidity', 'humidity', '1.3.6.1.4.1.55555.1.{n}.2', 'int32', 0.1, '%', 20, 60, 'warning');
 
   PERFORM pg_temp.tpl(m_rpdu, 'Power', 'pdu_kw', '1.3.6.1.4.1.55555.2.{n}.1', 'gauge', 0.01, 'kW');
-  PERFORM pg_temp.tpl(m_rpdu, 'Inlet current', 'pdu_inlet_a', '1.3.6.1.4.1.55555.2.{n}.2', 'gauge', 0.01, 'A', NULL, 25.6, 'warning');
+  PERFORM pg_temp.tpl(m_rpdu, 'Input current', 'pdu_inlet_a', '1.3.6.1.4.1.55555.2.{n}.2', 'gauge', 0.01, 'A', NULL, 25.6, 'warning');
   PERFORM pg_temp.tpl(m_rpdu, 'Voltage', 'pdu_voltage', '1.3.6.1.4.1.55555.2.{n}.3', 'gauge', 0.1, 'V');
   PERFORM pg_temp.tpl(m_rpdu, 'Energy', 'pdu_kwh', '1.3.6.1.4.1.55555.2.{n}.4', 'counter', 0.1, 'kWh');
 
@@ -265,7 +265,7 @@ BEGIN
   INSERT INTO device_connections (item_id, protocol, host, port, bacnet_device_instance, poll_interval_s)
   VALUES (v_crac2, 'bacnet', '127.0.0.1', 47809, 1002, 30) RETURNING id INTO v_dev;
   INSERT INTO points (device_connection_id, item_id, name, role, address, data_type, scale, unit) VALUES
-    (v_dev, v_crac2, 'Status', 'crac_status', 'binary-value:1', 'enum', 1, NULL),
+    (v_dev, v_crac2, 'State', 'crac_status', 'binary-value:1', 'enum', 1, NULL),
     (v_dev, v_crac2, 'Supply air', 'crac_supply_temp', 'analog-value:1', 'real', 1, '°C'),
     (v_dev, v_crac2, 'Return air', 'crac_return_temp', 'analog-value:2', 'real', 1, '°C'),
     (v_dev, v_crac2, 'Humidity', 'humidity', 'analog-value:3', 'real', 1, '%'),

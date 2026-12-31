@@ -5,19 +5,20 @@ import { classColor } from "@/shared/itemClasses";
 import { LEVEL_COLOR, LEVEL_TEXT } from "@/shared/thresholds";
 import { useElementSize } from "@/shared/useElementSize";
 
-import { aislesOf } from "../aisles";
 import type { Scene, SceneObject, Tile } from "../api";
 import { backgroundSizeM, useImageSize } from "../background";
 import { liveLines } from "../scene3d";
 import { alarmLevel, objectLevel, rackValueText, sensorLevel } from "../colours";
 import type { ColourMode, ModeThresholds } from "../colours";
-import { AISLE_COLOR } from "../colours";
 import { frontEdge, rectOf } from "../geometry";
 import type { PlacementCheck, TileRect } from "../geometry";
 import { areaNameSpot, areaWalls, doorLeaves, wallsOf } from "../areas";
 import type { DoorGap } from "../areas";
+import { standingFittings } from "../fittings";
 import { heatmapCanvas, heatPoints, heatZones } from "../heatmap";
 import type { HeatmapKind } from "../heatmap";
+
+import { FittingSymbol } from "./FittingSymbol";
 
 /** Outline of a drag with the Floor vent or the Area tool. */
 export interface BoxDraft {
@@ -56,6 +57,8 @@ interface FloorMap2DProps {
   /** URL of the room drawing, or null to hide it. */
   backgroundUrl: string | null;
   zoom: number;
+  /** Width in px kept free at the right of the plan, for the boxes that stand over that corner. */
+  keepRight?: number;
   selectedId: number | null;
   onSelect: (object: SceneObject | null) => void;
   /** Edit mode: outline of the object being placed or moved. */
@@ -84,10 +87,13 @@ interface FloorMap2DProps {
   fed?: ReadonlySet<number> | null;
 }
 
-const LABEL_MARGIN = 24;
+/** Band at the top and the left of the plan for the column letters and row numbers, and the edge at its right and bottom. */
+const LABEL_MARGIN = 18;
+const EDGE = 4;
+/** A tile is never drawn smaller than this, so rack names stay readable; a room that does not fit at this size scrolls. */
+const MIN_TILE_PX = 12;
 const GRID_LINE = "#dfe3e8";
 const INK = "#1d2327";
-const AISLE = { cold: { fill: AISLE_COLOR.cold, ink: "#174a72", label: "Cold aisle" }, hot: { fill: AISLE_COLOR.hot, ink: "#8c2a20", label: "Hot aisle" } } as const;
 const FED = "#2b78b0";
 const WALL_INK = "#3d464e";
 const PICKED = "#0b6fc6";
@@ -108,12 +114,12 @@ function DoorMark({ gap, pxPerM, ink }: { gap: DoorGap; pxPerM: number; ink: str
 
 /** 2D floor map: tile grid with column letters and row numbers, room drawing, heatmap, objects, sensor pins and the edit ghost. */
 export function FloorMap2D({
-  ref, scene, mode, thresholds, heatmap, showSensors, backgroundUrl, zoom, selectedId, onSelect, ghost, onGrab, movingId, onTileHover, onTileClick, onFloorPress, boxDraft, onPickPart, onGrabPart, selectedPart, doorDraft, onPointClick, marks, fed,
+  ref, scene, mode, thresholds, heatmap, showSensors, backgroundUrl, zoom, keepRight = 0, selectedId, onSelect, ghost, onGrab, movingId, onTileHover, onTileClick, onFloorPress, boxDraft, onPickPart, onGrabPart, selectedPart, doorDraft, onPointClick, marks, fed,
 }: FloorMap2DProps) {
   const [boxRef, box] = useElementSize<HTMLDivElement>();
   const { grid } = scene;
-  const fit = Math.min((box.width - LABEL_MARGIN - 12) / grid.cols, (box.height - LABEL_MARGIN - 12) / grid.rows);
-  const tile = Math.max(14, Math.floor((Number.isFinite(fit) && fit > 0 ? fit : 36) * zoom));
+  const fit = Math.min((box.width - LABEL_MARGIN - EDGE - keepRight) / grid.cols, (box.height - LABEL_MARGIN - EDGE) / grid.rows);
+  const tile = Math.max(MIN_TILE_PX, Math.floor((Number.isFinite(fit) && fit > 0 ? fit : 36) * zoom));
   const width = grid.cols * tile;
   const height = grid.rows * tile;
   const toolActive = Boolean(onTileClick || onPointClick);
@@ -126,11 +132,10 @@ export function FloorMap2D({
     return heatmapCanvas(heatPoints(scene.objects, heatmap), grid.cols, grid.rows, heatmap, heatZones({ areas: scene.areas, grid }))?.toDataURL() ?? null;
   }, [heatmap, scene.objects, scene.areas, grid]);
   const walls = useMemo(() => areaWalls(scene.areas ?? []), [scene.areas]);
+  const fittings = useMemo(() => standingFittings(scene.areas ?? []), [scene.areas]);
   // small areas last: one inside another stays within reach
   const areasBySize = useMemo(() => [...(scene.areas ?? [])].sort((a, b) => b.lengthM * b.widthM - a.lengthM * a.widthM), [scene.areas]);
   const pickedArea = scene.areas?.find((a) => a.id === selectedPart?.areaId);
-  // The heat map has its own colours, so the aisles are left out while it is on.
-  const aisles = useMemo(() => (heatmap === "off" ? aislesOf({ objects: scene.objects, areas: scene.areas, grid, vents: scene.vents }) : []), [heatmap, scene.objects, scene.areas, grid, scene.vents]);
   const ventPath = useMemo(() => {
     const at = (v: number) => (v * tile).toFixed(1);
     const inset = 0.12;
@@ -143,6 +148,9 @@ export function FloorMap2D({
   }, [scene.vents, tile]);
   // small tiles have room for every second letter and number only
   const every = tile < 20 ? 2 : 1;
+  // A plan with room beside it stands in the middle of what the boxes at the right leave free; one without is at the left.
+  const drawn = width + LABEL_MARGIN + EDGE;
+  const left = box.width <= 0 || keepRight <= 0 ? null : drawn + keepRight <= box.width ? Math.floor((box.width - keepRight - drawn) / 2) : 0;
 
   const bgSize = useImageSize(backgroundUrl);
   const pxPerM = tile / grid.tileSizeM;
@@ -171,12 +179,12 @@ export function FloorMap2D({
     <div ref={boxRef} className="h-full w-full overflow-auto bg-[#f7f8fa]">
       <svg
         ref={svgRef}
-        width={width + LABEL_MARGIN + 12}
-        height={height + LABEL_MARGIN + 12}
+        width={drawn}
+        height={height + LABEL_MARGIN + EDGE}
         role="group"
         aria-label={`${scene.roomName} floor map`}
         onPointerDown={onFloorPress}
-        style={{ display: "block", margin: "0 auto", touchAction: onFloorPress ? "none" : undefined, cursor: toolActive ? "crosshair" : "default", userSelect: "none" }}
+        style={{ display: "block", margin: left === null ? "0 auto" : `0 0 0 ${left}px`, touchAction: onFloorPress ? "none" : undefined, cursor: toolActive ? "crosshair" : "default", userSelect: "none" }}
         onMouseMove={onTileHover ? (e) => onTileHover(tileAt(e)) : undefined}
         onMouseLeave={onTileHover ? () => onTileHover(null) : undefined}
         onClick={(e) => {
@@ -191,12 +199,12 @@ export function FloorMap2D({
       >
         <g fontSize={10.5} fill="#646b72" textAnchor="middle">
           {grid.columnLabels.map((label, c) => c % every ? null : (
-            <text key={`c${c}`} x={LABEL_MARGIN + (c + 0.5) * tile} y={LABEL_MARGIN - 8}>
+            <text key={`c${c}`} x={LABEL_MARGIN + (c + 0.5) * tile} y={LABEL_MARGIN - 5}>
               {label}
             </text>
           ))}
           {grid.rowLabels.map((label, r) => r % every ? null : (
-            <text key={`r${r}`} x={LABEL_MARGIN - 11} y={LABEL_MARGIN + (r + 0.5) * tile + 3.5}>
+            <text key={`r${r}`} x={LABEL_MARGIN - 9} y={LABEL_MARGIN + (r + 0.5) * tile + 3.5}>
               {label}
             </text>
           ))}
@@ -209,9 +217,6 @@ export function FloorMap2D({
               <image href={backgroundUrl} width={bgBox.width} height={bgBox.height} preserveAspectRatio="none" opacity={scene.background?.opacity ?? 0.5} />
             </svg>
           ) : null}
-          {aisles.map((a) => (
-            <path key={`${a.kind}${a.box.col},${a.box.row}`} d={a.tiles.map((t) => `M${t.col * tile} ${t.row * tile}h${tile}v${tile}h${-tile}z`).join("")} fill={AISLE[a.kind].fill} fillOpacity={0.42} pointerEvents="none" />
-          ))}
           {heatUrl ? <image href={heatUrl} width={width} height={height} preserveAspectRatio="none" opacity={0.62} pointerEvents="none" /> : null}
 
           <g stroke={GRID_LINE} strokeWidth={1} shapeRendering="crispEdges" pointerEvents="none">
@@ -223,6 +228,11 @@ export function FloorMap2D({
             ))}
           </g>
           <path d={ventPath} fill="#ffffff" fillOpacity={0.55} stroke="#2b78b0" strokeWidth={1} pointerEvents="none" />
+          <g pointerEvents={onPickPart || toolActive ? "none" : undefined}>
+            {fittings.map((f) => (
+              <FittingSymbol key={f.key} fitting={f} pxPerM={pxPerM} />
+            ))}
+          </g>
           {onPickPart
             ? areasBySize.map((a) => {
                 const picked = pickedArea === a && selectedPart?.door === null;
@@ -256,25 +266,6 @@ export function FloorMap2D({
                 );
               })
             : null}
-          <g fontSize={11} fontWeight={700} textAnchor="middle" dominantBaseline="central" stroke="#ffffff" strokeWidth={3} paintOrder="stroke" pointerEvents="none">
-            {aisles.map((a) => {
-              const upright = a.box.rows > a.box.cols;
-              if (Math.max(a.box.cols, a.box.rows) * tile < 80 || Math.min(a.box.cols, a.box.rows) * tile < 14) return null;
-              const x = (a.box.col + a.box.cols / 2) * tile;
-              const middle = (a.box.row + a.box.rows / 2) * tile;
-              // over the name of the area where that stands on the same spot
-              const named = (scene.areas ?? []).some((area) => {
-                const spot = areaNameSpot(area);
-                return Math.abs(spot.x * pxPerM - x) < 70 && Math.abs(spot.y * pxPerM - middle) < 13;
-              });
-              const y = named ? middle - 13 : middle;
-              return (
-                <text key={`${a.kind}${a.box.col},${a.box.row}`} x={x} y={y} transform={upright ? `rotate(-90 ${x} ${y})` : undefined} fill={AISLE[a.kind].ink}>
-                  {AISLE[a.kind].label}
-                </text>
-              );
-            })}
-          </g>
           <rect width={width} height={height} fill="none" stroke="#8a939c" strokeWidth={1.5} pointerEvents="none" />
           <g pointerEvents="none">
             {(scene.areas ?? []).map((a) => {

@@ -229,6 +229,69 @@ public sealed class RackFeedService(DcimDbContext db, PowerService power, Locati
         };
     }
 
+    // =========================================================== path
+    /// <summary>
+    /// The way of the power on the floor: what feeds the item, up to the generators, and what it feeds, down to the racks.
+    /// A rack stands for everything in it. Going up, a run keeps the feed (A or B) it reaches the item on; going down, the feed of each link.
+    /// </summary>
+    public async Task<PowerPathDto> PathAsync(long itemId, CancellationToken ct)
+    {
+        var graph = await PowerGraph.LoadAsync(db, ct);
+        if (!graph.Nodes.TryGetValue(itemId, out var item) || item.Status == ItemStatuses.Archived) throw ApiException.NotFound("Item", itemId);
+        await scope.EnsureVisibleAsync(item.LocationId, "Item", itemId, ct);
+        var allowed = await scope.AllowedAsync(ct);
+        long OnFloor(long id) => graph.Nodes[id].CabinetId ?? id;
+        var self = OnFloor(itemId);
+
+        var nodes = new Dictionary<long, (string Side, SortedSet<string> Feeds)>();
+        var lines = new HashSet<PowerPathLineDto>();
+        void Add(long from, long to, string feed, string side)
+        {
+            if (from == to) return;
+            lines.Add(new PowerPathLineDto(from, to, feed));
+            var other = side == "up" ? from : to;
+            if (other == self) return;
+            if (!nodes.TryGetValue(other, out var n)) nodes[other] = n = (side, []);
+            n.Feeds.Add(feed);
+        }
+
+        // up: from every link that comes into the item (into the rack, for a rack) to the top of the chain
+        var into = item.ItemClass == ItemClasses.Cabinet ? graph.FeedsInto(itemId) : graph.Upstream(itemId).ToList();
+        var seenUp = new HashSet<(long, string)>();
+        foreach (var first in into) Up(first, first.Feed);
+        void Up(PowerGraph.Link link, string feed)
+        {
+            Add(OnFloor(link.SourceItemId), OnFloor(link.LoadItemId), feed, "up");
+            if (!seenUp.Add((link.SourceItemId, feed))) return;
+            foreach (var above in graph.Upstream(link.SourceItemId)) Up(above, feed);
+        }
+
+        // down: a generator, UPS or PDU to everything it feeds; a run ends at the first rack it reaches
+        if (PowerGraph.IsSource(item.ItemClass))
+        {
+            var seenDown = new HashSet<long> { itemId };
+            var queue = new Queue<long>([itemId]);
+            while (queue.Count > 0)
+            {
+                var cur = queue.Dequeue();
+                foreach (var link in graph.Downstream(cur))
+                {
+                    Add(OnFloor(cur), OnFloor(link.LoadItemId), link.Feed, "down");
+                    if (graph.Nodes[link.LoadItemId].CabinetId is null && seenDown.Add(link.LoadItemId)) queue.Enqueue(link.LoadItemId);
+                }
+            }
+        }
+
+        bool Visible(long id) => allowed is null || allowed.Contains(graph.Nodes[id].LocationId);
+        var order = new[] { ItemClasses.Generator, ItemClasses.Ups, ItemClasses.FloorPdu, ItemClasses.Cabinet };
+        int Rank(string itemClass) => Array.IndexOf(order, itemClass) is var at and >= 0 ? at : order.Length;
+        return new PowerPathDto(item.Id, item.Name, item.ItemClass,
+            nodes.Where(n => Visible(n.Key)).Select(n => (Node: graph.Nodes[n.Key], n.Value))
+                .OrderBy(n => Rank(n.Node.ItemClass)).ThenBy(n => n.Node.Name.Length).ThenBy(n => n.Node.Name, StringComparer.OrdinalIgnoreCase)
+                .Select(n => new PowerPathNodeDto(n.Node.Id, n.Node.Name, n.Node.ItemClass, n.Value.Side, [.. n.Value.Feeds])).ToList(),
+            lines.Where(l => Visible(l.FromId) && Visible(l.ToId)).OrderBy(l => l.Feed).ThenBy(l => l.FromId).ThenBy(l => l.ToId).ToList());
+    }
+
     // =========================================================== helpers
     private async Task<PowerGraph.Node> RackNodeAsync(PowerGraph graph, long rackId, CancellationToken ct)
     {
